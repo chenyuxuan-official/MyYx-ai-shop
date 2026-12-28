@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper">
+
+    <select id="selectDueTasksForUpdateSkipLocked" resultType="cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity">
+        SELECT *
+        FROM outbox_task
+        WHERE ((status = 'PENDING' AND next_retry_at &lt;= #{now})
+               OR (status = 'PROCESSING' AND locked_until IS NOT NULL AND locked_until &lt;= #{now}))
+          AND attempts &lt; max_attempts
+        ORDER BY id ASC
+        LIMIT #{limit}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="selectTaskByIdForUpdateSkipLocked" resultType="cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity">
+        SELECT *
+        FROM outbox_task
+        WHERE id = #{id}
+          AND ((status = 'PENDING' AND next_retry_at &lt;= #{now})
+               OR (status = 'PROCESSING' AND locked_until IS NOT NULL AND locked_until &lt;= #{now}))
+          AND attempts &lt; max_attempts
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="countBacklog" resultType="long">
+        SELECT COUNT(*)
+        FROM outbox_task
+        WHERE status IN ('PENDING', 'PROCESSING')
+    </select>
+
+</mapper>

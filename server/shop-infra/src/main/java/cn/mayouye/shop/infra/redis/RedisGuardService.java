@@ -1,0 +1,242 @@
+package cn.mayouye.shop.infra.redis;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.connection.RedisConnection;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+/**
+ * Redis 轻量防护与冷却服务（ADR-02 / ADR-08）：
+ * 1. 承载非权威状态：接口限流、5 秒主动查单冷却（pay:sync:cd:{paymentNo}）、6 位找回验证码（60s 冷却 + 5 次失败锁定）；
+ * 2. Redis 不可用或本机显式关闭时自动降级到本地内存 TTL Map，确保核心交易与测试不雪崩。
+ */
+@Service
+public class RedisGuardService {
+
+    private static final Logger log = LoggerFactory.getLogger(RedisGuardService.class);
+
+    private record LocalEntry(String value, Instant expiresAt) {
+        boolean isExpired(Instant now) {
+            return expiresAt != null && !expiresAt.isAfter(now);
+        }
+    }
+
+    private final StringRedisTemplate redisTemplate;
+    private final boolean redisEnabled;
+    private final AtomicBoolean forceDegraded = new AtomicBoolean(false);
+    private final Map<String, LocalEntry> localFallback = new ConcurrentHashMap<>();
+
+    public RedisGuardService(
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            @Value("${shop.redis.enabled:true}") boolean redisEnabled) {
+        this.redisTemplate = redisTemplateProvider.getIfAvailable();
+        this.redisEnabled = redisEnabled;
+    }
+
+    /** 仅供降级集成测试验证 Redis 不可用时的平滑降级路径。 */
+    public void setForceDegradedForTest(boolean degraded) {
+        this.forceDegraded.set(degraded);
+    }
+
+    public boolean isUsingRealRedis() {
+        return redisEnabled && !forceDegraded.get() && redisTemplate != null;
+    }
+
+    public boolean pingRedis() {
+        if (!isUsingRealRedis()) {
+            return false;
+        }
+        try {
+            String pong = redisTemplate.execute((RedisConnection conn) -> conn.ping());
+            return pong != null && !pong.isBlank();
+        } catch (RuntimeException ex) {
+            log.warn("Redis ping failed, running in degraded mode: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 主动查单 5 秒冷却原子占位：pay:sync:cd:{paymentNo}。
+     * 返回 true 表示拿到本次上游查单资格；false 表示处于冷却中。
+     */
+    public boolean tryAcquirePaySyncCooldown(String paymentNo, Duration ttl) {
+        return setIfAbsent("pay:sync:cd:" + paymentNo, "1", ttl);
+    }
+
+    public int getPaySyncCooldownRemainingSec(String paymentNo) {
+        return (int) Math.max(0L, getTtlSeconds("pay:sync:cd:" + paymentNo));
+    }
+
+    /** 简单固定窗口限流：返回 true 表示放行，false 表示超限。 */
+    public boolean allowRateLimit(String bucketKey, int maxRequests, Duration window) {
+        long count = incrementWithTtl("rl:" + bucketKey, window);
+        return count <= maxRequests;
+    }
+
+    public boolean tryAcquireRecoverySendCooldown(String emailHash, Duration cooldown) {
+        return setIfAbsent("recovery:cd:" + emailHash, "1", cooldown);
+    }
+
+    public void storeRecoveryCode(String key, String code, Duration ttl) {
+        setValue("recovery:code:" + key, code, ttl);
+    }
+
+    public String getRecoveryCode(String key) {
+        return getValue("recovery:code:" + key);
+    }
+
+    public void deleteRecoveryCode(String key) {
+        deleteKey("recovery:code:" + key);
+    }
+
+    public boolean isRecoveryLocked(String emailHash) {
+        return getValue("recovery:lock:" + emailHash) != null;
+    }
+
+    public long recordRecoveryFailure(String emailHash, int maxFailures, Duration lockDuration) {
+        long failures = incrementWithTtl("recovery:fail:" + emailHash, lockDuration);
+        if (failures >= maxFailures) {
+            setValue("recovery:lock:" + emailHash, "1", lockDuration);
+        }
+        return failures;
+    }
+
+    public void clearRecoveryState(String emailHash, String codeKey) {
+        deleteKey("recovery:code:" + codeKey);
+        deleteKey("recovery:fail:" + emailHash);
+        deleteKey("recovery:lock:" + emailHash);
+    }
+
+    public void clearRecoveryAllForTest(String emailHash, String codeKey) {
+        clearRecoveryState(emailHash, codeKey);
+        deleteKey("recovery:cd:" + emailHash);
+    }
+
+    public void clearPaySyncCooldownForTest(String paymentNo) {
+        deleteKey("pay:sync:cd:" + paymentNo);
+    }
+
+    public boolean setIfAbsent(String key, String value, Duration ttl) {
+        if (isUsingRealRedis()) {
+            try {
+                Boolean ok = redisTemplate.opsForValue().setIfAbsent(key, value, ttl);
+                return Boolean.TRUE.equals(ok);
+            } catch (RuntimeException ex) {
+                log.warn("Redis setIfAbsent failed for key={}, fallback to local memory: {}", key, ex.getMessage());
+            }
+        }
+        return localSetIfAbsent(key, value, ttl);
+    }
+
+    public void setValue(String key, String value, Duration ttl) {
+        if (isUsingRealRedis()) {
+            try {
+                redisTemplate.opsForValue().set(key, value, ttl);
+                return;
+            } catch (RuntimeException ex) {
+                log.warn("Redis set failed for key={}, fallback to local memory: {}", key, ex.getMessage());
+            }
+        }
+        localFallback.put(key, new LocalEntry(value, Instant.now().plus(ttl)));
+    }
+
+    public String getValue(String key) {
+        if (isUsingRealRedis()) {
+            try {
+                return redisTemplate.opsForValue().get(key);
+            } catch (RuntimeException ex) {
+                log.warn("Redis get failed for key={}, fallback to local memory: {}", key, ex.getMessage());
+            }
+        }
+        return localGet(key);
+    }
+
+    public void deleteKey(String key) {
+        localFallback.remove(key);
+        if (isUsingRealRedis()) {
+            try {
+                redisTemplate.delete(key);
+            } catch (RuntimeException ex) {
+                log.warn("Redis delete failed for key={}: {}", key, ex.getMessage());
+            }
+        }
+    }
+
+    public long incrementWithTtl(String key, Duration ttl) {
+        if (isUsingRealRedis()) {
+            try {
+                Long val = redisTemplate.opsForValue().increment(key);
+                if (val != null && val == 1L) {
+                    redisTemplate.expire(key, ttl);
+                }
+                return val == null ? 1L : val;
+            } catch (RuntimeException ex) {
+                log.warn("Redis increment failed for key={}, fallback to local memory: {}", key, ex.getMessage());
+            }
+        }
+        return localIncrement(key, ttl);
+    }
+
+    public long getTtlSeconds(String key) {
+        if (isUsingRealRedis()) {
+            try {
+                Long ttl = redisTemplate.getExpire(key, TimeUnit.SECONDS);
+                return ttl == null || ttl < 0 ? 0L : ttl;
+            } catch (RuntimeException ex) {
+                log.warn("Redis ttl failed for key={}, fallback to local memory: {}", key, ex.getMessage());
+            }
+        }
+        Instant now = Instant.now();
+        LocalEntry entry = localFallback.get(key);
+        if (entry == null || entry.isExpired(now)) {
+            localFallback.remove(key);
+            return 0L;
+        }
+        long millis = Duration.between(now, entry.expiresAt()).toMillis();
+        return millis <= 0 ? 0L : (long) Math.ceil(millis / 1000.0);
+    }
+
+    private boolean localSetIfAbsent(String key, String value, Duration ttl) {
+        Instant now = Instant.now();
+        AtomicBoolean acquired = new AtomicBoolean(false);
+        localFallback.compute(key, (k, existing) -> {
+            if (existing == null || existing.isExpired(now)) {
+                acquired.set(true);
+                return new LocalEntry(value, now.plus(ttl));
+            }
+            return existing;
+        });
+        return acquired.get();
+    }
+
+    private String localGet(String key) {
+        Instant now = Instant.now();
+        LocalEntry entry = localFallback.get(key);
+        if (entry == null || entry.isExpired(now)) {
+            localFallback.remove(key);
+            return null;
+        }
+        return entry.value();
+    }
+
+    private long localIncrement(String key, Duration ttl) {
+        Instant now = Instant.now();
+        LocalEntry updated = localFallback.compute(key, (k, existing) -> {
+            if (existing == null || existing.isExpired(now)) {
+                return new LocalEntry("1", now.plus(ttl));
+            }
+            long next = Long.parseLong(existing.value()) + 1L;
+            return new LocalEntry(Long.toString(next), existing.expiresAt());
+        });
+        return Long.parseLong(updated.value());
+    }
+}

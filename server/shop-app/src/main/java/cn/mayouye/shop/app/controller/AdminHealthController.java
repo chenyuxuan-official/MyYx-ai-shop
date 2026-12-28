@@ -1,9 +1,12 @@
 package cn.mayouye.shop.app.controller;
 
 import cn.mayouye.shop.common.ApiResult;
+import cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper;
+import cn.mayouye.shop.infra.redis.RedisGuardService;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -12,6 +15,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/admin")
 public class AdminHealthController {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final RedisGuardService redisGuardService;
+    private final OutboxTaskMapper outboxTaskMapper;
+
+    public AdminHealthController(
+            JdbcTemplate jdbcTemplate,
+            RedisGuardService redisGuardService,
+            OutboxTaskMapper outboxTaskMapper) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.redisGuardService = redisGuardService;
+        this.outboxTaskMapper = outboxTaskMapper;
+    }
 
     public record AdminHealthVO(
             String status,
@@ -23,8 +39,19 @@ public class AdminHealthController {
     @Operation(summary = "管理端健康检查")
     @GetMapping("/health")
     public ApiResult<AdminHealthVO> health() {
+        String dbStatus;
+        int backlog = 0;
+        try {
+            jdbcTemplate.queryForObject("SELECT 1", Integer.class);
+            dbStatus = "UP";
+            backlog = (int) outboxTaskMapper.countBacklog();
+        } catch (Exception ex) {
+            dbStatus = "DOWN";
+        }
+        String redisStatus = redisGuardService.pingRedis() ? "UP" : "DEGRADED";
+        String overall = "UP".equals(dbStatus) ? "UP" : "DOWN";
         return ApiResult.ok(
-                new AdminHealthVO("UP", "PENDING_M1_BIND", "PENDING_M1_BIND", "PENDING_M1_BIND", 0),
+                new AdminHealthVO(overall, dbStatus, redisStatus, "MOCK_LOG", backlog),
                 TraceIdFilter.currentTraceId());
     }
 }

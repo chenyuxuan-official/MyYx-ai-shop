@@ -5,9 +5,27 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import cn.mayouye.shop.core.payment.PaymentCallbackService;
+import cn.mayouye.shop.core.inventory.VoucherInventoryService;
+import cn.mayouye.shop.core.order.OrderService;
+import cn.mayouye.shop.infra.persistence.entity.CategoryEntity;
+import cn.mayouye.shop.infra.persistence.entity.FulfillmentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.ProductBrandEntity;
+import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
+import cn.mayouye.shop.infra.persistence.entity.SpecFulfillmentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.SpecPaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
+import cn.mayouye.shop.infra.persistence.mapper.CategoryMapper;
+import cn.mayouye.shop.infra.persistence.mapper.FulfillmentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.PaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ProductBrandMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
+import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.SpecPaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import cn.mayouye.shop.paymentgateway.ZPayConfig;
 import cn.mayouye.shop.paymentgateway.ZPayGatewayAdapter;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -15,28 +33,189 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class ShopGoldenPathContractTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @Autowired
-    private PaymentCallbackService paymentCallbackService;
+    private OrderService orderService;
+
+    @Autowired
+    private VoucherInventoryService voucherInventoryService;
 
     @Autowired
     private ZPayConfig zPayConfig;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private CategoryMapper categoryMapper;
+
+    @Autowired
+    private ProductBrandMapper productBrandMapper;
+
+    @Autowired
+    private ProductSpecMapper productSpecMapper;
+
+    @Autowired
+    private FulfillmentMethodMapper fulfillmentMethodMapper;
+
+    @Autowired
+    private SpecFulfillmentMethodMapper specFulfillmentMethodMapper;
+
+    @Autowired
+    private PaymentMethodMapper paymentMethodMapper;
+
+    @Autowired
+    private SpecPaymentMethodMapper specPaymentMethodMapper;
+
+    @Autowired
+    private VoucherPoolMapper voucherPoolMapper;
+
+    private Long specId;
+    private Long voucherMethodId;
+    private Long zpayPaymentMethodId;
+
+    @BeforeEach
+    void resetAndSeedCatalogFixture() {
+        jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
+        for (String table : new String[] {
+            "notification_record",
+            "outbox_task",
+            "order_status_log",
+            "manual_work_order",
+            "payment_callback_log",
+            "payment_proof",
+            "refund_record",
+            "payment_record",
+            "inventory_log",
+            "voucher_code",
+            "voucher_pool",
+            "shop_order",
+            "spec_payment_method",
+            "spec_fulfillment_method",
+            "fulfillment_method",
+            "product_spec",
+            "product_brand",
+            "category"
+        }) {
+            jdbcTemplate.execute("DELETE FROM " + table);
+        }
+        jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 1");
+
+        Instant now = Instant.now();
+        CategoryEntity category = new CategoryEntity();
+        category.setName("AI 会员代充");
+        category.setIconUrl("");
+        category.setSortOrder(10);
+        category.setStatus("ACTIVE");
+        category.setCreatedAt(now);
+        category.setUpdatedAt(now);
+        categoryMapper.insert(category);
+
+        ProductBrandEntity brand = new ProductBrandEntity();
+        brand.setCategoryId(category.getId());
+        brand.setName("ChatGPT · OpenAI");
+        brand.setSubtitle("独享 Plus / Team 卡密秒发，支持邮箱自动备份");
+        brand.setDescription("首期主打 ChatGPT 会员规格，后续平滑扩展 Gemini 与 Claude。");
+        brand.setLogoUrl("");
+        brand.setCoverUrl("");
+        brand.setIsFeatured(1);
+        brand.setSortOrder(10);
+        brand.setStatus("ON_SALE");
+        brand.setCreatedAt(now);
+        brand.setUpdatedAt(now);
+        productBrandMapper.insert(brand);
+
+        ProductSpecEntity spec = new ProductSpecEntity();
+        spec.setBrandId(brand.getId());
+        spec.setName("ChatGPT Plus 独享月卡");
+        spec.setDescription("自动发卡密 + 合作兑换页图文指引");
+        spec.setIntro("下单支付后自动发卡并邮件兜底");
+        spec.setPrice(new BigDecimal("89.00"));
+        spec.setCostPrice(new BigDecimal("60.00"));
+        spec.setUpstreamCode("GPT-PLUS-1M");
+        spec.setMustRead("请确认账号当前无活跃订阅");
+        spec.setMustReadAck(1);
+        spec.setRedeemUrl("https://redeem.example.com/");
+        spec.setRedeemBtnText("前往合作兑换页立即使用");
+        spec.setRedeemGuide("1. 复制卡密 2. 打开兑换页粘贴");
+        spec.setStatus("ON_SALE");
+        spec.setSortOrder(10);
+        spec.setCreatedAt(now);
+        spec.setUpdatedAt(now);
+        productSpecMapper.insert(spec);
+        this.specId = spec.getId();
+
+        FulfillmentMethodEntity fm = new FulfillmentMethodEntity();
+        fm.setName("卡密自动发货");
+        fm.setType("VOUCHER");
+        fm.setDescription("付款后即时发卡密并同步发至邮箱");
+        fm.setPriceDelta(BigDecimal.ZERO);
+        fm.setRequiredFieldsJson("[]");
+        fm.setIsActive(1);
+        fm.setSortOrder(10);
+        fm.setCreatedAt(now);
+        fm.setUpdatedAt(now);
+        fulfillmentMethodMapper.insert(fm);
+        this.voucherMethodId = fm.getId();
+
+        SpecFulfillmentMethodEntity sfm = new SpecFulfillmentMethodEntity();
+        sfm.setSpecId(spec.getId());
+        sfm.setMethodId(fm.getId());
+        sfm.setPriceDeltaOverride(null);
+        sfm.setManualStockMode("UNLIMITED");
+        sfm.setManualStockQty(0);
+        sfm.setIsActive(1);
+        sfm.setSortOrder(10);
+        specFulfillmentMethodMapper.insert(sfm);
+
+        PaymentMethodEntity zpayPm = paymentMethodMapper.selectOne(new LambdaQueryWrapper<PaymentMethodEntity>()
+                .eq(PaymentMethodEntity::getProviderCode, "ZPAY")
+                .last("LIMIT 1"));
+        assertNotNull(zpayPm, "Flyway V1 seed must include ZPAY payment_method");
+        this.zpayPaymentMethodId = zpayPm.getId();
+
+        SpecPaymentMethodEntity spm = new SpecPaymentMethodEntity();
+        spm.setSpecId(spec.getId());
+        spm.setPaymentMethodId(zpayPm.getId());
+        spm.setIsActive(1);
+        spm.setSortOrder(10);
+        specPaymentMethodMapper.insert(spm);
+
+        VoucherPoolEntity pool = new VoucherPoolEntity();
+        pool.setSpecId(spec.getId());
+        pool.setName("GPT Plus 合同测试库存池");
+        pool.setLowStockThreshold(1);
+        pool.setStatus("ACTIVE");
+        pool.setCreatedAt(now);
+        pool.setUpdatedAt(now);
+        voucherPoolMapper.insert(pool);
+
+        voucherInventoryService.importVoucherCode(pool.getId(), "BATCH-CONTRACT", "CONTRACT-CODE-001", null);
+        voucherInventoryService.importVoucherCode(pool.getId(), "BATCH-CONTRACT", "CONTRACT-CODE-002", null);
+        voucherInventoryService.importVoucherCode(pool.getId(), "BATCH-CONTRACT", "CONTRACT-CODE-003", null);
+    }
 
     @Test
     void siteConfigAndCatalogConformToApiV03Contract() throws Exception {
@@ -66,14 +245,24 @@ class ShopGoldenPathContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.status").value("UP"))
+                .andExpect(jsonPath("$.data.database").value("UP"))
                 .andExpect(jsonPath("$.data.outboxBacklog").value(0));
     }
 
     @Test
     void zpayCallbackVerifiesSignatureAndReturnRedirectsByOrderNo() throws Exception {
-        String paymentNo = ZPayGatewayAdapter.generatePaymentNo();
-        String orderNo = "ORD20261228K9X2M7Q4P1";
-        paymentCallbackService.registerPendingPayment(paymentNo, orderNo, new BigDecimal("89.00"));
+        OrderService.CreateResponse created = orderService.create(
+                new OrderService.CreateRequest(
+                        String.valueOf(specId),
+                        String.valueOf(voucherMethodId),
+                        String.valueOf(zpayPaymentMethodId),
+                        1,
+                        "buyer@example.com",
+                        true),
+                "idem-contract-" + UUID.randomUUID());
+
+        String paymentNo = created.payment().paymentNo();
+        String orderNo = created.orderNo();
 
         // 1. 篡改/非法签名必须被拒
         mockMvc.perform(get("/api/callbacks/zpay")

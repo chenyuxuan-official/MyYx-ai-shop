@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.mayouye.shop.infra.persistence.mapper.PaymentRecordMapper">
+
+    <select id="selectByPaymentNoForUpdate" resultType="cn.mayouye.shop.infra.persistence.entity.PaymentRecordEntity">
+        SELECT *
+        FROM payment_record
+        WHERE payment_no = #{paymentNo}
+        FOR UPDATE
+    </select>
+
+    <select id="countPaidByOrderId" resultType="long">
+        SELECT COUNT(*)
+        FROM payment_record
+        WHERE order_id = #{orderId}
+          AND status = 'PAID'
+    </select>
+
+</mapper>

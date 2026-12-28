@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper">
+
+    <select id="selectNextAvailableForUpdateSkipLocked" resultType="cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity">
+        SELECT id, pool_id, batch_no, code_ciphertext, key_version, code_hash, active_code_hash,
+               status, order_id, delivered_at, invalidated_at, created_at
+        FROM voucher_code
+        WHERE pool_id = #{poolId}
+          AND status = 'AVAILABLE'
+        ORDER BY id ASC
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="markDelivered">
+        UPDATE voucher_code
+        SET status = 'DELIVERED',
+            order_id = #{orderId},
+            delivered_at = #{deliveredAt}
+        WHERE id = #{id}
+          AND status = 'AVAILABLE'
+    </update>
+
+    <select id="countAvailableByPoolId" resultType="long">
+        SELECT COUNT(*)
+        FROM voucher_code
+        WHERE pool_id = #{poolId}
+          AND status = 'AVAILABLE'
+    </select>
+
+</mapper>

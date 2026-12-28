@@ -1,0 +1,207 @@
+package cn.mayouye.shop.infra.outbox;
+
+import cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity;
+import cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper;
+import jakarta.annotation.PreDestroy;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * 可靠 Outbox 异步投递调度器：
+ * 1. 短事务内通过 FOR UPDATE SKIP LOCKED 抢占任务并写入租约（locked_by / locked_until）；
+ * 2. 事务外执行业务处理器（零事务内外部网络 I/O）；
+ * 3. 支持事务提交后 afterCommit 立即异步唤醒与定时扫描兜底。
+ */
+@Component
+public class OutboxDispatcher {
+
+    private static final Logger log = LoggerFactory.getLogger(OutboxDispatcher.class);
+    private static final long LEASE_SECONDS = 60L;
+
+    private final OutboxTaskMapper outboxTaskMapper;
+    private final List<OutboxTaskHandler> handlers;
+    private final TransactionTemplate requiresNewTx;
+    private final boolean schedulingEnabled;
+    private final String workerId = "worker-" + UUID.randomUUID().toString().substring(0, 8);
+    private final ExecutorService asyncExecutor = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "shop-outbox-async");
+        t.setDaemon(true);
+        return t;
+    });
+
+    public OutboxDispatcher(
+            OutboxTaskMapper outboxTaskMapper,
+            List<OutboxTaskHandler> handlers,
+            PlatformTransactionManager transactionManager,
+            @Value("${shop.outbox.scheduling-enabled:true}") boolean schedulingEnabled) {
+        this.outboxTaskMapper = outboxTaskMapper;
+        this.handlers = handlers;
+        this.schedulingEnabled = schedulingEnabled;
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    public void triggerAfterCommit(Long taskId) {
+        if (taskId == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    asyncExecutor.submit(() -> {
+                        try {
+                            dispatchTaskById(taskId);
+                        } catch (Exception ex) {
+                            log.warn("Async outbox dispatch failed for taskId={}: {}", taskId, ex.getMessage());
+                        }
+                    });
+                }
+            });
+        } else {
+            asyncExecutor.submit(() -> dispatchTaskById(taskId));
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${shop.outbox.poll-delay-ms:5000}")
+    public void scheduledPoll() {
+        if (!schedulingEnabled) {
+            return;
+        }
+        try {
+            dispatchBatch(20);
+        } catch (Exception ex) {
+            log.warn("Scheduled outbox poll error: {}", ex.getMessage());
+        }
+    }
+
+    public boolean dispatchTaskById(Long taskId) {
+        OutboxTaskEntity claimed = requiresNewTx.execute(status -> {
+            Instant now = Instant.now();
+            OutboxTaskEntity task = outboxTaskMapper.selectTaskByIdForUpdateSkipLocked(taskId, now);
+            if (task == null) {
+                return null;
+            }
+            claimTask(task, now);
+            return task;
+        });
+        if (claimed == null) {
+            return false;
+        }
+        executeClaimedTask(claimed);
+        return true;
+    }
+
+    public int dispatchBatch(int limit) {
+        List<OutboxTaskEntity> claimed = requiresNewTx.execute(status -> {
+            Instant now = Instant.now();
+            List<OutboxTaskEntity> due = outboxTaskMapper.selectDueTasksForUpdateSkipLocked(now, limit);
+            for (OutboxTaskEntity task : due) {
+                claimTask(task, now);
+            }
+            return due;
+        });
+        if (claimed == null || claimed.isEmpty()) {
+            return 0;
+        }
+        int processed = 0;
+        for (OutboxTaskEntity task : claimed) {
+            executeClaimedTask(task);
+            processed++;
+        }
+        return processed;
+    }
+
+    private void claimTask(OutboxTaskEntity task, Instant now) {
+        task.setStatus("PROCESSING");
+        task.setAttempts((task.getAttempts() == null ? 0 : task.getAttempts()) + 1);
+        task.setLockedBy(workerId);
+        task.setLockedUntil(now.plusSeconds(LEASE_SECONDS));
+        task.setUpdatedAt(now);
+        outboxTaskMapper.updateById(task);
+    }
+
+    private void executeClaimedTask(OutboxTaskEntity task) {
+        try {
+            OutboxTaskHandler handler = handlers.stream()
+                    .filter(h -> h.supports(task.getTaskType()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("No OutboxTaskHandler for type=" + task.getTaskType()));
+            // 事务外执行（可能含邮件发送等 I/O）
+            handler.handle(task);
+            markSucceeded(task.getId());
+        } catch (Exception ex) {
+            String sanitizedError = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            if (sanitizedError.length() > 500) {
+                sanitizedError = sanitizedError.substring(0, 500);
+            }
+            log.warn("Outbox task failed id={} type={} attempts={}: {}",
+                    task.getId(), task.getTaskType(), task.getAttempts(), sanitizedError);
+            markFailedOrDead(task.getId(), task.getAttempts(), task.getMaxAttempts(), sanitizedError);
+        }
+    }
+
+    private void markSucceeded(Long taskId) {
+        requiresNewTx.executeWithoutResult(status -> {
+            OutboxTaskEntity entity = outboxTaskMapper.selectById(taskId);
+            if (entity == null) {
+                return;
+            }
+            Instant now = Instant.now();
+            entity.setStatus("SUCCEEDED");
+            entity.setLockedBy(null);
+            entity.setLockedUntil(null);
+            entity.setLastError("");
+            entity.setUpdatedAt(now);
+            outboxTaskMapper.updateById(entity);
+        });
+    }
+
+    private void markFailedOrDead(Long taskId, Integer attempts, Integer maxAttempts, String error) {
+        requiresNewTx.executeWithoutResult(status -> {
+            OutboxTaskEntity entity = outboxTaskMapper.selectById(taskId);
+            if (entity == null) {
+                return;
+            }
+            Instant now = Instant.now();
+            int cur = attempts == null ? 1 : attempts;
+            int max = maxAttempts == null ? 5 : maxAttempts;
+            if (cur >= max) {
+                entity.setStatus("DEAD");
+            } else {
+                entity.setStatus("PENDING");
+                long backoffSec = Math.min(300L, (1L << Math.min(cur, 8)) * 5L);
+                entity.setNextRetryAt(now.plusSeconds(backoffSec));
+            }
+            entity.setLockedBy(null);
+            entity.setLockedUntil(null);
+            entity.setLastError(error);
+            entity.setUpdatedAt(now);
+            outboxTaskMapper.updateById(entity);
+        });
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        asyncExecutor.shutdown();
+        try {
+            asyncExecutor.awaitTermination(3, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

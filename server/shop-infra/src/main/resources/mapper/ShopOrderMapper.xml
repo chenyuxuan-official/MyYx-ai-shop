@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper">
+
+    <select id="selectByIdForUpdate" resultType="cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity">
+        SELECT *
+        FROM shop_order
+        WHERE id = #{id}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByOrderNoForUpdate" resultType="cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity">
+        SELECT *
+        FROM shop_order
+        WHERE order_no = #{orderNo}
+        FOR UPDATE
+    </select>
+
+    <update id="markVoucherViewedIfNull">
+        UPDATE shop_order
+        SET voucher_viewed_at = #{viewedAt},
+            updated_at = #{viewedAt}
+        WHERE id = #{id}
+          AND voucher_viewed_at IS NULL
+    </update>
+
+    <update id="markDeliveryEmailSent">
+        UPDATE shop_order
+        SET delivery_email_sent_at = COALESCE(delivery_email_sent_at, #{sentAt}),
+            updated_at = #{sentAt}
+        WHERE id = #{id}
+    </update>
+
+    <select id="selectRecentByEmail" resultType="cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity">
+        SELECT *
+        FROM shop_order
+        WHERE email = #{email}
+        <if test="orderNo != null and orderNo != ''">
+            AND order_no = #{orderNo}
+        </if>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

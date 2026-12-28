@@ -6,6 +6,30 @@ spring:
     name: mayouye-shop
   jackson:
     time-zone: UTC
+  datasource:
+    url: ${SHOP_DB_URL:jdbc:mysql://${SHOP_DB_HOST:127.0.0.1}:${SHOP_DB_PORT:3306}/${SHOP_DB_NAME:mayou_shop_dev}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}
+    username: ${SHOP_DB_USERNAME:}
+    password: ${SHOP_DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${SHOP_DB_MAX_POOL_SIZE:20}
+      minimum-idle: ${SHOP_DB_MIN_IDLE:4}
+      connection-timeout: 10000
+  flyway:
+    enabled: ${SHOP_FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+  data:
+    redis:
+      host: ${SHOP_REDIS_HOST:127.0.0.1}
+      port: ${SHOP_REDIS_PORT:6379}
+      password: ${SHOP_REDIS_PASSWORD:}
+      timeout: 2000ms
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
 
 springdoc:
   api-docs:
@@ -14,7 +38,21 @@ springdoc:
     enabled: false
 
 shop:
+  redis:
+    enabled: ${SHOP_REDIS_ENABLED:true}
+  outbox:
+    scheduling-enabled: ${SHOP_OUTBOX_SCHEDULING_ENABLED:true}
+    poll-delay-ms: ${SHOP_OUTBOX_POLL_DELAY_MS:5000}
+  crypto:
+    master-key: ${APP_CRYPTO_MASTER_KEY:dev-placeholder-aes256-key-32len}
+    key-version: ${APP_CRYPTO_KEY_VERSION:1}
+    hash-pepper: ${APP_HASH_PEPPER:dev-placeholder-hmac-pepper-2026}
+  security:
+    order-cookie-secret: ${APP_ORDER_COOKIE_SECRET:dev-placeholder-order-cookie-key}
+    cookie:
+      secure: ${SHOP_COOKIE_SECURE:true}
   payment:
+    callback-base-url: ${SHOP_CALLBACK_BASE_URL:https://shop.example.com}
     zpay:
       gateway-base-url: ${SHOP_ZPAY_GATEWAY_BASE_URL:https://zpayz.cn}
       pid: ${SHOP_ZPAY_PID:DEV_PLACEHOLDER_PID}

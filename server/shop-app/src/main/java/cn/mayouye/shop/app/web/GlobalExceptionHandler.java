@@ -4,37 +4,39 @@ import cn.mayouye.shop.common.ApiResult;
 import cn.mayouye.shop.common.BusinessException;
 import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
-
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResult<Void>> handleBusiness(BusinessException ex) {
         ErrorCode ec = ex.errorCode();
-        return ResponseEntity.status(ec.httpStatus())
-                .body(ApiResult.error(ec.code(), ex.getMessage(), TraceIdFilter.currentTraceId()));
+        return ResponseEntity.status(ec.httpStatus()).body(ApiResult.error(ec.code(), ex.getMessage(), TraceIdFilter.currentTraceId()));
+    }
+
+    @ExceptionHandler({MethodArgumentNotValidException.class, ConstraintViolationException.class, HttpMessageNotReadableException.class, MissingRequestHeaderException.class})
+    public ResponseEntity<ApiResult<Void>> handleValidation(Exception ex) {
+        return ResponseEntity.badRequest().body(ApiResult.error(ErrorCode.INVALID_PARAM.code(), ErrorCode.INVALID_PARAM.defaultMessage(), TraceIdFilter.currentTraceId()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<ApiResult<Void>> handleIllegalArgument(IllegalArgumentException ex) {
-        return ResponseEntity.badRequest()
-                .body(ApiResult.error(
-                        ErrorCode.INVALID_PARAM.code(),
-                        ex.getMessage(),
-                        TraceIdFilter.currentTraceId()));
+        return ResponseEntity.badRequest().body(ApiResult.error(ErrorCode.INVALID_PARAM.code(), ex.getMessage(), TraceIdFilter.currentTraceId()));
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResult<Void>> handleUnexpected(Exception ex) {
         log.error("Unhandled exception, traceId={}", TraceIdFilter.currentTraceId(), ex);
-        return ResponseEntity.internalServerError()
-                .body(ApiResult.error(ErrorCode.INTERNAL_ERROR, TraceIdFilter.currentTraceId()));
+        return ResponseEntity.internalServerError().body(ApiResult.error(ErrorCode.INTERNAL_ERROR, TraceIdFilter.currentTraceId()));
     }
 }
