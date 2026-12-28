@@ -1,0 +1,13 @@
+{
+  "name": "shop-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "generate:types": "pnpm --filter @shop/api-types run generate",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}

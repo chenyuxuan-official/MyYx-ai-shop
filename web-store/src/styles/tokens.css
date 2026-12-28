@@ -1,0 +1,59 @@
+/* 方案 A：深夜食堂 · 暖金夜宵铺（Semantic CSS Variables） */
+:root {
+  --store-bg-canvas: #fbf8f3;
+  --store-bg-glow: radial-gradient(700px 340px at 14% -4%, rgba(200, 125, 40, 0.1), transparent 65%),
+    radial-gradient(620px 300px at 88% 0%, rgba(245, 190, 110, 0.11), transparent 60%);
+  --store-bg-surface: #ffffff;
+  --store-bg-subtle: #f4efe6;
+  --store-bg-hover: #efe8dc;
+
+  --store-text-primary: #1c1917;
+  --store-text-secondary: #57534e;
+  --store-text-muted: #8c857b;
+
+  --store-border-default: #e7dfd3;
+  --store-border-strong: #d5c8b5;
+
+  --store-accent: #c87d28;
+  --store-accent-hover: #af691c;
+  --store-accent-soft: #fef5e7;
+  --store-accent-border: #e9bc7b;
+
+  --store-cta-bg: #1c1917;
+  --store-cta-fg: #fdf8f0;
+
+  --store-status-ok: #15803d;
+  --store-status-ok-soft: #ecfdf5;
+  --store-status-warn: #b45309;
+  --store-status-warn-soft: #fffbeb;
+  --store-status-danger: #b91c1c;
+  --store-status-danger-soft: #fef2f2;
+
+  --store-radius-card: 20px;
+  --store-radius-item: 14px;
+  --store-radius-btn: 12px;
+
+  --store-shadow-card: 0 8px 28px rgba(28, 25, 23, 0.055), 0 1px 2px rgba(28, 25, 23, 0.04);
+  --store-shadow-float: 0 16px 40px rgba(28, 25, 23, 0.08);
+
+  --store-font-sans: 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --store-font-serif: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif;
+  --store-font-mono: 'Cascadia Mono', Consolas, 'SFMono-Regular', monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--store-font-sans);
+  background-color: var(--store-bg-canvas);
+  background-image: var(--store-bg-glow);
+  color: var(--store-text-primary);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}

@@ -1,0 +1,217 @@
+.store-page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.store-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(251, 248, 243, 0.88);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--store-border-default);
+}
+
+.store-topbar-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.store-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.store-brand-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  background: var(--store-cta-bg);
+  color: var(--store-accent-border);
+  font-family: var(--store-font-serif);
+  font-size: 18px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--store-shadow-card);
+}
+
+.store-brand-title {
+  margin: 0;
+  font-family: var(--store-font-serif);
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--store-text-primary);
+}
+
+.store-brand-sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--store-text-muted);
+}
+
+.store-order-btn {
+  border: 1px solid var(--store-border-strong);
+  background: var(--store-bg-surface);
+  color: var(--store-text-primary);
+  border-radius: var(--store-radius-btn);
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.store-order-btn:hover {
+  background: var(--store-bg-subtle);
+}
+
+.store-main {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+  flex: 1;
+}
+
+.store-announcement {
+  background: var(--store-accent-soft);
+  border: 1px solid var(--store-accent-border);
+  color: var(--store-text-primary);
+  border-radius: var(--store-radius-item);
+  padding: 12px 16px;
+  font-size: 13px;
+  margin-bottom: 20px;
+}
+
+.store-card {
+  background: var(--store-bg-surface);
+  border: 1px solid var(--store-border-default);
+  border-radius: var(--store-radius-card);
+  box-shadow: var(--store-shadow-card);
+  padding: 24px;
+}
+
+.store-brand-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--store-border-default);
+}
+
+.store-brand-name {
+  margin: 0;
+  font-family: var(--store-font-serif);
+  font-size: 24px;
+  color: var(--store-text-primary);
+}
+
+.store-brand-desc {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--store-text-secondary);
+}
+
+.store-price {
+  font-family: var(--store-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--store-accent);
+}
+
+.store-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.store-spec-item {
+  border: 1px solid var(--store-border-default);
+  background: var(--store-bg-subtle);
+  border-radius: var(--store-radius-item);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.store-spec-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.store-spec-title {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--store-text-primary);
+}
+
+.store-spec-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--store-text-secondary);
+}
+
+.store-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.store-badge--ok {
+  background: var(--store-status-ok-soft);
+  color: var(--store-status-ok);
+}
+
+.store-badge--warn {
+  background: var(--store-status-warn-soft);
+  color: var(--store-status-warn);
+}
+
+.store-upcoming {
+  margin-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--store-text-muted);
+}
+
+.store-upcoming-tag {
+  border: 1px dashed var(--store-border-strong);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--store-bg-surface);
+}
+
+.store-footer {
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 16px 20px 28px;
+  border-top: 1px solid var(--store-border-default);
+  color: var(--store-text-muted);
+  font-size: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}

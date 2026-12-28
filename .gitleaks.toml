@@ -1,0 +1,16 @@
+title = "mayou-ai-shop gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "仅放行已核实的单元测试占位夹具，严禁放行真实凭据或隐私信息"
+regexes = [
+  '''SECRET_ABC_123''',
+  '''DRYRUN_SECRET_KEY_FOR_SELF_CHECK''',
+  '''DEV_PLACEHOLDER_KEY''',
+  '''0123456789abcdef0123456789abcdef'''
+]
+paths = [
+  '''pnpm-lock\.yaml$'''
+]

@@ -1,0 +1,455 @@
+{
+  "openapi" : "3.1.0",
+  "info" : {
+    "title" : "麻油夜宵AI小铺 API",
+    "description" : "对齐架构基线 v1.1 / 数据库设计稿 v0.3 / API 接口设计稿 v0.3",
+    "version" : "0.3.0"
+  },
+  "servers" : [ {
+    "url" : "http://localhost",
+    "description" : "Generated server url"
+  } ],
+  "tags" : [ {
+    "name" : "Payment Callbacks",
+    "description" : "第三方聚合支付回调与回跳中转"
+  }, {
+    "name" : "Admin Health",
+    "description" : "管理端运行健康检查"
+  }, {
+    "name" : "Shop Catalog",
+    "description" : "顾客端商品分类与商品浏览"
+  }, {
+    "name" : "Shop Site Config",
+    "description" : "顾客端站点轻量配置（GAP-03）"
+  } ],
+  "paths" : {
+    "/api/callbacks/zpay/return" : {
+      "get" : {
+        "tags" : [ "Payment Callbacks" ],
+        "summary" : "ZPay 同步回跳中转（GET/POST 均转 303 落地页，不判付）",
+        "operationId" : "handleReturn",
+        "parameters" : [ {
+          "name" : "out_trade_no",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Payment Callbacks" ],
+        "summary" : "ZPay 同步回跳中转（GET/POST 均转 303 落地页，不判付）",
+        "operationId" : "handleReturn_1",
+        "parameters" : [ {
+          "name" : "out_trade_no",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        }
+      }
+    },
+    "/api/callbacks/zpay" : {
+      "get" : {
+        "tags" : [ "Payment Callbacks" ],
+        "summary" : "ZPay 异步支付结果通知（GET 主入口）",
+        "operationId" : "notifyGet",
+        "parameters" : [ {
+          "name" : "params",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Payment Callbacks" ],
+        "summary" : "ZPay 异步支付结果通知（POST 兼容入口）",
+        "operationId" : "notifyPost",
+        "parameters" : [ {
+          "name" : "params",
+          "in" : "query",
+          "required" : true,
+          "schema" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/plain" : {
+                "schema" : {
+                  "type" : "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/site-config" : {
+      "get" : {
+        "tags" : [ "Shop Site Config" ],
+        "summary" : "获取站点公开配置",
+        "operationId" : "getSiteConfig",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSiteConfigVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/products" : {
+      "get" : {
+        "tags" : [ "Shop Catalog" ],
+        "summary" : "获取上架品牌与规格概要列表",
+        "operationId" : "listProducts",
+        "parameters" : [ {
+          "name" : "categoryId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "featured",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListProductBrandVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/categories" : {
+      "get" : {
+        "tags" : [ "Shop Catalog" ],
+        "summary" : "获取上架分类列表",
+        "operationId" : "listCategories",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListCategoryVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/health" : {
+      "get" : {
+        "tags" : [ "Admin Health" ],
+        "summary" : "管理端健康检查",
+        "operationId" : "health",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminHealthVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components" : {
+    "schemas" : {
+      "ApiResultSiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SiteConfigVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "siteName" : {
+            "type" : "string"
+          },
+          "announcement" : {
+            "type" : "string"
+          },
+          "supportContact" : {
+            "$ref" : "#/components/schemas/SupportContactVO"
+          },
+          "upcomingBrands" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "SupportContactVO" : {
+        "type" : "object",
+        "properties" : {
+          "tg" : {
+            "type" : "string"
+          },
+          "wechat" : {
+            "type" : "string"
+          },
+          "email" : {
+            "type" : "string"
+          },
+          "hours" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultListProductBrandVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ProductBrandVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ProductBrandVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "categoryId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "subtitle" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "logoUrl" : {
+            "type" : "string"
+          },
+          "coverUrl" : {
+            "type" : "string"
+          },
+          "featured" : {
+            "type" : "boolean"
+          },
+          "minPrice" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "specs" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ProductSpecSummaryVO"
+            }
+          }
+        }
+      },
+      "ProductSpecSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "price" : {
+            "type" : "string"
+          },
+          "stockStatus" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultListCategoryVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CategoryVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "CategoryVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "iconUrl" : {
+            "type" : "string"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        }
+      },
+      "AdminHealthVO" : {
+        "type" : "object",
+        "properties" : {
+          "status" : {
+            "type" : "string"
+          },
+          "database" : {
+            "type" : "string"
+          },
+          "redis" : {
+            "type" : "string"
+          },
+          "mail" : {
+            "type" : "string"
+          },
+          "outboxBacklog" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultAdminHealthVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminHealthVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      }
+    }
+  }
+}

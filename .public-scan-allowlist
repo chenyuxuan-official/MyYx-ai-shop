@@ -1,0 +1,6 @@
+# 公开仓推送防泄密扫描白名单（格式：文件路径正则 || 命中行正则）
+# 仅允许放行已核实的合法单元测试夹具，严禁放行真实密钥、个人邮箱或本机路径。
+
+^server/shop-payment-gateway/src/test/.*ZPayGatewayAdapterTest\.java$ || key=SECRET_ABC_123
+^server/shop-infra/src/test/.*CryptoServicesTest\.java$ || 0123456789abcdef0123456789abcdef
+^server/shop-app/src/test/.*ShopGoldenPathContractTest\.java$ || 00000000000000000000000000000000
