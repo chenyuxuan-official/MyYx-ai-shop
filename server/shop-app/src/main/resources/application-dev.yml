@@ -1,0 +1,8 @@
+shop:
+  payment:
+    mock-enabled: true
+  security:
+    cookie:
+      secure: false
+  demo-seed:
+    enabled: true

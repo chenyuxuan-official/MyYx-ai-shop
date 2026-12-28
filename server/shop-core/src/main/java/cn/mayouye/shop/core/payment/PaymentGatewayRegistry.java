@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Component;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 /**
  * 聚合支付适配器注册中心：核心业务通过 providerCode 解耦具体渠道实现。
@@ -20,11 +22,14 @@ public class PaymentGatewayRegistry {
     private final ZPayGatewayAdapter zPayGatewayAdapter;
     private final MockAggregatePaymentGateway mockGateway;
 
-    public PaymentGatewayRegistry(ZPayConfig zPayConfig) {
+    public PaymentGatewayRegistry(ZPayConfig zPayConfig, Environment env) {
         this.zPayGatewayAdapter = new ZPayGatewayAdapter(zPayConfig);
         this.mockGateway = new MockAggregatePaymentGateway();
         register(zPayGatewayAdapter);
-        register(mockGateway);
+        if (env.acceptsProfiles(Profiles.of("(dev | test) & !prod & !production"))
+                && env.getProperty("shop.payment.mock-enabled", Boolean.class, false)) {
+            register(mockGateway);
+        }
     }
 
     public void register(PaymentGatewayAdapter adapter) {

@@ -29,7 +29,7 @@ public final class MockAggregatePaymentGateway implements PaymentGatewayAdapter 
                 request.paymentNo(),
                 providerCode(),
                 "MOCK_REDIRECT",
-                "/mock-pay/" + request.paymentNo(),
+                "/orders/" + request.extraParam() + "?mockPay=1",
                 Map.of());
     }
 

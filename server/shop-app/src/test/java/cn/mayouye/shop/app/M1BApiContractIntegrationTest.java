@@ -7,6 +7,18 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import cn.mayouye.shop.core.file.PublicFileService;
+import cn.mayouye.shop.core.order.OrderExpirationService;
+import cn.mayouye.shop.core.order.OrderService;
+import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
+import cn.mayouye.shop.app.config.DemoSeed;
+import cn.mayouye.shop.infra.mail.LogMockMailSender;
+import java.util.ArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import cn.mayouye.shop.core.payment.PaymentConfirmService;
+import org.springframework.transaction.annotation.Transactional;
+import static org.awaitility.Awaitility.await;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.infra.persistence.entity.CategoryEntity;
 import cn.mayouye.shop.infra.persistence.entity.FileAssetEntity;
@@ -73,6 +85,12 @@ class M1BApiContractIntegrationTest {
     @Autowired private FileAssetMapper fileAssetMapper;
     @Autowired private VoucherInventoryService voucherInventoryService;
     @Autowired private PublicFileService publicFileService;
+
+    @Autowired private PaymentConfirmService confirm;
+    @Autowired private OrderExpirationService expiration;
+    @Autowired private OrderService orders;
+    @Autowired private PaymentGatewayRegistry gateways;
+    @Autowired private LogMockMailSender mail;
 
     private Long brandId;
     private Long offSaleBrandId;
@@ -401,6 +419,19 @@ class M1BApiContractIntegrationTest {
                 .andExpect(jsonPath("$.data.orderNo").value(orderNo))
                 .andExpect(jsonPath("$.data.outcome").value("DELIVERED"));
 
+        mockMvc.perform(post("/api/callbacks/mock/complete")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(OBJECT_MAPPER.writeValueAsBytes(java.util.Map.of("paymentNo", paymentNo))))
+                .andExpect(jsonPath("$.data.outcome").value("DUPLICATE"));
+        await().untilAsserted(() -> assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_task WHERE status='SUCCEEDED'", Integer.class)));
+        assertFalse(jdbcTemplate.queryForObject("SELECT payload_json FROM outbox_task", String.class)
+                .contains("M1B-E2E-VOUCHER"));
+        Long id = jdbcTemplate.queryForObject("SELECT id FROM shop_order WHERE order_no=?", Long.class, orderNo);
+        assertEquals(1, mail.recentRedactedRecords().stream()
+                .filter(record -> id.equals(record.orderId()) && "e2***@example.com".equals(record.maskedRecipient()))
+                .count());
+
         // 5. 模拟同步回跳中转 -> 303 See Other 到 /pay/return?orderNo=...
         mockMvc.perform(get("/api/callbacks/mock/return").param("out_trade_no", paymentNo))
                 .andExpect(status().isSeeOther())
@@ -429,5 +460,115 @@ class M1BApiContractIntegrationTest {
                 .andExpect(jsonPath("$.data[0].orderNo").value(orderNo))
                 .andExpect(jsonPath("$.data[0].voucherViewedAt", notNullValue()))
                 .andExpect(jsonPath("$.data[0].canRevealDelivery").value(true));
+    }
+
+    @Test
+    void cookieKeepsOnlyFiveNewestOrdersAndRejectsTampering() throws Exception {
+        Cookie cookie = null;
+        var numbers = new ArrayList<String>();
+        for (int i = 0; i < 6; i++) {
+            var request = post("/api/shop/orders").header("Idempotency-Key", UUID.randomUUID().toString())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(OBJECT_MAPPER.writeValueAsBytes(requestBody()));
+            if (cookie != null) request.cookie(cookie);
+            var response = mockMvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse();
+            numbers.add(OBJECT_MAPPER.readTree(response.getContentAsByteArray()).at("/data/orderNo").asText());
+            cookie = new Cookie("shop_order_ctx", response.getHeader("Set-Cookie").split(";", 2)[0].split("=", 2)[1]);
+        }
+        mockMvc.perform(get("/api/shop/orders/recent").cookie(cookie))
+                .andExpect(jsonPath("$.data[*].orderNo", contains(numbers.subList(1, 6).reversed().toArray(String[]::new))));
+        mockMvc.perform(get("/api/shop/orders/" + numbers.getFirst()).cookie(cookie))
+                .andExpect(status().isUnauthorized());
+        cookie.setValue("x" + cookie.getValue());
+        mockMvc.perform(get("/api/shop/orders/" + numbers.getLast()).cookie(cookie))
+                .andExpect(status().isUnauthorized());
+    }
+
+    private OrderService.CreateRequest requestBody() {
+        return new OrderService.CreateRequest(specId.toString(), voucherMethodId.toString(),
+                mockPaymentMethodId.toString(), 1, "cookie@example.com", true);
+    }
+
+    private OrderService.CreateResponse create() {
+        return orders.create(requestBody(), UUID.randomUUID().toString());
+    }
+
+    @Test
+    void expiresOnlyDueUnpaidWithoutProofAndDoesNotReissueOrDeliverLate() throws Exception {
+        var due = create();
+        var proof = create();
+        var future = create();
+        jdbcTemplate.update("UPDATE shop_order SET expired_at=NOW(3) WHERE order_no IN (?,?)", due.orderNo(), proof.orderNo());
+        jdbcTemplate.update("UPDATE shop_order SET proof_submitted_at=NOW(3) WHERE order_no=?", proof.orderNo());
+        expiration.expireDueOrders();
+        expiration.expireDueOrders();
+        assertEquals("CANCELLED", orders.detail(due.orderNo()).orderStatus());
+        assertEquals("PENDING_PAYMENT", orders.detail(proof.orderNo()).orderStatus());
+        assertEquals("PENDING_PAYMENT", orders.detail(future.orderNo()).orderStatus());
+        assertEquals("FAILED", jdbcTemplate.queryForObject("SELECT status FROM payment_record WHERE payment_no=?",
+                String.class, due.payment().paymentNo()));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM order_status_log WHERE source='SCHEDULER' "
+                + "AND to_order_status='CANCELLED'", Integer.class));
+        mockMvc.perform(post("/api/callbacks/mock/complete").contentType(MediaType.APPLICATION_JSON)
+                        .content(OBJECT_MAPPER.writeValueAsBytes(java.util.Map.of("paymentNo", due.payment().paymentNo()))))
+                .andExpect(jsonPath("$.data.outcome").value("PAID_AFTER_CANCEL"));
+        assertEquals("EXCEPTION", orders.detail(due.orderNo()).orderStatus());
+        assertEquals(2, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM voucher_code WHERE status='AVAILABLE'", Integer.class));
+    }
+
+    @Test
+    void expirationRacingConfirmationNeverCancelsDeliveredOrderOrSendsTwice() throws Exception {
+        var order = create();
+        jdbcTemplate.update("UPDATE shop_order SET expired_at=NOW(3) WHERE order_no=?", order.orderNo());
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var close = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                expiration.expireDueOrders();
+                return null;
+            });
+            var pay = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return confirm.confirm(order.payment().paymentNo(), new BigDecimal("94.00"), "TRADE-RACE", "CALLBACK");
+            });
+            close.get(20, TimeUnit.SECONDS);
+            var outcome = pay.get(20, TimeUnit.SECONDS).outcome();
+            var detail = orders.detail(order.orderNo());
+            assertEquals("PAID", detail.paymentStatus());
+            boolean delivered = outcome == PaymentConfirmService.ConfirmOutcome.DELIVERED;
+            if (!delivered) assertEquals(PaymentConfirmService.ConfirmOutcome.PAID_AFTER_CANCEL, outcome);
+            assertEquals(delivered ? "COMPLETED" : "EXCEPTION", detail.orderStatus());
+            assertEquals(delivered ? 1 : 0, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM voucher_code WHERE order_id IS NOT NULL", Integer.class));
+            assertEquals(delivered ? 0 : 1, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM order_status_log WHERE source='SCHEDULER'", Integer.class));
+            await().untilAsserted(() -> assertEquals(delivered ? 1 : 0, jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM outbox_task WHERE status='SUCCEEDED'", Integer.class)));
+        }
+    }
+
+    @Test
+    void expirationReconcilesPaidGatewayBeforeClosing() {
+        var paid = create();
+        jdbcTemplate.update("UPDATE shop_order SET expired_at=NOW(3) WHERE order_no=?", paid.orderNo());
+        gateways.mock().markPaid(paid.payment().paymentNo(), "TRADE-" + paid.orderNo(), new BigDecimal("94.00"));
+        expiration.expireDueOrders();
+        assertEquals("COMPLETED", orders.detail(paid.orderNo()).orderStatus());
+        await().untilAsserted(() -> assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM outbox_task WHERE status='SUCCEEDED'", Integer.class)));
+    }
+
+    @Test
+    @Transactional
+    void demoSeedIsRepeatableWithTwoSpecsAndTwentyEncryptedCodes() {
+        var seed = new DemoSeed(jdbcTemplate, voucherInventoryService);
+        seed.run(null);
+        seed.run(null);
+        assertEquals(20, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM voucher_code WHERE batch_no='M1-DEMO' "
+                + "AND HEX(code_ciphertext) NOT LIKE CONCAT(HEX('DEMO-'),'%')", Integer.class));
+        assertEquals(java.util.List.of(1, 2), jdbcTemplate.queryForList("""
+                SELECT COUNT(*) FROM spec_fulfillment_method f JOIN product_spec s ON s.id=f.spec_id
+                JOIN product_brand b ON b.id=s.brand_id WHERE b.name='ChatGPT' GROUP BY s.id ORDER BY s.id
+                """, Integer.class));
     }
 }
