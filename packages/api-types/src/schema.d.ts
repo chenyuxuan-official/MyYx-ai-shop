@@ -22,6 +22,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/callbacks/mock/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 模拟支付同步回跳中转（GET/POST 均转 303 落地页，不判付） */
+        get: operations["handleReturn_2"];
+        put?: never;
+        /** 模拟支付同步回跳中转（GET/POST 均转 303 落地页，不判付） */
+        post: operations["handleReturn_3"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建订单（单收货邮箱极简直付，强制 quantity=1，签发 HttpOnly Cookie） */
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders/{orderNo}/delivery/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 解锁查看交付结果/明文卡密（no-store，首次写入 voucherViewedAt） */
+        post: operations["reveal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders/recovery/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 核验邮箱验证码并签发订单凭证 Cookie（5 次失败锁定） */
+        post: operations["verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders/recovery/send-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发送跨设备订单找回 6 位一次性邮箱验证码（60s 冷却） */
+        post: operations["send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/callbacks/zpay": {
         parameters: {
             query?: never;
@@ -34,6 +120,40 @@ export interface paths {
         put?: never;
         /** ZPay 异步支付结果通知（POST 兼容入口） */
         post: operations["notifyPost"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/callbacks/mock/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 触发模拟聚合支付成功回调（非生产环境专用，走统一支付确认管道） */
+        post: operations["complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/specs/{specId}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取规格允许的发货方式与已启用支付方式（GAP-04） */
+        get: operations["getSpecOptions"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -66,6 +186,91 @@ export interface paths {
         };
         /** 获取上架品牌与规格概要列表 */
         get: operations["listProducts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/products/{brandId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取上架品牌详情及所属上架规格 */
+        get: operations["getProductBrand"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders/{orderNo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取脱敏订单完整详情（GAP-01） */
+        get: operations["detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders/{orderNo}/payment-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询支付与履约进度（含服务端 5 秒冷却主动查单兜底） */
+        get: operations["status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/orders/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取当前浏览器本机凭证内最近订单摘要列表（GAP-05） */
+        get: operations["recent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shop/files/{fileKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取公开商品图或公开收款码文件（仅 visibility=PUBLIC） */
+        get: operations["getPublicFile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -112,6 +317,179 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        CreateBody: {
+            specId?: string;
+            fulfillmentMethodId?: string;
+            paymentMethodId?: string;
+            /** Format: int32 */
+            quantity: number;
+            email?: string;
+            mustReadAck?: boolean;
+            customerFields?: {
+                [key: string]: string;
+            };
+        };
+        ApiResultCreateResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CreateResponse"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        CreateResponse: {
+            orderNo?: string;
+            orderAccessToken?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            totalAmount?: string;
+            currency?: string;
+            payment?: components["schemas"]["Payment"];
+            /** Format: date-time */
+            expiredAt?: string;
+        };
+        Payment: {
+            paymentNo?: string;
+            channelType?: string;
+            subChannel?: string;
+            payUrl?: string;
+            qrCodePublicUrl?: string;
+        };
+        ApiResultReveal: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Reveal"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        DeliveryGuideVO: {
+            redeemUrl?: string;
+            redeemBtnText?: string;
+            redeemGuide?: string;
+        };
+        Reveal: {
+            orderNo?: string;
+            voucherCode?: string;
+            deliveryGuide?: components["schemas"]["DeliveryGuideVO"];
+        };
+        VerifyBody: {
+            email?: string;
+            code?: string;
+            orderNo?: string;
+        };
+        ApiResultListSummary: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Summary"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        Summary: {
+            orderNo?: string;
+            orderAccessToken?: string;
+            productNameSnapshot?: string;
+            specNameSnapshot?: string;
+            fulfillmentNameSnapshot?: string;
+            fulfillmentType?: string;
+            totalAmount?: string;
+            currency?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            expiredAt?: string;
+            /** Format: date-time */
+            proofSubmittedAt?: string;
+            /** Format: date-time */
+            voucherViewedAt?: string;
+            /** Format: date-time */
+            deliveryEmailSentAt?: string;
+            canRevealDelivery?: boolean;
+        };
+        RecoveryBody: {
+            email?: string;
+            orderNo?: string;
+        };
+        ApiResultVoid: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: Record<string, never>;
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        MockCompleteBody: {
+            paymentNo?: string;
+            channelTradeNo?: string;
+        };
+        ApiResultMockCompleteVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["MockCompleteVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        MockCompleteVO: {
+            orderNo?: string;
+            paymentNo?: string;
+            outcome?: string;
+        };
+        ApiResultSpecOptionsVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SpecOptionsVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        FulfillmentOptionVO: {
+            methodId?: string;
+            name?: string;
+            type?: string;
+            description?: string;
+            priceDelta?: string;
+            effectivePrice?: string;
+            available?: boolean;
+            stockStatus?: string;
+            /** Format: int32 */
+            manualRemaining?: number;
+            requiredFields?: components["schemas"]["RequiredFieldVO"][];
+        };
+        PaymentOptionVO: {
+            paymentMethodId?: string;
+            name?: string;
+            channelType?: string;
+            subChannel?: string;
+            description?: string;
+            qrCodePublicUrl?: string;
+        };
+        RequiredFieldVO: {
+            key?: string;
+            label?: string;
+            required?: boolean;
+            secret?: boolean;
+            placeholder?: string;
+        };
+        SpecOptionsVO: {
+            specId?: string;
+            basePrice?: string;
+            mustReadAck?: boolean;
+            mustRead?: string;
+            fulfillmentMethods?: components["schemas"]["FulfillmentOptionVO"][];
+            paymentMethods?: components["schemas"]["PaymentOptionVO"][];
+        };
         ApiResultSiteConfigVO: {
             /** Format: int32 */
             code?: number;
@@ -162,6 +540,92 @@ export interface components {
             price?: string;
             stockStatus?: string;
             status?: string;
+        };
+        ApiResultProductBrandVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ProductBrandVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultDetail: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Detail"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        Detail: {
+            orderNo?: string;
+            emailMasked?: string;
+            productNameSnapshot?: string;
+            specNameSnapshot?: string;
+            fulfillmentNameSnapshot?: string;
+            fulfillmentType?: string;
+            totalAmount?: string;
+            currency?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            payment?: components["schemas"]["OrderPaymentDetailVO"];
+            deliveryGuide?: components["schemas"]["DeliveryGuideVO"];
+            /** Format: date-time */
+            proofSubmittedAt?: string;
+            /** Format: date-time */
+            voucherViewedAt?: string;
+            /** Format: date-time */
+            deliveryEmailSentAt?: string;
+            canRevealDelivery?: boolean;
+            /** Format: date-time */
+            expiredAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        LatestProofVO: {
+            reviewStatus?: string;
+            rejectReason?: string;
+            /** Format: date-time */
+            submittedAt?: string;
+            proofFileKey?: string;
+        };
+        OrderPaymentDetailVO: {
+            paymentNo?: string;
+            channelType?: string;
+            subChannel?: string;
+            payUrl?: string;
+            qrCodePublicUrl?: string;
+            paymentDescription?: string;
+            latestProof?: components["schemas"]["LatestProofVO"];
+        };
+        ApiResultStatus: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["Status"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        Status: {
+            orderNo?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            /** Format: date-time */
+            proofSubmittedAt?: string;
+            /** Format: date-time */
+            voucherViewedAt?: string;
+            /** Format: date-time */
+            deliveryEmailSentAt?: string;
+            /** Format: date-time */
+            expiredAt?: string;
+            canRevealDelivery?: boolean;
+            /** Format: int32 */
+            syncCooldownRemainingSec?: number;
         };
         ApiResultListCategoryVO: {
             /** Format: int32 */
@@ -246,6 +710,142 @@ export interface operations {
             };
         };
     };
+    handleReturn_2: {
+        parameters: {
+            query?: {
+                out_trade_no?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    handleReturn_3: {
+        parameters: {
+            query?: {
+                out_trade_no?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultCreateResponse"];
+                };
+            };
+        };
+    };
+    reveal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultReveal"];
+                };
+            };
+        };
+    };
+    verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListSummary"];
+                };
+            };
+        };
+    };
+    send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
     notifyGet: {
         parameters: {
             query: {
@@ -294,6 +894,52 @@ export interface operations {
             };
         };
     };
+    complete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MockCompleteBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultMockCompleteVO"];
+                };
+            };
+        };
+    };
+    getSpecOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                specId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecOptionsVO"];
+                };
+            };
+        };
+    };
     getSiteConfig: {
         parameters: {
             query?: never;
@@ -333,6 +979,116 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultListProductBrandVO"];
+                };
+            };
+        };
+    };
+    getProductBrand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                brandId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultProductBrandVO"];
+                };
+            };
+        };
+    };
+    detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultDetail"];
+                };
+            };
+        };
+    };
+    status: {
+        parameters: {
+            query?: {
+                sync?: boolean;
+            };
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultStatus"];
+                };
+            };
+        };
+    };
+    recent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListSummary"];
+                };
+            };
+        };
+    };
+    getPublicFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fileKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
                 };
             };
         };

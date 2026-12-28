@@ -6,6 +6,8 @@ import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.core.order.OrderService;
 import cn.mayouye.shop.core.order.OrderTokenService;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -16,6 +18,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "Shop Orders", description = "顾客端极简下单、状态轮询、交付显密与跨设备找回（API v0.3）")
 @Validated
 @RestController
 @RequestMapping("/api/shop/orders")
@@ -57,12 +61,14 @@ public class OrderController {
             @NotBlank String paymentMethodId,
             @NotNull @Positive Integer quantity,
             @NotBlank @Email String email,
-            boolean mustReadAck) {}
+            boolean mustReadAck,
+            Map<String, String> customerFields) {}
 
     public record RecoveryBody(@NotBlank @Email String email, String orderNo) {}
 
     public record VerifyBody(@NotBlank @Email String email, @NotBlank String code, String orderNo) {}
 
+    @Operation(summary = "创建订单（单收货邮箱极简直付，强制 quantity=1，签发 HttpOnly Cookie）")
     @PostMapping
     public ResponseEntity<ApiResult<OrderService.CreateResponse>> create(
             @Valid @RequestBody CreateBody body,
@@ -76,7 +82,8 @@ public class OrderController {
                         body.paymentMethodId(),
                         body.quantity(),
                         body.email(),
-                        body.mustReadAck()),
+                        body.mustReadAck(),
+                        body.customerFields() == null ? Map.of() : body.customerFields()),
                 key,
                 resolveClientIp(request));
         issueOrderCookie(request, response, List.of(result.orderNo()));
@@ -84,6 +91,7 @@ public class OrderController {
                 .body(ApiResult.ok(result, TraceIdFilter.currentTraceId()));
     }
 
+    @Operation(summary = "获取脱敏订单完整详情（GAP-01）")
     @GetMapping("/{orderNo}")
     public ApiResult<OrderService.Detail> detail(
             @PathVariable String orderNo, HttpServletRequest request) {
@@ -91,6 +99,7 @@ public class OrderController {
         return ApiResult.ok(orders.detail(orderNo), TraceIdFilter.currentTraceId());
     }
 
+    @Operation(summary = "查询支付与履约进度（含服务端 5 秒冷却主动查单兜底）")
     @GetMapping("/{orderNo}/payment-status")
     public ApiResult<OrderService.Status> status(
             @PathVariable String orderNo,
@@ -100,6 +109,7 @@ public class OrderController {
         return ApiResult.ok(orders.status(orderNo, sync), TraceIdFilter.currentTraceId());
     }
 
+    @Operation(summary = "解锁查看交付结果/明文卡密（no-store，首次写入 voucherViewedAt）")
     @PostMapping("/{orderNo}/delivery/reveal")
     public ResponseEntity<ApiResult<OrderService.Reveal>> reveal(
             @PathVariable String orderNo, HttpServletRequest request) {
@@ -109,6 +119,7 @@ public class OrderController {
                 .body(ApiResult.ok(orders.reveal(orderNo), TraceIdFilter.currentTraceId()));
     }
 
+    @Operation(summary = "获取当前浏览器本机凭证内最近订单摘要列表（GAP-05）")
     @GetMapping("/recent")
     public ApiResult<List<OrderService.Summary>> recent(HttpServletRequest request) {
         List<String> orderNos = readCookieOrderNos(request);
@@ -119,12 +130,14 @@ public class OrderController {
         return ApiResult.ok(orders.recentByOrderNos(orderNos), TraceIdFilter.currentTraceId());
     }
 
+    @Operation(summary = "发送跨设备订单找回 6 位一次性邮箱验证码（60s 冷却）")
     @PostMapping("/recovery/send-code")
     public ApiResult<Void> send(@Valid @RequestBody RecoveryBody body) {
         orders.sendCode(body.email(), body.orderNo());
         return ApiResult.ok(TraceIdFilter.currentTraceId());
     }
 
+    @Operation(summary = "核验邮箱验证码并签发订单凭证 Cookie（5 次失败锁定）")
     @PostMapping("/recovery/verify")
     public ApiResult<List<OrderService.Summary>> verify(
             @Valid @RequestBody VerifyBody body,

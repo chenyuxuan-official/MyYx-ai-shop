@@ -13,6 +13,7 @@ import cn.mayouye.shop.infra.persistence.entity.FulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.ManualWorkOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.OrderStatusLogEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.PaymentProofEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.ProductBrandEntity;
 import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
@@ -26,6 +27,7 @@ import cn.mayouye.shop.infra.persistence.mapper.FulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ManualWorkOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.OrderStatusLogMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.PaymentProofMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ProductBrandMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
@@ -52,6 +54,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -90,6 +93,7 @@ public class OrderService {
     private final VoucherCodeMapper voucherCodeMapper;
     private final ShopOrderMapper shopOrderMapper;
     private final PaymentRecordMapper paymentRecordMapper;
+    private final PaymentProofMapper paymentProofMapper;
     private final OrderStatusLogMapper orderStatusLogMapper;
     private final ManualWorkOrderMapper manualWorkOrderMapper;
     private final VoucherInventoryService voucherInventoryService;
@@ -114,6 +118,7 @@ public class OrderService {
             VoucherCodeMapper voucherCodeMapper,
             ShopOrderMapper shopOrderMapper,
             PaymentRecordMapper paymentRecordMapper,
+            PaymentProofMapper paymentProofMapper,
             OrderStatusLogMapper orderStatusLogMapper,
             ManualWorkOrderMapper manualWorkOrderMapper,
             VoucherInventoryService voucherInventoryService,
@@ -136,6 +141,7 @@ public class OrderService {
         this.voucherCodeMapper = voucherCodeMapper;
         this.shopOrderMapper = shopOrderMapper;
         this.paymentRecordMapper = paymentRecordMapper;
+        this.paymentProofMapper = paymentProofMapper;
         this.orderStatusLogMapper = orderStatusLogMapper;
         this.manualWorkOrderMapper = manualWorkOrderMapper;
         this.voucherInventoryService = voucherInventoryService;
@@ -158,9 +164,46 @@ public class OrderService {
             String paymentMethodId,
             int quantity,
             String email,
-            boolean mustReadAck) {}
+            boolean mustReadAck,
+            Map<String, String> customerFields) {
 
-    public record Payment(String paymentNo, String channelType, String subChannel, String payUrl) {}
+        public CreateRequest(
+                String specId,
+                String fulfillmentMethodId,
+                String paymentMethodId,
+                int quantity,
+                String email,
+                boolean mustReadAck) {
+            this(specId, fulfillmentMethodId, paymentMethodId, quantity, email, mustReadAck, Map.of());
+        }
+    }
+
+    public record Payment(
+            String paymentNo,
+            String channelType,
+            String subChannel,
+            String payUrl,
+            String qrCodePublicUrl) {}
+
+    public record LatestProofVO(
+            String reviewStatus,
+            String rejectReason,
+            Instant submittedAt,
+            String proofFileKey) {}
+
+    public record OrderPaymentDetailVO(
+            String paymentNo,
+            String channelType,
+            String subChannel,
+            String payUrl,
+            String qrCodePublicUrl,
+            String paymentDescription,
+            LatestProofVO latestProof) {}
+
+    public record DeliveryGuideVO(
+            String redeemUrl,
+            String redeemBtnText,
+            String redeemGuide) {}
 
     public record CreateResponse(
             String orderNo,
@@ -197,21 +240,24 @@ public class OrderService {
             String orderStatus,
             String paymentStatus,
             String fulfillmentStatus,
+            OrderPaymentDetailVO payment,
+            DeliveryGuideVO deliveryGuide,
+            Instant proofSubmittedAt,
             Instant voucherViewedAt,
             Instant deliveryEmailSentAt,
             boolean canRevealDelivery,
             Instant expiredAt,
-            Instant createdAt,
-            String redeemUrl,
-            String redeemBtnText,
-            String redeemGuide) {}
+            Instant createdAt) {}
 
     public record Reveal(
             String orderNo,
             String voucherCode,
-            String redeemUrl,
-            String redeemBtnText,
-            String redeemGuide) {}
+            DeliveryGuideVO deliveryGuide) {
+
+        public String redeemUrl() {
+            return deliveryGuide == null ? "" : deliveryGuide.redeemUrl();
+        }
+    }
 
     public record Summary(
             String orderNo,
@@ -389,7 +435,7 @@ public class OrderService {
                 paymentRecord.setPaymentNo(paymentNo);
                 paymentRecord.setPaymentMethodId(pm.getId());
                 paymentRecord.setChannelType(pm.getChannelType());
-                paymentRecord.setProviderCode(pm.getProviderCode() == null ? "" : pm.getProviderCode());
+                paymentRecord.setProviderCode(providerFor(pm));
                 paymentRecord.setChannelTradeNo(null);
                 paymentRecord.setAmount(unitPrice);
                 paymentRecord.setCurrency("CNY");
@@ -419,6 +465,14 @@ public class OrderService {
         }
     }
 
+    public Optional<BigDecimal> mockAmountByPaymentNo(String paymentNo) {
+        PaymentRecordEntity record = paymentRecordMapper.selectOne(new LambdaQueryWrapper<PaymentRecordEntity>()
+                .eq(PaymentRecordEntity::getPaymentNo, paymentNo)
+                .eq(PaymentRecordEntity::getChannelType, "AGGREGATE_PAY")
+                .eq(PaymentRecordEntity::getProviderCode, "MOCK"));
+        return Optional.ofNullable(record).map(PaymentRecordEntity::getAmount);
+    }
+
     public Optional<BigDecimal> amountByPaymentNo(String paymentNo) {
         if (paymentNo == null || paymentNo.isBlank()) {
             return Optional.empty();
@@ -445,6 +499,32 @@ public class OrderService {
 
     public Detail detail(String orderNo) {
         ShopOrderEntity order = requireOrder(orderNo);
+        PaymentRecordEntity latestPayment = findLatestPayment(order.getId());
+        PaymentMethodEntity pm = paymentMethodMapper.selectById(order.getPaymentMethodId());
+        PaymentProofEntity latestProofEntity = paymentProofMapper.selectOne(
+                new LambdaQueryWrapper<PaymentProofEntity>()
+                        .eq(PaymentProofEntity::getOrderId, order.getId())
+                        .orderByDesc(PaymentProofEntity::getCreatedAt, PaymentProofEntity::getId)
+                        .last("LIMIT 1"));
+        LatestProofVO latestProof = latestProofEntity == null
+                ? null
+                : new LatestProofVO(
+                        latestProofEntity.getReviewStatus(),
+                        latestProofEntity.getRejectReason(),
+                        latestProofEntity.getCreatedAt(),
+                        latestProofEntity.getProofFileKey());
+        OrderPaymentDetailVO paymentDetail = new OrderPaymentDetailVO(
+                latestPayment == null ? "" : latestPayment.getPaymentNo(),
+                latestPayment == null ? "" : latestPayment.getChannelType(),
+                pm == null || pm.getSubChannel() == null ? "" : pm.getSubChannel(),
+                latestPayment == null ? "" : latestPayment.getPayUrl(),
+                null,
+                pm == null || pm.getDescription() == null ? "" : pm.getDescription(),
+                latestProof);
+        DeliveryGuideVO deliveryGuide = new DeliveryGuideVO(
+                order.getRedeemUrlSnapshot() == null ? "" : order.getRedeemUrlSnapshot(),
+                order.getRedeemBtnTextSnapshot() == null ? "" : order.getRedeemBtnTextSnapshot(),
+                order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot());
         return new Detail(
                 order.getOrderNo(),
                 LogMockMailSender.maskEmail(order.getEmail()),
@@ -457,14 +537,14 @@ public class OrderService {
                 order.getOrderStatus(),
                 order.getPaymentStatus(),
                 order.getFulfillmentStatus(),
+                paymentDetail,
+                deliveryGuide,
+                order.getProofSubmittedAt(),
                 order.getVoucherViewedAt(),
                 order.getDeliveryEmailSentAt(),
                 "DELIVERED".equals(order.getFulfillmentStatus()),
                 order.getExpiredAt(),
-                order.getCreatedAt(),
-                order.getRedeemUrlSnapshot(),
-                order.getRedeemBtnTextSnapshot(),
-                order.getRedeemGuideSnapshot());
+                order.getCreatedAt());
     }
 
     public Status status(String orderNo) {
@@ -543,9 +623,10 @@ public class OrderService {
         return new Reveal(
                 order.getOrderNo(),
                 deliveredText,
-                order.getRedeemUrlSnapshot(),
-                order.getRedeemBtnTextSnapshot(),
-                order.getRedeemGuideSnapshot());
+                new DeliveryGuideVO(
+                        order.getRedeemUrlSnapshot() == null ? "" : order.getRedeemUrlSnapshot(),
+                        order.getRedeemBtnTextSnapshot() == null ? "" : order.getRedeemBtnTextSnapshot(),
+                        order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot()));
     }
 
     public List<Summary> recentByOrderNos(List<String> orderNos) {
@@ -554,7 +635,7 @@ public class OrderService {
         }
         List<ShopOrderEntity> rows = shopOrderMapper.selectList(new LambdaQueryWrapper<ShopOrderEntity>()
                 .in(ShopOrderEntity::getOrderNo, orderNos)
-                .orderByDesc(ShopOrderEntity::getCreatedAt));
+                .orderByDesc(ShopOrderEntity::getCreatedAt, ShopOrderEntity::getId));
         List<Summary> result = new ArrayList<>();
         for (ShopOrderEntity row : rows) {
             result.add(toSummary(row));
@@ -659,6 +740,13 @@ public class OrderService {
         return order;
     }
 
+    private String providerFor(PaymentMethodEntity method) {
+        if ("AGGREGATE_PAY".equals(method.getChannelType()) && paymentGatewayRegistry.find("MOCK").isPresent()) {
+            return "MOCK";
+        }
+        return method.getProviderCode() == null ? "" : method.getProviderCode();
+    }
+
     private String resolvePayUrl(
             PaymentMethodEntity pm,
             String paymentNo,
@@ -669,11 +757,11 @@ public class OrderService {
         if ("MANUAL_QR".equals(pm.getChannelType())) {
             return "";
         }
-        Optional<PaymentGatewayAdapter> adapterOpt = paymentGatewayRegistry.find(pm.getProviderCode());
+        Optional<PaymentGatewayAdapter> adapterOpt = paymentGatewayRegistry.find(providerFor(pm));
         if (adapterOpt.isEmpty()) {
             return "";
         }
-        String providerSlug = pm.getProviderCode().toLowerCase(Locale.ROOT);
+        String providerSlug = providerFor(pm).toLowerCase(Locale.ROOT);
         PaymentCreateResult created = adapterOpt.get().createPayment(new PaymentRequest(
                 paymentNo,
                 amount,
@@ -690,12 +778,13 @@ public class OrderService {
             ShopOrderEntity order, PaymentRecordEntity payment, String subChannel) {
         String accessToken = orderTokenService.issueAccessToken(order.getOrderNo());
         Payment paymentVo = payment == null
-                ? new Payment("", "", subChannel == null ? "" : subChannel, "")
+                ? new Payment("", "", subChannel == null ? "" : subChannel, "", null)
                 : new Payment(
                         payment.getPaymentNo(),
                         payment.getChannelType(),
                         subChannel == null ? "" : subChannel,
-                        payment.getPayUrl());
+                        payment.getPayUrl(),
+                        null);
         return new CreateResponse(
                 order.getOrderNo(),
                 accessToken,

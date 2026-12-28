@@ -51,7 +51,10 @@ shop:
     order-cookie-secret: ${APP_ORDER_COOKIE_SECRET:dev-placeholder-order-cookie-key}
     cookie:
       secure: ${SHOP_COOKIE_SECURE:true}
+  storage:
+    local-root: ${SHOP_STORAGE_LOCAL_ROOT:./data/uploads}
   payment:
+    mock-enabled: ${SHOP_PAYMENT_MOCK_ENABLED:false}
     callback-base-url: ${SHOP_CALLBACK_BASE_URL:https://shop.example.com}
     zpay:
       gateway-base-url: ${SHOP_ZPAY_GATEWAY_BASE_URL:https://zpayz.cn}

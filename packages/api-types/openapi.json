@@ -10,14 +10,23 @@
     "description" : "Generated server url"
   } ],
   "tags" : [ {
+    "name" : "Mock Payment Callbacks",
+    "description" : "非生产模拟聚合支付回调与回跳中转"
+  }, {
+    "name" : "Shop Public Files",
+    "description" : "顾客端公开静态图片读取（GAP-02）"
+  }, {
+    "name" : "Shop Orders",
+    "description" : "顾客端极简下单、状态轮询、交付显密与跨设备找回（API v0.3）"
+  }, {
     "name" : "Payment Callbacks",
     "description" : "第三方聚合支付回调与回跳中转"
   }, {
+    "name" : "Shop Catalog",
+    "description" : "顾客端商品分类、商品详情与规格下单选项（GAP-04）"
+  }, {
     "name" : "Admin Health",
     "description" : "管理端运行健康检查"
-  }, {
-    "name" : "Shop Catalog",
-    "description" : "顾客端商品分类与商品浏览"
   }, {
     "name" : "Shop Site Config",
     "description" : "顾客端站点轻量配置（GAP-03）"
@@ -57,6 +66,166 @@
         "responses" : {
           "200" : {
             "description" : "OK"
+          }
+        }
+      }
+    },
+    "/api/callbacks/mock/return" : {
+      "get" : {
+        "tags" : [ "Mock Payment Callbacks" ],
+        "summary" : "模拟支付同步回跳中转（GET/POST 均转 303 落地页，不判付）",
+        "operationId" : "handleReturn_2",
+        "parameters" : [ {
+          "name" : "out_trade_no",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Mock Payment Callbacks" ],
+        "summary" : "模拟支付同步回跳中转（GET/POST 均转 303 落地页，不判付）",
+        "operationId" : "handleReturn_3",
+        "parameters" : [ {
+          "name" : "out_trade_no",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK"
+          }
+        }
+      }
+    },
+    "/api/shop/orders" : {
+      "post" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "创建订单（单收货邮箱极简直付，强制 quantity=1，签发 HttpOnly Cookie）",
+        "operationId" : "create",
+        "parameters" : [ {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultCreateResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/orders/{orderNo}/delivery/reveal" : {
+      "post" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "解锁查看交付结果/明文卡密（no-store，首次写入 voucherViewedAt）",
+        "operationId" : "reveal",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultReveal"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/orders/recovery/verify" : {
+      "post" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "核验邮箱验证码并签发订单凭证 Cookie（5 次失败锁定）",
+        "operationId" : "verify",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VerifyBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/orders/recovery/send-code" : {
+      "post" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "发送跨设备订单找回 6 位一次性邮箱验证码（60s 冷却）",
+        "operationId" : "send",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RecoveryBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
           }
         }
       }
@@ -119,6 +288,62 @@
         }
       }
     },
+    "/api/callbacks/mock/complete" : {
+      "post" : {
+        "tags" : [ "Mock Payment Callbacks" ],
+        "summary" : "触发模拟聚合支付成功回调（非生产环境专用，走统一支付确认管道）",
+        "operationId" : "complete",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/MockCompleteBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultMockCompleteVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/specs/{specId}/options" : {
+      "get" : {
+        "tags" : [ "Shop Catalog" ],
+        "summary" : "获取规格允许的发货方式与已启用支付方式（GAP-04）",
+        "operationId" : "getSpecOptions",
+        "parameters" : [ {
+          "name" : "specId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecOptionsVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/shop/site-config" : {
       "get" : {
         "tags" : [ "Shop Site Config" ],
@@ -172,6 +397,142 @@
         }
       }
     },
+    "/api/shop/products/{brandId}" : {
+      "get" : {
+        "tags" : [ "Shop Catalog" ],
+        "summary" : "获取上架品牌详情及所属上架规格",
+        "operationId" : "getProductBrand",
+        "parameters" : [ {
+          "name" : "brandId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultProductBrandVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/orders/{orderNo}" : {
+      "get" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "获取脱敏订单完整详情（GAP-01）",
+        "operationId" : "detail",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/orders/{orderNo}/payment-status" : {
+      "get" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "查询支付与履约进度（含服务端 5 秒冷却主动查单兜底）",
+        "operationId" : "status",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "sync",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : true
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/orders/recent" : {
+      "get" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "获取当前浏览器本机凭证内最近订单摘要列表（GAP-05）",
+        "operationId" : "recent",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListSummary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/files/{fileKey}" : {
+      "get" : {
+        "tags" : [ "Shop Public Files" ],
+        "summary" : "读取公开商品图或公开收款码文件（仅 visibility=PUBLIC）",
+        "operationId" : "getPublicFile",
+        "parameters" : [ {
+          "name" : "fileKey",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/shop/categories" : {
       "get" : {
         "tags" : [ "Shop Catalog" ],
@@ -213,6 +574,483 @@
   },
   "components" : {
     "schemas" : {
+      "CreateBody" : {
+        "type" : "object",
+        "properties" : {
+          "specId" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "fulfillmentMethodId" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "paymentMethodId" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "email" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "mustReadAck" : {
+            "type" : "boolean"
+          },
+          "customerFields" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "quantity" ]
+      },
+      "ApiResultCreateResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/CreateResponse"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "CreateResponse" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "orderAccessToken" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "payment" : {
+            "$ref" : "#/components/schemas/Payment"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "Payment" : {
+        "type" : "object",
+        "properties" : {
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "subChannel" : {
+            "type" : "string"
+          },
+          "payUrl" : {
+            "type" : "string"
+          },
+          "qrCodePublicUrl" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultReveal" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/Reveal"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "DeliveryGuideVO" : {
+        "type" : "object",
+        "properties" : {
+          "redeemUrl" : {
+            "type" : "string"
+          },
+          "redeemBtnText" : {
+            "type" : "string"
+          },
+          "redeemGuide" : {
+            "type" : "string"
+          }
+        }
+      },
+      "Reveal" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "voucherCode" : {
+            "type" : "string"
+          },
+          "deliveryGuide" : {
+            "$ref" : "#/components/schemas/DeliveryGuideVO"
+          }
+        }
+      },
+      "VerifyBody" : {
+        "type" : "object",
+        "properties" : {
+          "email" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "orderNo" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultListSummary" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Summary"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "Summary" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "orderAccessToken" : {
+            "type" : "string"
+          },
+          "productNameSnapshot" : {
+            "type" : "string"
+          },
+          "specNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentType" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "proofSubmittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "voucherViewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "deliveryEmailSentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "canRevealDelivery" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "RecoveryBody" : {
+        "type" : "object",
+        "properties" : {
+          "email" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "orderNo" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultVoid" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "object"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "MockCompleteBody" : {
+        "type" : "object",
+        "properties" : {
+          "paymentNo" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "channelTradeNo" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultMockCompleteVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/MockCompleteVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "MockCompleteVO" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "outcome" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultSpecOptionsVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SpecOptionsVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "FulfillmentOptionVO" : {
+        "type" : "object",
+        "properties" : {
+          "methodId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "priceDelta" : {
+            "type" : "string"
+          },
+          "effectivePrice" : {
+            "type" : "string"
+          },
+          "available" : {
+            "type" : "boolean"
+          },
+          "stockStatus" : {
+            "type" : "string"
+          },
+          "manualRemaining" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "requiredFields" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/RequiredFieldVO"
+            }
+          }
+        }
+      },
+      "PaymentOptionVO" : {
+        "type" : "object",
+        "properties" : {
+          "paymentMethodId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "subChannel" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "qrCodePublicUrl" : {
+            "type" : "string"
+          }
+        }
+      },
+      "RequiredFieldVO" : {
+        "type" : "object",
+        "properties" : {
+          "key" : {
+            "type" : "string"
+          },
+          "label" : {
+            "type" : "string"
+          },
+          "required" : {
+            "type" : "boolean"
+          },
+          "secret" : {
+            "type" : "boolean"
+          },
+          "placeholder" : {
+            "type" : "string"
+          }
+        }
+      },
+      "SpecOptionsVO" : {
+        "type" : "object",
+        "properties" : {
+          "specId" : {
+            "type" : "string"
+          },
+          "basePrice" : {
+            "type" : "string"
+          },
+          "mustReadAck" : {
+            "type" : "boolean"
+          },
+          "mustRead" : {
+            "type" : "string"
+          },
+          "fulfillmentMethods" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FulfillmentOptionVO"
+            }
+          },
+          "paymentMethods" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PaymentOptionVO"
+            }
+          }
+        }
+      },
       "ApiResultSiteConfigVO" : {
         "type" : "object",
         "properties" : {
@@ -358,6 +1196,223 @@
           },
           "status" : {
             "type" : "string"
+          }
+        }
+      },
+      "ApiResultProductBrandVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ProductBrandVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultDetail" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/Detail"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "Detail" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "emailMasked" : {
+            "type" : "string"
+          },
+          "productNameSnapshot" : {
+            "type" : "string"
+          },
+          "specNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentType" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "payment" : {
+            "$ref" : "#/components/schemas/OrderPaymentDetailVO"
+          },
+          "deliveryGuide" : {
+            "$ref" : "#/components/schemas/DeliveryGuideVO"
+          },
+          "proofSubmittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "voucherViewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "deliveryEmailSentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "canRevealDelivery" : {
+            "type" : "boolean"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "LatestProofVO" : {
+        "type" : "object",
+        "properties" : {
+          "reviewStatus" : {
+            "type" : "string"
+          },
+          "rejectReason" : {
+            "type" : "string"
+          },
+          "submittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "proofFileKey" : {
+            "type" : "string"
+          }
+        }
+      },
+      "OrderPaymentDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "subChannel" : {
+            "type" : "string"
+          },
+          "payUrl" : {
+            "type" : "string"
+          },
+          "qrCodePublicUrl" : {
+            "type" : "string"
+          },
+          "paymentDescription" : {
+            "type" : "string"
+          },
+          "latestProof" : {
+            "$ref" : "#/components/schemas/LatestProofVO"
+          }
+        }
+      },
+      "ApiResultStatus" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/Status"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "Status" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "proofSubmittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "voucherViewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "deliveryEmailSentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "canRevealDelivery" : {
+            "type" : "boolean"
+          },
+          "syncCooldownRemainingSec" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },

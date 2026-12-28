@@ -22,6 +22,12 @@ shop:
     enabled: true
   outbox:
     scheduling-enabled: false
+  payment:
+    mock-enabled: true
   security:
     cookie:
       secure: false
+  order:
+    expiration-delay-ms: 3600000
+  storage:
+    local-root: ./target/test-uploads
