@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect
+    x="1.5"
+    y="1.5"
+    width="61"
+    height="61"
+    rx="20"
+    ry="20"
+    fill="#1c1917"
+    stroke="#e9bc7b"
+    stroke-opacity="0.38"
+    stroke-width="2"
+  />
+  <text
+    x="32"
+    y="33.5"
+    text-anchor="middle"
+    dominant-baseline="central"
+    fill="#e9bc7b"
+    font-family="'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif"
+    font-size="35"
+    font-weight="800"
+  >宵</text>
+</svg>
