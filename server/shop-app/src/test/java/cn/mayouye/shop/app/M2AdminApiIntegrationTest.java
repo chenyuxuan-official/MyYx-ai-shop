@@ -692,6 +692,129 @@ class M2AdminApiIntegrationTest {
                 .andExpect(jsonPath("$.data.total").value(0));
     }
 
+    @Test
+    void manualOrderPreservesCustomerFieldsSetsManualPendingAndMultiReasonTodosPaginate() throws Exception {
+        Cookie adminCookie = loginOpsAdmin();
+
+        String catId = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"AI\",\"status\":\"ACTIVE\"}")).andReturn());
+        String brandId = readDataId(mockMvc.perform(post("/api/admin/brands").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoryId\":\"" + catId + "\",\"name\":\"ChatGPT\",\"status\":\"ON_SALE\"}")).andReturn());
+        String specId = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Pro 人工代充\",\"price\":199.00,\"mustReadAck\":false}")).andReturn());
+        String requiredFields = "[{\\\"key\\\":\\\"account\\\",\\\"label\\\":\\\"登录账号\\\",\\\"required\\\":true,\\\"secret\\\":false},{\\\"key\\\":\\\"password\\\",\\\"label\\\":\\\"登录密码\\\",\\\"required\\\":true,\\\"secret\\\":true}]";
+        String manualMethodId = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"人工代充\",\"type\":\"MANUAL\",\"requiredFieldsJson\":\"" + requiredFields + "\"}"))
+                .andExpect(status().isCreated()).andReturn());
+
+        PaymentMethodEntity zpay = paymentMethodMapper.selectOne(new LambdaQueryWrapper<PaymentMethodEntity>()
+                .eq(PaymentMethodEntity::getProviderCode, "ZPAY").last("LIMIT 1"));
+        mockMvc.perform(put("/api/admin/specs/" + specId + "/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"methodId\":\"" + manualMethodId + "\",\"active\":true,\"sortOrder\":0}]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/specs/" + specId + "/payment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethodIds\":[\"" + zpay.getId() + "\"]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/specs/" + specId + "/publish").cookie(adminCookie))
+                .andExpect(status().isOk());
+
+        // 1. 缺少必填人工字段应拦截 400
+        mockMvc.perform(post("/api/shop/orders")
+                        .header("Idempotency-Key", "idem-missing-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specId + "\",\"fulfillmentMethodId\":\"" + manualMethodId
+                                + "\",\"paymentMethodId\":\"" + zpay.getId()
+                                + "\",\"quantity\":1,\"email\":\"buyer@example.com\",\"mustReadAck\":true,\"customerFields\":{\"account\":\"account@example.com\"}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+
+        // 2. 携带公开字段 + 敏感字段下单，未付款前不得出现在活跃人工工单列表中
+        MvcResult createRes = mockMvc.perform(post("/api/shop/orders")
+                        .header("Idempotency-Key", "idem-manual-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specId + "\",\"fulfillmentMethodId\":\"" + manualMethodId
+                                + "\",\"paymentMethodId\":\"" + zpay.getId()
+                                + "\",\"quantity\":1,\"email\":\"buyer@example.com\",\"mustReadAck\":true,\"customerFields\":{\"account\":\"account@example.com\",\"password\":\"TopSecret#2026\"}}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode createdData = MAPPER.readTree(createRes.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data");
+        String orderNo = createdData.path("orderNo").asText();
+        String paymentNo = createdData.path("payment").path("paymentNo").asText();
+
+        mockMvc.perform(get("/api/admin/manual-work-orders").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+
+        // 3. 支付确认后：进入 MANUAL_PENDING（而非 PROOF_PENDING），公开字段可见，敏感字段加密存管且不回显列表
+        var confirmRes = paymentConfirmService.confirm(paymentNo, new BigDecimal("199.00"), "TRD-MAN-001", "CALLBACK");
+        assertEquals(PaymentConfirmService.ConfirmOutcome.MANUAL_PENDING, confirmRes.outcome());
+
+        mockMvc.perform(get("/api/admin/orders/todos").param("attentionReason", "MANUAL_PENDING").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orders.total").value(1))
+                .andExpect(jsonPath("$.data.orders.records[0].orderNo").value(orderNo))
+                .andExpect(jsonPath("$.data.orders.records[0].attentionReason").value("MANUAL_PENDING"))
+                .andExpect(jsonPath("$.data.orders.records[0].manualPublicFields.account").value("account@example.com"))
+                .andExpect(jsonPath("$.data.orders.records[0].manualHasSecretFields").value(true))
+                .andExpect(content().string(not(containsString("TopSecret#2026"))));
+
+        mockMvc.perform(get("/api/admin/orders/todos").param("attentionReason", "PROOF_PENDING").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orders.total").value(0));
+
+        ManualWorkOrderEntity wo = manualWorkOrderMapper.selectOne(new LambdaQueryWrapper<ManualWorkOrderEntity>()
+                .eq(ManualWorkOrderEntity::getOrderId, confirmRes.orderId())
+                .last("LIMIT 1"));
+        assertNotNull(wo);
+        assertEquals("PENDING", wo.getStatus());
+
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + wo.getId() + "/reveal-secret").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.secretFields.password").value("TopSecret#2026"));
+
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + wo.getId() + "/wipe-secret").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hasSecretFields").value(false));
+        Integer wipedInDb = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN secret_fields_ciphertext IS NULL THEN 1 ELSE 0 END FROM manual_work_order WHERE id = ?",
+                Integer.class,
+                wo.getId());
+        assertEquals(1, wipedInDb);
+
+        // 4. 逗号分隔多原因待办查询：2 条 FULFILLMENT_FAILED 被 55 条更新的 PROOF_PENDING 挤压后仍必须完整查出并支持分页
+        jdbcTemplate.update(
+                "UPDATE shop_order SET needs_attention = 1, attention_reason = 'FULFILLMENT_FAILED', updated_at = '2026-12-28 00:00:00.000' WHERE order_no = ?",
+                orderNo);
+        for (int i = 0; i < 55; i++) {
+            String suffix = String.format("SYNTH%03d", i);
+            String reason = i == 0 ? "FULFILLMENT_FAILED" : "PROOF_PENDING";
+            String ts = i == 0 ? "2026-12-28 00:01:00.000" : "2026-12-29 01:00:00.000";
+            jdbcTemplate.update(
+                    "INSERT INTO shop_order (order_no, idempotency_key, email, client_ip, spec_id, fulfillment_method_id, fulfillment_type, payment_method_id, "
+                            + "product_name_snapshot, spec_name_snapshot, fulfillment_name_snapshot, redeem_url_snapshot, redeem_btn_text_snapshot, redeem_guide_snapshot, "
+                            + "unit_price, quantity, total_amount, currency, order_status, payment_status, fulfillment_status, needs_attention, attention_reason, expired_at, created_at, updated_at) "
+                            + "VALUES (?, ?, 'synth@example.com', '127.0.0.1', ?, ?, 'VOUCHER', ?, 'ChatGPT', 'Pro', '自动发卡', '', '', '', 199.00, 1, 199.00, 'CNY', "
+                            + "'PAID', 'PAID', 'FAILED', 1, ?, '2026-12-30 00:00:00.000', ?, ?)",
+                    "ORD20261229" + suffix, "idem-synth-" + suffix, Long.valueOf(specId), Long.valueOf(manualMethodId),
+                    zpay.getId(), reason, ts, ts);
+        }
+
+        mockMvc.perform(get("/api/admin/orders/todos")
+                        .param("attentionReason", "PAID_AFTER_CANCEL,DUPLICATE_PAYMENT,AMOUNT_MISMATCH,PAYMENT_UNKNOWN,REFUND_FAILED,FULFILLMENT_FAILED")
+                        .param("page", "1")
+                        .param("pageSize", "10")
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.orders.total").value(2))
+                .andExpect(jsonPath("$.data.orders.records", hasSize(2)));
+    }
+
     private Cookie loginOpsAdmin() throws Exception {
         adminAuthService.createAdminUser("ops-admin", "OpsPass2026!", null);
         MvcResult res = mockMvc.perform(post("/api/admin/auth/login")

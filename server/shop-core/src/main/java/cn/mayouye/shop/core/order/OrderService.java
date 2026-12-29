@@ -5,6 +5,7 @@ import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.payment.PaymentConfirmService;
 import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
+import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
 import cn.mayouye.shop.infra.crypto.HmacBlindIndexService;
 import cn.mayouye.shop.infra.mail.LogMockMailSender;
 import cn.mayouye.shop.infra.mail.MailSender;
@@ -44,6 +45,8 @@ import cn.mayouye.shop.paymentgateway.PaymentQuery;
 import cn.mayouye.shop.paymentgateway.PaymentRequest;
 import cn.mayouye.shop.paymentgateway.ZPayGatewayAdapter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.security.SecureRandom;
@@ -52,10 +55,13 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
@@ -81,6 +87,7 @@ public class OrderService {
     private static final int RECOVERY_EMAIL_HOURLY_LIMIT = 5;
     private static final int RECOVERY_IP_HOURLY_LIMIT = 20;
     private static final int MAX_OPEN_ORDERS = 10;
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -103,6 +110,7 @@ public class OrderService {
     private final RedisGuardService redisGuardService;
     private final PaymentGatewayRegistry paymentGatewayRegistry;
     private final PaymentConfirmService paymentConfirmService;
+    private final AesGcmCryptoService aesGcmCryptoService;
     private final HmacBlindIndexService hmacBlindIndexService;
     private final MailSender mailSender;
     private final TransactionTemplate requiresNewTx;
@@ -128,6 +136,7 @@ public class OrderService {
             RedisGuardService redisGuardService,
             PaymentGatewayRegistry paymentGatewayRegistry,
             PaymentConfirmService paymentConfirmService,
+            AesGcmCryptoService aesGcmCryptoService,
             HmacBlindIndexService hmacBlindIndexService,
             MailSender mailSender,
             PlatformTransactionManager transactionManager,
@@ -151,6 +160,7 @@ public class OrderService {
         this.redisGuardService = redisGuardService;
         this.paymentGatewayRegistry = paymentGatewayRegistry;
         this.paymentConfirmService = paymentConfirmService;
+        this.aesGcmCryptoService = aesGcmCryptoService;
         this.hmacBlindIndexService = hmacBlindIndexService;
         this.mailSender = mailSender;
         this.callbackBaseUrl = callbackBaseUrl.endsWith("/")
@@ -385,6 +395,11 @@ public class OrderService {
             }
         }
 
+        // 4.5 人工代充动态表单字段校验与分级拆分（publicFields vs AES-GCM secretFields）
+        ManualFieldsPrepared preparedManualFields = "MANUAL".equals(fm.getType())
+                ? prepareManualFields(fm.getRequiredFieldsJson(), request.customerFields())
+                : null;
+
         // 5. 服务端重算单价快照：product_spec.price + COALESCE(price_delta_override, price_delta)
         BigDecimal delta = sfm.getPriceDeltaOverride() != null
                 ? sfm.getPriceDeltaOverride()
@@ -434,6 +449,21 @@ public class OrderService {
                 order.setUpdatedAt(now);
                 shopOrderMapper.insert(order);
 
+                if (preparedManualFields != null) {
+                    ManualWorkOrderEntity workOrder = new ManualWorkOrderEntity();
+                    workOrder.setOrderId(order.getId());
+                    workOrder.setPublicFieldsJson(preparedManualFields.publicFieldsJson());
+                    workOrder.setSecretFieldsCiphertext(preparedManualFields.secretFieldsCiphertext());
+                    workOrder.setSecretKeyVersion(preparedManualFields.secretKeyVersion());
+                    workOrder.setStatus("AWAITING_PAYMENT");
+                    workOrder.setResultMessage("");
+                    workOrder.setFailureReason("");
+                    workOrder.setInternalNote("");
+                    workOrder.setCreatedAt(now);
+                    workOrder.setUpdatedAt(now);
+                    manualWorkOrderMapper.insert(workOrder);
+                }
+
                 PaymentRecordEntity paymentRecord = new PaymentRecordEntity();
                 paymentRecord.setOrderId(order.getId());
                 paymentRecord.setPaymentNo(paymentNo);
@@ -467,6 +497,81 @@ public class OrderService {
             return findMatchingExistingByIdempotencyKey(
                             normalizedIdemKey, email, specId, fulfillmentMethodId, paymentMethodId, request.quantity())
                     .orElseThrow(() -> new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT));
+        }
+    }
+
+    private record ManualFieldsPrepared(
+            String publicFieldsJson,
+            String secretFieldsCiphertext,
+            int secretKeyVersion) {}
+
+    private ManualFieldsPrepared prepareManualFields(
+            String requiredFieldsJson, Map<String, String> rawCustomerFields) {
+        Map<String, String> submitted = rawCustomerFields == null ? Map.of() : rawCustomerFields;
+        Map<String, String> publicFields = new LinkedHashMap<>();
+        Map<String, String> secretFields = new LinkedHashMap<>();
+        Set<String> handledKeys = new java.util.LinkedHashSet<>();
+
+        List<Map<String, Object>> fieldDefs = parseRequiredFieldDefs(requiredFieldsJson);
+        for (Map<String, Object> def : fieldDefs) {
+            String key = def.get("key") == null ? "" : String.valueOf(def.get("key")).trim();
+            if (key.isEmpty()) {
+                continue;
+            }
+            handledKeys.add(key);
+            String label = def.get("label") == null || String.valueOf(def.get("label")).isBlank()
+                    ? key
+                    : String.valueOf(def.get("label")).trim();
+            boolean required = Boolean.TRUE.equals(def.get("required"));
+            boolean secret = Boolean.TRUE.equals(def.get("secret"));
+            String rawVal = submitted.get(key);
+            String val = rawVal == null ? "" : rawVal.trim();
+            if (required && val.isEmpty()) {
+                throw new BusinessException(ErrorCode.INVALID_PARAM, "请填写" + label);
+            }
+            if (!val.isEmpty()) {
+                if (secret) {
+                    secretFields.put(key, val);
+                } else {
+                    publicFields.put(key, val);
+                }
+            }
+        }
+
+        // 保留未在模板中声明但前端额外传入的非敏感补充字段
+        for (Map.Entry<String, String> entry : submitted.entrySet()) {
+            String key = entry.getKey() == null ? "" : entry.getKey().trim();
+            if (key.isEmpty() || handledKeys.contains(key)) {
+                continue;
+            }
+            String val = entry.getValue() == null ? "" : entry.getValue().trim();
+            if (!val.isEmpty()) {
+                publicFields.put(key, val);
+            }
+        }
+
+        try {
+            String publicJson = OBJECT_MAPPER.writeValueAsString(publicFields);
+            String secretCiphertext = null;
+            int keyVersion = (int) aesGcmCryptoService.keyVersion();
+            if (!secretFields.isEmpty()) {
+                String secretJson = OBJECT_MAPPER.writeValueAsString(secretFields);
+                secretCiphertext = Base64.getEncoder().encodeToString(aesGcmCryptoService.encrypt(secretJson));
+            }
+            return new ManualFieldsPrepared(publicJson, secretCiphertext, keyVersion);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Serialize or encrypt manual customer fields failed", ex);
+        }
+    }
+
+    private static List<Map<String, Object>> parseRequiredFieldDefs(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return OBJECT_MAPPER.readValue(json, new TypeReference<>() {});
+        } catch (Exception ex) {
+            return List.of();
         }
     }
 

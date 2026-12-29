@@ -407,7 +407,8 @@ public class AdminOrderService {
         ManualWorkOrderEntity work = manualWorkOrderMapper.selectOne(new LambdaQueryWrapper<ManualWorkOrderEntity>()
                 .eq(ManualWorkOrderEntity::getOrderId, orderId)
                 .last("LIMIT 1"));
-        ManualWorkOrderVO workVO = work == null ? null : toManualWorkOrderVO(work, order);
+        ManualWorkOrderEntity actionableWork = isActionableWorkOrder(work) ? work : null;
+        ManualWorkOrderVO workVO = actionableWork == null ? null : toManualWorkOrderVO(actionableWork, order);
 
         List<OrderRefundItemVO> refunds = refundRecordMapper.selectList(
                         new LambdaQueryWrapper<RefundRecordEntity>()
@@ -430,7 +431,7 @@ public class AdminOrderService {
                 .toList();
 
         return new AdminOrderDetailVO(
-                toOrderSummary(order, work),
+                toOrderSummary(order, actionableWork),
                 order.getRedeemUrlSnapshot(),
                 order.getRedeemBtnTextSnapshot(),
                 order.getRedeemGuideSnapshot(),
@@ -639,6 +640,9 @@ public class AdminOrderService {
         if (status != null && !status.isBlank()) {
             countQ.eq(ManualWorkOrderEntity::getStatus, status.trim().toUpperCase());
             listQ.eq(ManualWorkOrderEntity::getStatus, status.trim().toUpperCase());
+        } else {
+            countQ.ne(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT");
+            listQ.ne(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT");
         }
         Long total = manualWorkOrderMapper.selectCount(countQ);
         listQ.orderByDesc(ManualWorkOrderEntity::getId).last("LIMIT " + safeSize + " OFFSET " + offset);
@@ -786,8 +790,8 @@ public class AdminOrderService {
         if (work == null) {
             throw new BusinessException(ErrorCode.WORK_ORDER_NOT_FOUND);
         }
-        if ("COMPLETED".equals(work.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "已完成工单不允许标记失败");
+        if ("COMPLETED".equals(work.getStatus()) || "AWAITING_PAYMENT".equals(work.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "当前工单状态不允许标记失败");
         }
         ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(work.getOrderId());
         Instant now = Instant.now();
@@ -886,7 +890,16 @@ public class AdminOrderService {
             q.eq(ShopOrderEntity::getNeedsAttention, needsAttention ? 1 : 0);
         }
         if (attentionReason != null && !attentionReason.isBlank()) {
-            q.eq(ShopOrderEntity::getAttentionReason, attentionReason.trim().toUpperCase());
+            List<String> reasons = java.util.Arrays.stream(attentionReason.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .map(String::toUpperCase)
+                    .toList();
+            if (reasons.size() == 1) {
+                q.eq(ShopOrderEntity::getAttentionReason, reasons.get(0));
+            } else if (reasons.size() > 1) {
+                q.in(ShopOrderEntity::getAttentionReason, reasons);
+            }
         }
         if (from != null) {
             q.ge(ShopOrderEntity::getCreatedAt, from);
@@ -925,6 +938,7 @@ public class AdminOrderService {
                                 new LambdaQueryWrapper<ManualWorkOrderEntity>()
                                         .in(ManualWorkOrderEntity::getOrderId, manualOrderIds))
                         .stream()
+                        .filter(AdminOrderService::isActionableWorkOrder)
                         .collect(Collectors.toMap(
                                 ManualWorkOrderEntity::getOrderId,
                                 Function.identity(),
@@ -932,6 +946,10 @@ public class AdminOrderService {
         return orders.stream()
                 .map(o -> toOrderSummary(o, workByOrderId.get(o.getId())))
                 .toList();
+    }
+
+    private static boolean isActionableWorkOrder(ManualWorkOrderEntity work) {
+        return work != null && !"AWAITING_PAYMENT".equalsIgnoreCase(work.getStatus());
     }
 
     private AdminOrderSummaryVO toOrderSummary(ShopOrderEntity o, ManualWorkOrderEntity work) {

@@ -80,7 +80,7 @@ const TRIAGE_GROUPS: TriageGroupConfig[] = [
   },
 ];
 
-const ANOMALY_REASON_SET = new Set(TRIAGE_GROUPS[3].reasons);
+const ANOMALY_REASONS_PARAM = TRIAGE_GROUPS[3].reasons.join(',');
 
 const summary = ref<DashboardSummaryVO>({});
 const todos = ref<TodoCenterVO>({});
@@ -310,20 +310,11 @@ const totalAttentionCount = computed<number>(
   () => todos.value.totalAttentionCount ?? summary.value.pendingAttentionCount ?? 0,
 );
 
-const displayedTodoRecords = computed<AdminOrderSummaryVO[]>(() => {
-  const list = todos.value.orders?.records ?? [];
-  if (activeGroup.value === 'ANOMALY') {
-    return list.filter((row) => row.attentionReason && ANOMALY_REASON_SET.has(row.attentionReason));
-  }
-  return list;
-});
+const displayedTodoRecords = computed<AdminOrderSummaryVO[]>(
+  () => todos.value.orders?.records ?? [],
+);
 
-const displayedTodoTotal = computed<number>(() => {
-  if (activeGroup.value === 'ANOMALY') {
-    return displayedTodoRecords.value.length;
-  }
-  return toSafeNumber(todos.value.orders?.total);
-});
+const displayedTodoTotal = computed<number>(() => toSafeNumber(todos.value.orders?.total));
 
 async function loadSummary(): Promise<void> {
   loadingSummary.value = true;
@@ -350,8 +341,7 @@ async function loadTodos(): Promise<void> {
     } else if (activeGroup.value === 'OOS') {
       attentionReason = 'OUT_OF_STOCK';
     } else if (activeGroup.value === 'ANOMALY') {
-      queryPage = 1;
-      queryPageSize = 50;
+      attentionReason = ANOMALY_REASONS_PARAM;
     }
 
     todos.value = await getOrderTodos({
@@ -1029,7 +1019,10 @@ onMounted(() => {
                 审凭证
               </el-button>
               <el-button
-                v-if="row.attentionReason === 'MANUAL_PENDING'"
+                v-if="
+                  row.attentionReason === 'MANUAL_PENDING' ||
+                  (row.fulfillmentType === 'MANUAL' && Boolean(row.manualWorkOrderId))
+                "
                 size="small"
                 type="primary"
                 @click="goHandleManualOrder(row)"
@@ -1047,8 +1040,9 @@ onMounted(() => {
               </el-button>
               <el-button
                 v-if="
-                  row.attentionReason === 'OUT_OF_STOCK' ||
-                  row.attentionReason === 'FULFILLMENT_FAILED'
+                  row.fulfillmentType !== 'MANUAL' &&
+                  (row.attentionReason === 'OUT_OF_STOCK' ||
+                    row.attentionReason === 'FULFILLMENT_FAILED')
                 "
                 size="small"
                 type="primary"
@@ -1069,7 +1063,7 @@ onMounted(() => {
         </template>
       </el-table>
 
-      <div v-if="activeGroup !== 'ANOMALY' && displayedTodoTotal > pageSize" class="pager-row">
+      <div v-if="displayedTodoTotal > pageSize" class="pager-row">
         <el-pagination
           background
           layout="total, prev, pager, next"

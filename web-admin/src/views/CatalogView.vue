@@ -428,6 +428,41 @@ async function submitSpecAll(): Promise<void> {
     ElMessage.warning('请选择所属品牌并填写规格名称');
     return;
   }
+
+  // 先在前端完成发货方式加价微调等全量校验，避免非法输入导致先落库 DRAFT 规格草稿
+  const enabledRows = fulfillmentRows.value.filter((row) => row.enabled);
+  const orderedRows = [...enabledRows].sort((a, b) => {
+    if (a.methodId === defaultFulfillmentMethodId.value) return -1;
+    if (b.methodId === defaultFulfillmentMethodId.value) return 1;
+    return a.sortOrder - b.sortOrder;
+  });
+
+  const fulfillmentItems: SpecFulfillmentBindItem[] = [];
+  for (let idx = 0; idx < orderedRows.length; idx += 1) {
+    const row = orderedRows[idx];
+    const trimmedDelta = row.priceDeltaOverrideText.trim();
+    let parsedDelta: number | undefined;
+    if (trimmedDelta !== '') {
+      const num = Number(trimmedDelta);
+      if (!Number.isFinite(num)) {
+        ElMessage.warning(`发货方式「${row.methodName}」的加价微调必须是合法数字`);
+        return;
+      }
+      parsedDelta = num;
+    }
+    fulfillmentItems.push({
+      methodId: row.methodId,
+      priceDeltaOverride: parsedDelta,
+      manualStockMode: row.methodType === 'MANUAL' ? row.manualStockMode : undefined,
+      manualStockQty:
+        row.methodType === 'MANUAL' && row.manualStockMode === 'LIMITED'
+          ? row.manualStockQty
+          : undefined,
+      active: true,
+      sortOrder: idx,
+    });
+  }
+
   specSaving.value = true;
   try {
     const body = {
@@ -456,39 +491,8 @@ async function submitSpecAll(): Promise<void> {
     }
 
     if (savedId) {
-      // 默认方式置顶（sortOrder = 0），其余按序排列
-      const enabledRows = fulfillmentRows.value.filter((row) => row.enabled);
-      const orderedRows = [...enabledRows].sort((a, b) => {
-        if (a.methodId === defaultFulfillmentMethodId.value) return -1;
-        if (b.methodId === defaultFulfillmentMethodId.value) return 1;
-        return a.sortOrder - b.sortOrder;
-      });
-
-      const items: SpecFulfillmentBindItem[] = orderedRows.map((row, idx) => {
-        const trimmedDelta = row.priceDeltaOverrideText.trim();
-        let parsedDelta: number | undefined;
-        if (trimmedDelta !== '') {
-          const num = Number(trimmedDelta);
-          if (!Number.isFinite(num)) {
-            throw new Error(`发货方式「${row.methodName}」的加价微调必须是合法数字`);
-          }
-          parsedDelta = num;
-        }
-        return {
-          methodId: row.methodId,
-          priceDeltaOverride: parsedDelta,
-          manualStockMode: row.methodType === 'MANUAL' ? row.manualStockMode : undefined,
-          manualStockQty:
-            row.methodType === 'MANUAL' && row.manualStockMode === 'LIMITED'
-              ? row.manualStockQty
-              : undefined,
-          active: true,
-          sortOrder: idx,
-        };
-      });
-
       // 串行完成发货方式绑定 + 支付方式绑定
-      await bindSpecFulfillmentMethods(savedId, { items });
+      await bindSpecFulfillmentMethods(savedId, { items: fulfillmentItems });
       await bindSpecPaymentMethods(savedId, { paymentMethodIds: selectedPaymentIds.value });
     }
 

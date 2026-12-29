@@ -268,24 +268,34 @@ public class PaymentConfirmService {
                         ConfirmOutcome.OUT_OF_STOCK, order.getId(), order.getOrderNo(), null, oosTask.getId());
             }
         } else {
-            // 人工代充：同事务建唯一 manual_work_order + 受理邮件 Outbox
+            // 人工代充：同事务激活/建唯一 manual_work_order + 受理邮件 Outbox
             order.setOrderStatus("PAID");
             order.setFulfillmentStatus("PENDING");
             order.setNeedsAttention(1);
-            order.setAttentionReason("PROOF_PENDING");
+            order.setAttentionReason("MANUAL_PENDING");
             shopOrderMapper.updateById(order);
 
-            ManualWorkOrderEntity workOrder = new ManualWorkOrderEntity();
-            workOrder.setOrderId(order.getId());
-            workOrder.setPublicFieldsJson("{}");
-            workOrder.setSecretKeyVersion(1);
-            workOrder.setStatus("PENDING");
-            workOrder.setResultMessage("");
-            workOrder.setFailureReason("");
-            workOrder.setInternalNote("");
-            workOrder.setCreatedAt(now);
-            workOrder.setUpdatedAt(now);
-            manualWorkOrderMapper.insert(workOrder);
+            ManualWorkOrderEntity existingWork = manualWorkOrderMapper.selectOne(
+                    new LambdaQueryWrapper<ManualWorkOrderEntity>()
+                            .eq(ManualWorkOrderEntity::getOrderId, order.getId())
+                            .last("LIMIT 1"));
+            if (existingWork != null) {
+                existingWork.setStatus("PENDING");
+                existingWork.setUpdatedAt(now);
+                manualWorkOrderMapper.updateById(existingWork);
+            } else {
+                ManualWorkOrderEntity workOrder = new ManualWorkOrderEntity();
+                workOrder.setOrderId(order.getId());
+                workOrder.setPublicFieldsJson("{}");
+                workOrder.setSecretKeyVersion(1);
+                workOrder.setStatus("PENDING");
+                workOrder.setResultMessage("");
+                workOrder.setFailureReason("");
+                workOrder.setInternalNote("");
+                workOrder.setCreatedAt(now);
+                workOrder.setUpdatedAt(now);
+                manualWorkOrderMapper.insert(workOrder);
+            }
 
             insertStatusLog(order, fromOrderStatus, fromPaymentStatus, fromFulfillmentStatus,
                     effectiveSource, "Payment confirmed and manual work order created");
