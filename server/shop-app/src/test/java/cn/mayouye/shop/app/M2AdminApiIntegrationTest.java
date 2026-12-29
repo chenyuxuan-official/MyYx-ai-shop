@@ -551,7 +551,145 @@ class M2AdminApiIntegrationTest {
 
         mockMvc.perform(get("/api/admin/dashboard/summary").cookie(adminCookie))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.todayOrderCount", greaterThanOrEqualTo(2)));
+                .andExpect(jsonPath("$.data.todayOrderCount", greaterThanOrEqualTo(2)))
+                .andExpect(jsonPath("$.data.dailyTrends", hasSize(7)))
+                .andExpect(jsonPath("$.data.dailyTrends[6].totalOrderCount", greaterThanOrEqualTo(2)))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown", hasSize(2)))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[0].fulfillmentType").value("VOUCHER"))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[1].fulfillmentType").value("MANUAL"))
+                .andExpect(jsonPath("$.data.specStockLevels", hasSize(1)))
+                .andExpect(jsonPath("$.data.specStockLevels[0].specId").value(specId))
+                .andExpect(jsonPath("$.data.specStockLevels[0].brandName").value("GPT"))
+                .andExpect(jsonPath("$.data.specStockLevels[0].specName").value("Pro"))
+                .andExpect(jsonPath("$.data.specStockLevels[0].availableCount").value(0))
+                .andExpect(jsonPath("$.data.specStockLevels[0].stockLevel").value("EMPTY"));
+
+        // 5. 订单管理页增强筛选：支持 fulfillmentType（标准值与别名）、paymentStatus、needsAttention、attentionReason 及人工代充摘要
+        mockMvc.perform(get("/api/admin/orders")
+                        .param("fulfillmentType", "MANUAL_RECHARGE")
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].orderNo").value(manualOrder.orderNo()))
+                .andExpect(jsonPath("$.data.records[0].fulfillmentType").value("MANUAL"))
+                .andExpect(jsonPath("$.data.records[0].manualWorkOrderId").value(String.valueOf(wo.getId())))
+                .andExpect(jsonPath("$.data.records[0].manualWorkOrderStatus").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.records[0].manualHasSecretFields").value(false));
+
+        mockMvc.perform(get("/api/admin/orders")
+                        .param("fulfillmentType", "AUTO_VOUCHER")
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].orderNo").value(voucherOrder.orderNo()))
+                .andExpect(jsonPath("$.data.records[0].fulfillmentType").value("VOUCHER"));
+
+        mockMvc.perform(get("/api/admin/orders")
+                        .param("paymentStatus", "PAID")
+                        .param("fulfillmentType", "MANUAL")
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].orderNo").value(manualOrder.orderNo()));
+    }
+
+    @Test
+    void dashboardSummaryOrdersStockLevelsAndTrendsWithAttentionFilter() throws Exception {
+        Cookie adminCookie = loginOpsAdmin();
+
+        String catId = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"AI\",\"status\":\"ACTIVE\"}")).andReturn());
+        String brandId = readDataId(mockMvc.perform(post("/api/admin/brands").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoryId\":\"" + catId + "\",\"name\":\"ChatGPT\",\"status\":\"ON_SALE\"}")).andReturn());
+        String specHealthy = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Plus 月卡\",\"price\":89.00,\"mustReadAck\":false}")).andReturn());
+        String specLow = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Team 月卡\",\"price\":149.00,\"mustReadAck\":false}")).andReturn());
+        String specEmpty = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Pro 月卡\",\"price\":199.00,\"mustReadAck\":false}")).andReturn());
+
+        String poolHealthy = readDataId(mockMvc.perform(post("/api/admin/voucher-pools").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specHealthy + "\",\"name\":\"Plus池\",\"lowStockThreshold\":2}")).andReturn());
+        String poolLow = readDataId(mockMvc.perform(post("/api/admin/voucher-pools").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specLow + "\",\"name\":\"Team池\",\"lowStockThreshold\":3}")).andReturn());
+        readDataId(mockMvc.perform(post("/api/admin/voucher-pools").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specEmpty + "\",\"name\":\"Pro池\",\"lowStockThreshold\":2}")).andReturn());
+
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolHealthy + "/codes/import").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"B-H\",\"codesText\":\"H-1\\nH-2\\nH-3\\nH-4\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolLow + "/codes/import").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"B-L\",\"codesText\":\"L-1\\nL-2\"}"))
+                .andExpect(status().isOk());
+
+        String voucherMethodId = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"自动发卡\",\"type\":\"VOUCHER\",\"requiredFieldsJson\":\"[]\"}")).andReturn());
+        PaymentMethodEntity zpay = paymentMethodMapper.selectOne(new LambdaQueryWrapper<PaymentMethodEntity>()
+                .eq(PaymentMethodEntity::getProviderCode, "ZPAY").last("LIMIT 1"));
+        mockMvc.perform(put("/api/admin/specs/" + specHealthy + "/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"methodId\":\"" + voucherMethodId + "\",\"active\":true,\"sortOrder\":1}]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/specs/" + specHealthy + "/payment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethodIds\":[\"" + zpay.getId() + "\"]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/specs/" + specHealthy + "/publish").cookie(adminCookie))
+                .andExpect(status().isOk());
+
+        var paidOrder = orderService.create(
+                new OrderService.CreateRequest(specHealthy, voucherMethodId, String.valueOf(zpay.getId()), 1, "trend@example.com", true),
+                "idem-trend-" + UUID.randomUUID());
+        paymentConfirmService.confirm(paidOrder.payment().paymentNo(), new BigDecimal("89.00"), "TRD-TREND-1", "CALLBACK");
+
+        // 模拟一条异常单用于验证 /api/admin/orders?needsAttention=true&attentionReason=OUT_OF_STOCK
+        jdbcTemplate.update(
+                "UPDATE shop_order SET needs_attention = 1, attention_reason = 'OUT_OF_STOCK' WHERE order_no = ?",
+                paidOrder.orderNo());
+
+        mockMvc.perform(get("/api/admin/dashboard/summary").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lowStockPoolCount").value(2))
+                .andExpect(jsonPath("$.data.dailyTrends", hasSize(7)))
+                .andExpect(jsonPath("$.data.dailyTrends[6].paidAmountCents").value(8900))
+                .andExpect(jsonPath("$.data.dailyTrends[6].paidOrderCount").value(1))
+                .andExpect(jsonPath("$.data.dailyTrends[6].totalOrderCount").value(1))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[0].fulfillmentType").value("VOUCHER"))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[0].paidOrderCount").value(1))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[0].paidAmountCents").value(8900))
+                .andExpect(jsonPath("$.data.specStockLevels", hasSize(3)))
+                .andExpect(jsonPath("$.data.specStockLevels[0].specId").value(specEmpty))
+                .andExpect(jsonPath("$.data.specStockLevels[0].stockLevel").value("EMPTY"))
+                .andExpect(jsonPath("$.data.specStockLevels[1].specId").value(specLow))
+                .andExpect(jsonPath("$.data.specStockLevels[1].stockLevel").value("LOW"))
+                .andExpect(jsonPath("$.data.specStockLevels[2].specId").value(specHealthy))
+                .andExpect(jsonPath("$.data.specStockLevels[2].stockLevel").value("HEALTHY"));
+
+        mockMvc.perform(get("/api/admin/orders")
+                        .param("needsAttention", "true")
+                        .param("attentionReason", "OUT_OF_STOCK")
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.records[0].orderNo").value(paidOrder.orderNo()));
+
+        mockMvc.perform(get("/api/admin/orders")
+                        .param("needsAttention", "true")
+                        .param("attentionReason", "PROOF_PENDING")
+                        .cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
     }
 
     private Cookie loginOpsAdmin() throws Exception {

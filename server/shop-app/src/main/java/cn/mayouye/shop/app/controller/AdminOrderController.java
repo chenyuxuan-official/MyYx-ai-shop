@@ -55,15 +55,17 @@ public class AdminOrderController {
             @RequestParam(required = false) String orderStatus,
             @RequestParam(required = false) String paymentStatus,
             @RequestParam(required = false) String fulfillmentStatus,
+            @RequestParam(required = false) String fulfillmentType,
             @RequestParam(required = false) Boolean needsAttention,
+            @RequestParam(required = false) String attentionReason,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
         return ApiResult.ok(
                 orderService.listOrders(
-                        orderNo, email, orderStatus, paymentStatus, fulfillmentStatus,
-                        needsAttention, from, to, page, pageSize),
+                        orderNo, email, orderStatus, paymentStatus, fulfillmentStatus, fulfillmentType,
+                        needsAttention, attentionReason, from, to, page, pageSize),
                 TraceIdFilter.currentTraceId());
     }
 

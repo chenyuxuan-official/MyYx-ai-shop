@@ -229,6 +229,49 @@ export const FULFILLMENT_STATUS_OPTIONS = Object.entries(FULFILLMENT_STATUS_MAP)
   label: meta.label,
 }));
 
+export const ATTENTION_REASON_OPTIONS = Object.entries(ATTENTION_REASON_MAP).map(([value, meta]) => ({
+  value,
+  label: meta.label,
+}));
+
+export function normalizeFulfillmentType(raw?: string | null): '' | 'VOUCHER' | 'MANUAL' {
+  if (!raw) return '';
+  const upper = raw.trim().toUpperCase();
+  if (upper === 'VOUCHER' || upper === 'AUTO_VOUCHER') return 'VOUCHER';
+  if (upper === 'MANUAL' || upper === 'MANUAL_RECHARGE') return 'MANUAL';
+  return '';
+}
+
+export function getFulfillmentTypeMeta(type?: string): StatusMeta {
+  const normalized = normalizeFulfillmentType(type);
+  if (normalized === 'MANUAL') return { label: '人工代充', type: 'warning' };
+  if (normalized === 'VOUCHER') return { label: '自动发卡', type: 'success' };
+  return { label: type || '-', type: 'info' };
+}
+
+export function getSpecStatusMeta(status?: string): StatusMeta {
+  if (status === 'ON_SALE') return { label: '已上架', type: 'success' };
+  if (status === 'OFFLINE') return { label: '已下架', type: 'info' };
+  if (status === 'DRAFT') return { label: '草稿', type: 'warning' };
+  return { label: status || '-', type: 'info' };
+}
+
+export function getPoolStatusMeta(status?: string): StatusMeta {
+  if (status === 'ACTIVE') return { label: '启用中', type: 'success' };
+  if (status === 'PAUSED') return { label: '已暂停', type: 'info' };
+  return { label: status || '-', type: 'info' };
+}
+
+export function getPaymentChannelLabel(channelType?: string): string {
+  if (!channelType) return '其他渠道';
+  if (channelType === 'MANUAL_QR') return '人工收款码';
+  if (channelType === 'ZPAY' || channelType === 'ALIPAY_GATEWAY' || channelType === 'GATEWAY') {
+    return '在线聚合支付';
+  }
+  if (channelType === 'MOCK') return '本地测试通道';
+  return channelType;
+}
+
 export const REFUND_MODE_LABELS: Record<string, string> = {
   ORIGINAL_ROUTE: '原路退回（支付网关接口）',
   OFFLINE_RECORD: '线下人工退款登记',

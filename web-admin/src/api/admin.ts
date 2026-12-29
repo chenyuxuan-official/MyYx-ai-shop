@@ -117,7 +117,9 @@ export function listOrders(query?: {
   orderStatus?: string;
   paymentStatus?: string;
   fulfillmentStatus?: string;
+  fulfillmentType?: string;
   needsAttention?: boolean;
+  attentionReason?: string;
   from?: string;
   to?: string;
   page?: number;

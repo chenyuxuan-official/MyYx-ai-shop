@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type {
   InventoryLogVO,
@@ -20,9 +20,11 @@ import {
   updateVoucherPool,
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
+import { currentRoute, navigateTo } from '../router';
 import {
   copyToClipboard,
   formatShanghaiTime,
+  getPoolStatusMeta,
   getVoucherStatusMeta,
   toSafeNumber,
 } from '../utils/format';
@@ -32,6 +34,8 @@ const loadingPools = ref(false);
 const pools = ref<VoucherPoolVO[]>([]);
 const specs = ref<SpecSummaryVO[]>([]);
 const selectedPoolId = ref('');
+const lowStockOnly = ref(false);
+const highlightedSpecId = ref('');
 
 // 卡密列表
 const loadingCodes = ref(false);
@@ -49,9 +53,50 @@ const logPageSize = ref(20);
 const logRecords = ref<InventoryLogVO[]>([]);
 const logTotal = ref(0);
 
+const displayedPools = computed<VoucherPoolVO[]>(() => {
+  if (lowStockOnly.value) {
+    return pools.value.filter((p) => Boolean(p.lowStock));
+  }
+  return pools.value;
+});
+
 const selectedPool = computed(
   () => pools.value.find((p) => p.id === selectedPoolId.value) ?? null,
 );
+
+function syncPoolFromQuery(): void {
+  const query = currentRoute.value.query;
+  lowStockOnly.value = query.lowStockOnly === 'true';
+  highlightedSpecId.value = query.specId ?? '';
+
+  if (highlightedSpecId.value && pools.value.length > 0) {
+    const matched = pools.value.find((p) => p.specId === highlightedSpecId.value);
+    if (matched?.id && matched.id !== selectedPoolId.value) {
+      selectedPoolId.value = matched.id;
+      codePage.value = 1;
+      void loadCodes();
+    }
+  }
+}
+
+function handleLowStockSwitchChange(val: string | number | boolean): void {
+  const checked = Boolean(val);
+  lowStockOnly.value = checked;
+  navigateTo('/vouchers', {
+    replace: true,
+    query: {
+      specId: highlightedSpecId.value || undefined,
+      lowStockOnly: checked ? 'true' : undefined,
+    },
+  });
+}
+
+function getPoolRowClass({ row }: { row: VoucherPoolVO }): string {
+  if (row.id && row.id === selectedPoolId.value) {
+    return 'is-selected-pool-row';
+  }
+  return '';
+}
 
 async function loadPoolsAndSpecs(): Promise<void> {
   loadingPools.value = true;
@@ -59,6 +104,19 @@ async function loadPoolsAndSpecs(): Promise<void> {
     const [poolList, specList] = await Promise.all([listVoucherPools(), listSpecs()]);
     pools.value = poolList;
     specs.value = specList;
+
+    const targetSpecId = currentRoute.value.query.specId;
+    if (targetSpecId) {
+      highlightedSpecId.value = targetSpecId;
+      const matched = poolList.find((p) => p.specId === targetSpecId);
+      if (matched?.id) {
+        selectedPoolId.value = matched.id;
+        codePage.value = 1;
+        void loadCodes();
+        return;
+      }
+    }
+
     if (!selectedPoolId.value && poolList.length > 0 && poolList[0].id) {
       selectedPoolId.value = poolList[0].id;
       void loadCodes();
@@ -108,6 +166,7 @@ async function loadLogs(): Promise<void> {
 function selectPool(pool: VoucherPoolVO): void {
   if (!pool.id) return;
   selectedPoolId.value = pool.id;
+  highlightedSpecId.value = pool.specId ?? '';
   codePage.value = 1;
   void loadCodes();
 }
@@ -125,7 +184,7 @@ const poolForm = reactive({
 
 function openCreatePool(): void {
   editingPoolId.value = null;
-  poolForm.specId = specs.value[0]?.id ?? '';
+  poolForm.specId = highlightedSpecId.value || specs.value[0]?.id || '';
   poolForm.name = '';
   poolForm.lowStockThreshold = 5;
   poolForm.status = 'ACTIVE';
@@ -137,7 +196,7 @@ function openEditPool(pool: VoucherPoolVO): void {
   poolForm.specId = pool.specId ?? '';
   poolForm.name = pool.name ?? '';
   poolForm.lowStockThreshold = pool.lowStockThreshold ?? 5;
-  poolForm.status = pool.status ?? 'ACTIVE';
+  poolForm.status = pool.status === 'PAUSED' ? 'PAUSED' : 'ACTIVE';
   poolDialogVisible.value = true;
 }
 
@@ -243,8 +302,8 @@ async function handleRevealCode(code: VoucherCodeItemVO): Promise<void> {
   if (!code.id) return;
   try {
     await ElMessageBox.confirm(
-      `查看卡密 #${code.id}（${code.codeMask}）明文将记录操作审计日志（audit_log），确认继续？`,
-      '审计显密确认',
+      `查看卡密 #${code.id}（${code.codeMask}）明文将被系统安全审计记录，确认继续？`,
+      '显密安全确认',
       { type: 'warning', confirmButtonText: '确认查看明文', cancelButtonText: '取消' },
     );
   } catch {
@@ -272,7 +331,7 @@ async function handleInvalidateCode(code: VoucherCodeItemVO): Promise<void> {
   let reason = '';
   try {
     const promptRes = await ElMessageBox.prompt(
-      '作废后该卡密状态置为 INVALID 且 active_code_hash 置 NULL，后续可重新导入正确库存池。请输入作废原因：',
+      '作废后该卡密将不可再发放，后续可重新导入正确库存池。请输入作废原因：',
       `作废卡密 ${code.codeMask}`,
       {
         confirmButtonText: '确认作废',
@@ -293,7 +352,18 @@ async function handleInvalidateCode(code: VoucherCodeItemVO): Promise<void> {
   }
 }
 
+watch(
+  () => currentRoute.value.query,
+  () => {
+    if (currentRoute.value.name === 'vouchers') {
+      syncPoolFromQuery();
+    }
+  },
+);
+
 onMounted(() => {
+  lowStockOnly.value = currentRoute.value.query.lowStockOnly === 'true';
+  highlightedSpecId.value = currentRoute.value.query.specId ?? '';
   void loadPoolsAndSpecs();
 });
 </script>
@@ -313,7 +383,17 @@ onMounted(() => {
           <el-card shadow="never" class="section-card">
             <template #header>
               <div class="card-toolbar">
-                <span class="card-title">卡密库存池</span>
+                <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap">
+                  <span class="card-title">卡密库存池</span>
+                  <div class="low-stock-toggle">
+                    <span class="muted-text">仅看低库存池</span>
+                    <el-switch
+                      v-model="lowStockOnly"
+                      size="small"
+                      @change="handleLowStockSwitchChange"
+                    />
+                  </div>
+                </div>
                 <div style="display: flex; gap: 8px">
                   <el-button size="small" @click="loadPoolsAndSpecs">刷新</el-button>
                   <el-button size="small" type="primary" @click="openCreatePool">
@@ -323,12 +403,27 @@ onMounted(() => {
               </div>
             </template>
 
-            <el-table v-loading="loadingPools" :data="pools" stripe border style="width: 100%">
-              <el-table-column label="库存池名称" min-width="200">
+            <el-table
+              v-loading="loadingPools"
+              :data="displayedPools"
+              border
+              style="width: 100%"
+              :row-class-name="getPoolRowClass"
+            >
+              <el-table-column label="库存池名称" min-width="210">
                 <template #default="{ row }">
                   <el-link type="primary" @click="selectPool(row)">
                     {{ row.name }}
                   </el-link>
+                  <el-tag
+                    v-if="row.id === selectedPoolId"
+                    size="small"
+                    type="primary"
+                    effect="plain"
+                    style="margin-left: 6px"
+                  >
+                    当前查看
+                  </el-tag>
                   <el-tag v-if="row.lowStock" size="small" type="danger" style="margin-left: 6px">
                     低库存预警
                   </el-tag>
@@ -346,8 +441,8 @@ onMounted(() => {
               <el-table-column prop="lowStockThreshold" label="预警阈值" width="95" />
               <el-table-column label="状态" width="95">
                 <template #default="{ row }">
-                  <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
-                    {{ row.status }}
+                  <el-tag size="small" :type="getPoolStatusMeta(row.status).type">
+                    {{ getPoolStatusMeta(row.status).label }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -360,6 +455,12 @@ onMounted(() => {
                   <el-button size="small" text @click="openEditPool(row)">编辑</el-button>
                 </template>
               </el-table-column>
+              <template #empty>
+                <el-empty
+                  :description="lowStockOnly ? '当前暂无低库存预警卡密池' : '暂无卡密库存池'"
+                  :image-size="56"
+                />
+              </template>
             </el-table>
           </el-card>
 
@@ -368,7 +469,7 @@ onMounted(() => {
             <template #header>
               <div class="card-toolbar">
                 <span class="card-title">
-                  卡密明细（默认掩码）{{ selectedPool ? `· ${selectedPool.name}` : '' }}
+                  卡密明细（默认脱敏）{{ selectedPool ? `· ${selectedPool.name}` : '' }}
                 </span>
                 <div style="display: flex; gap: 8px; align-items: center">
                   <el-select
@@ -407,7 +508,7 @@ onMounted(() => {
             </template>
 
             <el-table v-loading="loadingCodes" :data="codeRecords" stripe border size="small">
-              <el-table-column prop="id" label="ID" width="110" />
+              <el-table-column prop="id" label="编号" width="110" />
               <el-table-column label="卡密掩码" min-width="210">
                 <template #default="{ row }"><span class="mono-text">{{ row.codeMask }}</span></template>
               </el-table-column>
@@ -419,7 +520,7 @@ onMounted(() => {
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="orderId" label="关联订单 ID" width="130" />
+              <el-table-column prop="orderId" label="关联订单编号" width="130" />
               <el-table-column label="入库 / 发卡时间" width="170">
                 <template #default="{ row }">
                   <div>{{ formatShanghaiTime(row.createdAt) }}</div>
@@ -431,7 +532,7 @@ onMounted(() => {
               <el-table-column label="操作" width="170" fixed="right">
                 <template #default="{ row }">
                   <el-button size="small" type="warning" plain @click="handleRevealCode(row)">
-                    审计显密
+                    查看明文
                   </el-button>
                   <el-button
                     v-if="row.status === 'AVAILABLE'"
@@ -489,12 +590,12 @@ onMounted(() => {
           </div>
 
           <el-table v-loading="loadingLogs" :data="logRecords" stripe border size="small">
-            <el-table-column prop="id" label="流水 ID" width="110" />
-            <el-table-column prop="poolId" label="池 ID" width="100" />
+            <el-table-column prop="id" label="流水号" width="110" />
+            <el-table-column prop="poolId" label="库存池编号" width="105" />
             <el-table-column prop="action" label="动作" width="130" />
             <el-table-column prop="batchNo" label="批次号" min-width="140" />
-            <el-table-column prop="voucherCodeId" label="卡密 ID" width="110" />
-            <el-table-column prop="orderId" label="订单 ID" width="110" />
+            <el-table-column prop="voucherCodeId" label="卡密编号" width="110" />
+            <el-table-column prop="orderId" label="订单编号" width="110" />
             <el-table-column prop="reason" label="说明" min-width="180" />
             <el-table-column label="时间" width="170">
               <template #default="{ row }">{{ formatShanghaiTime(row.createdAt) }}</template>
@@ -545,8 +646,8 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="poolForm.status">
-            <el-radio value="ACTIVE">ACTIVE（启用）</el-radio>
-            <el-radio value="INACTIVE">INACTIVE（停用）</el-radio>
+            <el-radio value="ACTIVE">启用</el-radio>
+            <el-radio value="PAUSED">暂停</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -576,7 +677,7 @@ onMounted(() => {
             v-model="importForm.codesText"
             type="textarea"
             :rows="8"
-            placeholder="每行粘贴一条卡密，重复卡密将由 HMAC 盲索引自动去重忽略"
+            placeholder="每行粘贴一条卡密，系统将自动去重忽略重复卡密"
           />
         </el-form-item>
       </el-form>
@@ -594,7 +695,7 @@ onMounted(() => {
             成功入库：<strong>{{ importResult.successCount ?? 0 }}</strong> 条 ·
             重复忽略：<strong>{{ importResult.duplicateCount ?? 0 }}</strong> 条 ·
             格式失败：<strong>{{ importResult.failedLines?.length ?? 0 }}</strong> 条 ·
-            自动唤醒补发缺货订单：<strong>{{ importResult.autoFulfilledOrders ?? 0 }}</strong> 单
+            自动补发缺货订单：<strong>{{ importResult.autoFulfilledOrders ?? 0 }}</strong> 单
           </div>
           <div v-if="(importResult.failedLines?.length ?? 0) > 0" style="color: #dc2626; margin-top: 4px">
             失败行号：{{ importResult.failedLines?.join(', ') }}
@@ -611,3 +712,15 @@ onMounted(() => {
     </el-dialog>
   </div>
 </template>
+
+<style scoped>
+.low-stock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:deep(.is-selected-pool-row td) {
+  background-color: #eff6ff !important;
+}
+</style>

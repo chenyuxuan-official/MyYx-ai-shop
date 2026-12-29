@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type {
   AdminCategoryVO,
@@ -31,8 +31,16 @@ import {
   updateSpec,
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
-import { navigateTo } from '../router';
-import { formatAmount } from '../utils/format';
+import { currentRoute, navigateTo } from '../router';
+import {
+  formatAmount,
+  getFulfillmentTypeMeta,
+  getPaymentChannelLabel,
+  getSpecStatusMeta,
+} from '../utils/format';
+import FulfillmentSettingsView from './FulfillmentSettingsView.vue';
+
+const VALID_TABS = new Set(['specs', 'brands', 'categories', 'fulfillment-templates']);
 
 const activeTab = ref('specs');
 const loading = ref(false);
@@ -43,6 +51,22 @@ const allFulfillments = ref<FulfillmentMethodVO[]>([]);
 const allPayments = ref<PaymentMethodAdminVO[]>([]);
 
 const filterBrandId = ref('');
+
+function syncTabFromQuery(): void {
+  const tab = currentRoute.value.query.tab;
+  if (tab && VALID_TABS.has(tab)) {
+    activeTab.value = tab;
+  }
+}
+
+function handleTabChange(name: string | number): void {
+  const tab = String(name);
+  activeTab.value = tab;
+  navigateTo('/catalog', {
+    replace: true,
+    query: tab === 'specs' ? undefined : { tab },
+  });
+}
 
 async function loadAll(): Promise<void> {
   loading.value = true;
@@ -60,7 +84,7 @@ async function loadAll(): Promise<void> {
     allFulfillments.value = fms;
     allPayments.value = pms;
   } catch (err) {
-    ElMessage.error(getErrorMessage(err, '加载商品目录数据失败'));
+    ElMessage.error(getErrorMessage(err, '加载商品管理数据失败'));
   } finally {
     loading.value = false;
   }
@@ -169,7 +193,7 @@ const brandForm = reactive({
   coverUrl: '',
   featured: false,
   sortOrder: 0,
-  status: 'ACTIVE',
+  status: 'ON_SALE',
 });
 
 function openCreateBrand(): void {
@@ -182,7 +206,7 @@ function openCreateBrand(): void {
   brandForm.coverUrl = '';
   brandForm.featured = false;
   brandForm.sortOrder = 0;
-  brandForm.status = 'ACTIVE';
+  brandForm.status = 'ON_SALE';
   brandDialogVisible.value = true;
 }
 
@@ -250,11 +274,12 @@ async function handleDeleteBrand(brand: BrandVO): Promise<void> {
   }
 }
 
-// ==================== Spec CRUD + GAP-06 Binding ====================
+// ==================== Spec CRUD + 上架发货方式与支付绑定 ====================
 interface FulfillmentRowState {
   methodId: string;
   methodName: string;
   methodType: string;
+  description: string;
   defaultPriceDelta: string;
   enabled: boolean;
   priceDeltaOverrideText: string;
@@ -287,18 +312,37 @@ const specForm = reactive({
 });
 
 const fulfillmentRows = ref<FulfillmentRowState[]>([]);
+const defaultFulfillmentMethodId = ref('');
 const selectedPaymentIds = ref<string[]>([]);
+
+const hasVoucherEnabled = computed(() =>
+  fulfillmentRows.value.some((row) => row.enabled && row.methodType === 'VOUCHER'),
+);
+
+const enabledFulfillmentCount = computed(
+  () => fulfillmentRows.value.filter((row) => row.enabled).length,
+);
+
+function handleFulfillmentToggle(row: FulfillmentRowState): void {
+  const enabledRows = fulfillmentRows.value.filter((r) => r.enabled);
+  if (row.enabled && !defaultFulfillmentMethodId.value) {
+    defaultFulfillmentMethodId.value = row.methodId;
+  } else if (!row.enabled && defaultFulfillmentMethodId.value === row.methodId) {
+    defaultFulfillmentMethodId.value = enabledRows[0]?.methodId ?? '';
+  }
+}
 
 function buildFulfillmentRows(detail?: SpecDetailVO): FulfillmentRowState[] {
   const existingMap = new Map(
     (detail?.fulfillmentMethods ?? []).map((b) => [b.methodId ?? '', b]),
   );
-  return allFulfillments.value.map((fm, idx) => {
+  const rows = allFulfillments.value.map((fm, idx) => {
     const bound = existingMap.get(fm.id ?? '');
     return {
       methodId: fm.id ?? '',
       methodName: fm.name ?? '',
       methodType: fm.type ?? 'VOUCHER',
+      description: fm.description ?? '',
       defaultPriceDelta: fm.priceDelta ?? '0.00',
       enabled: Boolean(bound && bound.active !== false),
       priceDeltaOverrideText:
@@ -307,9 +351,17 @@ function buildFulfillmentRows(detail?: SpecDetailVO): FulfillmentRowState[] {
           : '',
       manualStockMode: bound?.manualStockMode ?? 'UNLIMITED',
       manualStockQty: bound?.manualStockQty ?? 0,
-      sortOrder: bound?.sortOrder ?? idx,
+      sortOrder: bound?.sortOrder ?? idx + 1,
     };
   });
+
+  // 默认方式为已启用项中 sortOrder 最小者
+  const enabledSorted = rows
+    .filter((r) => r.enabled)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  defaultFulfillmentMethodId.value = enabledSorted[0]?.methodId ?? '';
+
+  return rows;
 }
 
 function openCreateSpec(): void {
@@ -330,7 +382,9 @@ function openCreateSpec(): void {
   specForm.redeemGuide = '';
   specForm.sortOrder = 0;
   fulfillmentRows.value = buildFulfillmentRows();
-  selectedPaymentIds.value = [];
+  selectedPaymentIds.value = allPayments.value
+    .filter((pm) => pm.active && pm.id)
+    .map((pm) => pm.id as string);
   specDrawerVisible.value = true;
 }
 
@@ -402,30 +456,43 @@ async function submitSpecAll(): Promise<void> {
     }
 
     if (savedId) {
-      const items: SpecFulfillmentBindItem[] = fulfillmentRows.value
-        .filter((row) => row.enabled)
-        .map((row) => ({
+      // 默认方式置顶（sortOrder = 0），其余按序排列
+      const enabledRows = fulfillmentRows.value.filter((row) => row.enabled);
+      const orderedRows = [...enabledRows].sort((a, b) => {
+        if (a.methodId === defaultFulfillmentMethodId.value) return -1;
+        if (b.methodId === defaultFulfillmentMethodId.value) return 1;
+        return a.sortOrder - b.sortOrder;
+      });
+
+      const items: SpecFulfillmentBindItem[] = orderedRows.map((row, idx) => {
+        const trimmedDelta = row.priceDeltaOverrideText.trim();
+        let parsedDelta: number | undefined;
+        if (trimmedDelta !== '') {
+          const num = Number(trimmedDelta);
+          if (!Number.isFinite(num)) {
+            throw new Error(`发货方式「${row.methodName}」的加价微调必须是合法数字`);
+          }
+          parsedDelta = num;
+        }
+        return {
           methodId: row.methodId,
-          priceDeltaOverride:
-            row.priceDeltaOverrideText.trim() !== ''
-              ? Number(row.priceDeltaOverrideText.trim())
-              : undefined,
+          priceDeltaOverride: parsedDelta,
           manualStockMode: row.methodType === 'MANUAL' ? row.manualStockMode : undefined,
           manualStockQty:
             row.methodType === 'MANUAL' && row.manualStockMode === 'LIMITED'
               ? row.manualStockQty
               : undefined,
           active: true,
-          sortOrder: row.sortOrder,
-        }));
+          sortOrder: idx,
+        };
+      });
 
-      await Promise.all([
-        bindSpecFulfillmentMethods(savedId, { items }),
-        bindSpecPaymentMethods(savedId, { paymentMethodIds: selectedPaymentIds.value }),
-      ]);
+      // 串行完成发货方式绑定 + 支付方式绑定
+      await bindSpecFulfillmentMethods(savedId, { items });
+      await bindSpecPaymentMethods(savedId, { paymentMethodIds: selectedPaymentIds.value });
     }
 
-    ElMessage.success('规格及发货/支付绑定已保存');
+    ElMessage.success('规格及发货/支付配置已保存');
     specDrawerVisible.value = false;
     await reloadSpecs();
   } catch (err) {
@@ -465,16 +532,31 @@ async function handleOfflineSpec(spec: SpecSummaryVO): Promise<void> {
   }
 }
 
+function goFulfillmentTemplatesTab(): void {
+  specDrawerVisible.value = false;
+  handleTabChange('fulfillment-templates');
+}
+
+watch(
+  () => currentRoute.value.query.tab,
+  () => {
+    if (currentRoute.value.name === 'catalog') {
+      syncTabFromQuery();
+    }
+  },
+);
+
 onMounted(() => {
+  syncTabFromQuery();
   void loadAll();
 });
 </script>
 
 <template>
   <div class="page-stack">
-    <el-tabs v-model="activeTab">
+    <el-tabs :model-value="activeTab" @tab-change="handleTabChange">
       <!-- 规格管理 -->
-      <el-tab-pane label="商品规格（SKU）" name="specs">
+      <el-tab-pane label="商品规格" name="specs">
         <el-card shadow="never" class="section-card">
           <div class="filter-bar">
             <el-select
@@ -509,8 +591,8 @@ onMounted(() => {
             <el-table-column prop="upstreamCode" label="上游编码（仅后台）" width="150" />
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.status === 'PUBLISHED' ? 'success' : 'info'">
-                  {{ row.status === 'PUBLISHED' ? '已上架' : row.status }}
+                <el-tag size="small" :type="getSpecStatusMeta(row.status).type">
+                  {{ getSpecStatusMeta(row.status).label }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -518,10 +600,10 @@ onMounted(() => {
             <el-table-column label="操作" width="220" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" type="primary" plain @click="openEditSpec(row.id)">
-                  编辑/绑定
+                  编辑/配置
                 </el-button>
                 <el-button
-                  v-if="row.status !== 'PUBLISHED'"
+                  v-if="row.status !== 'ON_SALE'"
                   size="small"
                   type="success"
                   @click="handlePublishSpec(row)"
@@ -562,7 +644,13 @@ onMounted(() => {
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <el-tag size="small" :type="getSpecStatusMeta(row.status).type">
+                  {{ getSpecStatusMeta(row.status).label }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="160" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" @click="openEditBrand(row)">编辑</el-button>
@@ -585,7 +673,13 @@ onMounted(() => {
             <el-table-column prop="name" label="分类名称" min-width="160" />
             <el-table-column prop="iconUrl" label="图标 URL" min-width="200" />
             <el-table-column prop="sortOrder" label="排序" width="85" />
-            <el-table-column prop="status" label="状态" width="100" />
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <el-tag size="small" :type="getSpecStatusMeta(row.status).type">
+                  {{ getSpecStatusMeta(row.status).label }}
+                </el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="160" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" @click="openEditCat(row)">编辑</el-button>
@@ -597,13 +691,18 @@ onMounted(() => {
           </el-table>
         </el-card>
       </el-tab-pane>
+
+      <!-- 次级 Tab：发货模板设置 -->
+      <el-tab-pane label="发货模板设置" name="fulfillment-templates">
+        <FulfillmentSettingsView @updated="loadAll" />
+      </el-tab-pane>
     </el-tabs>
 
-    <!-- 规格编辑抽屉（GAP-06 嵌套回显） -->
+    <!-- 新增/编辑商品规格抽屉（一站式配置基础信息 + 上架发货方式 + 支付方式） -->
     <el-drawer
       v-model="specDrawerVisible"
-      :title="editingSpecId ? '编辑规格与发货/支付绑定' : '新建商品规格'"
-      size="720px"
+      :title="editingSpecId ? '编辑商品规格与上架配置' : '新建商品规格'"
+      size="740px"
     >
       <div v-loading="specDrawerLoading" class="page-stack">
         <el-alert
@@ -611,7 +710,7 @@ onMounted(() => {
           type="error"
           show-icon
           :closable="false"
-          title="上架校验未通过，请修复高亮配置项："
+          title="上架校验未通过，请完善高亮配置项："
           :description="publishErrorText"
         >
           <template #default>
@@ -622,18 +721,20 @@ onMounted(() => {
                 type="danger"
                 @click="
                   specDrawerVisible = false;
-                  navigateTo('/vouchers');
+                  navigateTo('/vouchers', {
+                    query: editingSpecId ? { specId: editingSpecId } : undefined,
+                  });
                 "
               >
-                前往卡密库存池创建并绑定 →
+                前往卡密库存池创建并补货 →
               </el-button>
             </div>
           </template>
         </el-alert>
 
-        <!-- 区块 1：基础信息与外部兑换指引 -->
+        <!-- 区块 1：基础信息与售价 -->
         <el-card shadow="never" class="section-card">
-          <template #header><span class="card-title">① 基础信息、成本与外部兑换指引</span></template>
+          <template #header><span class="card-title">① 基础信息与定价</span></template>
           <el-form label-position="top">
             <div class="two-col">
               <el-form-item label="所属品牌" required>
@@ -664,25 +765,12 @@ onMounted(() => {
                 />
               </el-form-item>
               <el-form-item label="上游编码（仅后台可见）">
-                <el-input v-model="specForm.upstreamCode" placeholder="选填上游 SKU 编码" />
+                <el-input v-model="specForm.upstreamCode" placeholder="选填上游编码" />
               </el-form-item>
             </div>
 
-            <el-form-item label="简短描述">
-              <el-input v-model="specForm.description" placeholder="展示在规格卡片上的卖点描述" />
-            </el-form-item>
-
-            <div class="two-col">
-              <el-form-item label="外部兑换页 URL">
-                <el-input v-model="specForm.redeemUrl" placeholder="https://..." />
-              </el-form-item>
-              <el-form-item label="兑换按钮文案">
-                <el-input v-model="specForm.redeemBtnText" placeholder="如：前往兑换页面" />
-              </el-form-item>
-            </div>
-
-            <el-form-item label="外部兑换图文指引（支持 Markdown/换行）">
-              <el-input v-model="specForm.redeemGuide" type="textarea" :rows="3" />
+            <el-form-item label="卖点描述">
+              <el-input v-model="specForm.description" placeholder="展示在规格卡片上的简短卖点" />
             </el-form-item>
 
             <el-form-item label="购买须知">
@@ -692,7 +780,7 @@ onMounted(() => {
             <div class="two-col">
               <el-form-item>
                 <el-checkbox v-model="specForm.mustReadAck">
-                  下单前强制勾选同意购买须知（mustReadAck）
+                  下单前强制勾选同意购买须知
                 </el-checkbox>
               </el-form-item>
               <el-form-item label="排序值">
@@ -702,7 +790,7 @@ onMounted(() => {
           </el-form>
         </el-card>
 
-        <!-- 区块 2：发货方式关联表 -->
+        <!-- 区块 2：上架发货方式选择区 -->
         <el-card
           shadow="never"
           class="section-card"
@@ -710,45 +798,118 @@ onMounted(() => {
         >
           <template #header>
             <div class="card-toolbar">
-              <span class="card-title">② 发货方式关联与单规格覆写</span>
-              <el-button text size="small" type="primary" @click="navigateTo('/settings/fulfillment')">
-                管理全局发货方式库 →
+              <div>
+                <span class="card-title">② 上架发货方式</span>
+                <span class="muted-text" style="margin-left: 8px">
+                  可单选自动发卡、单选人工代充或双选并存
+                </span>
+              </div>
+              <el-button text size="small" type="primary" @click="goFulfillmentTemplatesTab">
+                维护发货模板 →
               </el-button>
             </div>
           </template>
 
           <div class="fulfillment-list">
-            <div v-for="row in fulfillmentRows" :key="row.methodId" class="fulfillment-row">
+            <div
+              v-for="row in fulfillmentRows"
+              :key="row.methodId"
+              class="fulfillment-row"
+              :class="{ 'is-checked': row.enabled }"
+            >
               <div class="fulfillment-head">
-                <el-checkbox v-model="row.enabled">
-                  <strong>{{ row.methodName }}</strong>
-                  <el-tag size="small" style="margin-left: 6px">{{ row.methodType }}</el-tag>
-                </el-checkbox>
-                <span class="muted-text">全局默认价差：+¥{{ row.defaultPriceDelta }}</span>
+                <div class="fulfillment-head-left">
+                  <el-checkbox v-model="row.enabled" @change="handleFulfillmentToggle(row)">
+                    <strong>{{ row.methodName }}</strong>
+                  </el-checkbox>
+                  <el-tag size="small" :type="getFulfillmentTypeMeta(row.methodType).type">
+                    {{ getFulfillmentTypeMeta(row.methodType).label }}
+                  </el-tag>
+                  <el-tag
+                    v-if="row.enabled && defaultFulfillmentMethodId === row.methodId"
+                    size="small"
+                    type="primary"
+                    effect="dark"
+                  >
+                    默认方式
+                  </el-tag>
+                </div>
+
+                <div class="fulfillment-head-right">
+                  <span class="muted-text">模板默认加价 +¥{{ row.defaultPriceDelta }}</span>
+                  <el-button
+                    v-if="
+                      row.enabled &&
+                      enabledFulfillmentCount > 1 &&
+                      defaultFulfillmentMethodId !== row.methodId
+                    "
+                    size="small"
+                    text
+                    type="primary"
+                    @click="defaultFulfillmentMethodId = row.methodId"
+                  >
+                    设为默认
+                  </el-button>
+                </div>
               </div>
 
               <div v-if="row.enabled" class="fulfillment-controls">
-                <el-input
-                  v-model="row.priceDeltaOverrideText"
-                  size="small"
-                  :placeholder="`留空则继承全局默认价差 +¥${row.defaultPriceDelta}`"
-                  style="width: 240px"
-                />
-                <template v-if="row.methodType === 'MANUAL'">
-                  <el-select v-model="row.manualStockMode" size="small" style="width: 130px">
-                    <el-option label="不限量（UNLIMITED）" value="UNLIMITED" />
-                    <el-option label="限量（LIMITED）" value="LIMITED" />
-                  </el-select>
-                  <el-input-number
-                    v-if="row.manualStockMode === 'LIMITED'"
-                    v-model="row.manualStockQty"
+                <div class="control-item">
+                  <span class="control-label">加价微调（元）</span>
+                  <el-input
+                    v-model="row.priceDeltaOverrideText"
                     size="small"
-                    :min="0"
-                    placeholder="可接单余量"
+                    :placeholder="`留空继承 +¥${row.defaultPriceDelta}`"
+                    style="width: 170px"
                   />
+                </div>
+
+                <template v-if="row.methodType === 'MANUAL'">
+                  <div class="control-item">
+                    <span class="control-label">人工接单额度</span>
+                    <el-select v-model="row.manualStockMode" size="small" style="width: 110px">
+                      <el-option label="不限量" value="UNLIMITED" />
+                      <el-option label="限量" value="LIMITED" />
+                    </el-select>
+                  </div>
+                  <div v-if="row.manualStockMode === 'LIMITED'" class="control-item">
+                    <span class="control-label">可接单余量</span>
+                    <el-input-number
+                      v-model="row.manualStockQty"
+                      size="small"
+                      :min="0"
+                      style="width: 110px"
+                    />
+                  </div>
                 </template>
               </div>
             </div>
+          </div>
+
+          <!-- 自动发卡兑换指引（勾选自动发卡或已有配置时同屏展示） -->
+          <div
+            v-if="hasVoucherEnabled || specForm.redeemUrl || specForm.redeemGuide"
+            class="redeem-sub-panel"
+          >
+            <div class="redeem-sub-title">自动发卡兑换指引（展示在顾客发卡成功页与邮件中）</div>
+            <el-form label-position="top">
+              <div class="two-col">
+                <el-form-item label="外部兑换页链接">
+                  <el-input v-model="specForm.redeemUrl" placeholder="https://..." />
+                </el-form-item>
+                <el-form-item label="兑换按钮文案">
+                  <el-input v-model="specForm.redeemBtnText" placeholder="如：前往兑换页面" />
+                </el-form-item>
+              </div>
+              <el-form-item label="兑换图文指引（支持换行）" style="margin-bottom: 0">
+                <el-input
+                  v-model="specForm.redeemGuide"
+                  type="textarea"
+                  :rows="3"
+                  placeholder="填写买家拿到卡密后的兑换步骤说明"
+                />
+              </el-form-item>
+            </el-form>
           </div>
         </el-card>
 
@@ -760,7 +921,7 @@ onMounted(() => {
         >
           <template #header>
             <div class="card-toolbar">
-              <span class="card-title">③ 支付方式关联勾选</span>
+              <span class="card-title">③ 支持的支付方式</span>
               <el-button text size="small" type="primary" @click="navigateTo('/settings/payments')">
                 管理支付渠道 →
               </el-button>
@@ -774,7 +935,8 @@ onMounted(() => {
               :value="pm.id || ''"
               style="margin-bottom: 8px"
             >
-              {{ pm.name }}（{{ pm.channelType }} · {{ pm.active ? '全局启用' : '全局停用' }}）
+              {{ pm.name }}（{{ getPaymentChannelLabel(pm.channelType) }} ·
+              {{ pm.active ? '全局启用' : '全局停用' }}）
             </el-checkbox>
           </el-checkbox-group>
         </el-card>
@@ -802,8 +964,8 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="状态">
           <el-radio-group v-model="catForm.status">
-            <el-radio value="ACTIVE">ACTIVE</el-radio>
-            <el-radio value="INACTIVE">INACTIVE</el-radio>
+            <el-radio value="ACTIVE">启用</el-radio>
+            <el-radio value="OFFLINE">停用</el-radio>
           </el-radio-group>
         </el-form-item>
       </el-form>
@@ -845,7 +1007,7 @@ onMounted(() => {
         </div>
         <div class="two-col">
           <el-form-item>
-            <el-checkbox v-model="brandForm.featured">首页精选推荐（featured）</el-checkbox>
+            <el-checkbox v-model="brandForm.featured">首页精选推荐</el-checkbox>
           </el-form-item>
           <el-form-item label="排序">
             <el-input-number v-model="brandForm.sortOrder" :min="0" />
@@ -880,10 +1042,16 @@ onMounted(() => {
 }
 
 .fulfillment-row {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid #e2e8f0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: #f8fafc;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.fulfillment-row.is-checked {
+  border-color: #93c5fd;
+  background: #f0f7ff;
 }
 
 .fulfillment-head {
@@ -891,15 +1059,50 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fulfillment-head-left,
+.fulfillment-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .fulfillment-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 14px;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px dashed #cbd5e1;
+}
+
+.control-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.control-label {
+  font-size: 12px;
+  color: #475569;
+}
+
+.redeem-sub-panel {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.redeem-sub-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e3a8a;
+  margin-bottom: 10px;
 }
 
 .highlight-box {

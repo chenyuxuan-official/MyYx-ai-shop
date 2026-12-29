@@ -92,6 +92,9 @@ export type ConfirmRefundBody = Schemas['ConfirmRefundBody'];
 export type UploadedFileVO = Schemas['UploadedFileVO'];
 export type UpdateSiteConfigBody = Schemas['UpdateSiteConfigBody'];
 export type DashboardSummaryVO = Schemas['DashboardSummaryVO'];
+export type DailyTrendVO = Schemas['DailyTrendVO'];
+export type FulfillmentBreakdownVO = Schemas['FulfillmentBreakdownVO'];
+export type SpecStockLevelVO = Schemas['SpecStockLevelVO'];
 export type AuditLogVO = Schemas['AuditLogVO'];
 export type OutboxTaskVO = Schemas['OutboxTaskVO'];
 

@@ -29,6 +29,7 @@ import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -39,6 +40,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -71,7 +74,12 @@ public class AdminOrderService {
             Instant paidAt,
             Instant completedAt,
             Instant expiredAt,
-            Instant createdAt) {}
+            Instant createdAt,
+            String manualWorkOrderId,
+            String manualWorkOrderStatus,
+            boolean manualHasSecretFields,
+            Instant manualSecretWipedAt,
+            Map<String, String> manualPublicFields) {}
 
     public record TodoCenterVO(
             PageData<AdminOrderSummaryVO> orders,
@@ -248,7 +256,9 @@ public class AdminOrderService {
             String orderStatus,
             String paymentStatus,
             String fulfillmentStatus,
+            String fulfillmentType,
             Boolean needsAttention,
+            String attentionReason,
             Instant from,
             Instant to,
             int page,
@@ -258,16 +268,16 @@ public class AdminOrderService {
         int offset = (safePage - 1) * safeSize;
 
         LambdaQueryWrapper<ShopOrderEntity> countQ = buildOrderFilter(
-                orderNo, email, orderStatus, paymentStatus, fulfillmentStatus, needsAttention, null, from, to);
+                orderNo, email, orderStatus, paymentStatus, fulfillmentStatus, fulfillmentType,
+                needsAttention, attentionReason, from, to);
         Long total = shopOrderMapper.selectCount(countQ);
 
         LambdaQueryWrapper<ShopOrderEntity> listQ = buildOrderFilter(
-                        orderNo, email, orderStatus, paymentStatus, fulfillmentStatus, needsAttention, null, from, to)
+                        orderNo, email, orderStatus, paymentStatus, fulfillmentStatus, fulfillmentType,
+                        needsAttention, attentionReason, from, to)
                 .orderByDesc(ShopOrderEntity::getId)
                 .last("LIMIT " + safeSize + " OFFSET " + offset);
-        List<AdminOrderSummaryVO> records = shopOrderMapper.selectList(listQ).stream()
-                .map(this::toOrderSummary)
-                .toList();
+        List<AdminOrderSummaryVO> records = toOrderSummaries(shopOrderMapper.selectList(listQ));
         return PageData.of(records, safePage, safeSize, total == null ? 0L : total);
     }
 
@@ -287,17 +297,15 @@ public class AdminOrderService {
         }
 
         LambdaQueryWrapper<ShopOrderEntity> countQ = buildOrderFilter(
-                null, null, null, null, null, true, attentionReason, null, null);
+                null, null, null, null, null, null, true, attentionReason, null, null);
         Long total = shopOrderMapper.selectCount(countQ);
 
         LambdaQueryWrapper<ShopOrderEntity> listQ = buildOrderFilter(
-                        null, null, null, null, null, true, attentionReason, null, null)
+                        null, null, null, null, null, null, true, attentionReason, null, null)
                 .orderByDesc(ShopOrderEntity::getUpdatedAt)
                 .orderByDesc(ShopOrderEntity::getId)
                 .last("LIMIT " + safeSize + " OFFSET " + offset);
-        List<AdminOrderSummaryVO> records = shopOrderMapper.selectList(listQ).stream()
-                .map(this::toOrderSummary)
-                .toList();
+        List<AdminOrderSummaryVO> records = toOrderSummaries(shopOrderMapper.selectList(listQ));
         return new TodoCenterVO(
                 PageData.of(records, safePage, safeSize, total == null ? 0L : total),
                 counts,
@@ -422,7 +430,7 @@ public class AdminOrderService {
                 .toList();
 
         return new AdminOrderDetailVO(
-                toOrderSummary(order),
+                toOrderSummary(order, work),
                 order.getRedeemUrlSnapshot(),
                 order.getRedeemBtnTextSnapshot(),
                 order.getRedeemGuideSnapshot(),
@@ -814,10 +822,16 @@ public class AdminOrderService {
             throw new BusinessException(ErrorCode.WORK_ORDER_NOT_FOUND);
         }
         Instant now = Instant.now();
+        manualWorkOrderMapper.update(
+                null,
+                new LambdaUpdateWrapper<ManualWorkOrderEntity>()
+                        .eq(ManualWorkOrderEntity::getId, id)
+                        .set(ManualWorkOrderEntity::getSecretFieldsCiphertext, null)
+                        .set(ManualWorkOrderEntity::getSecretWipedAt, now)
+                        .set(ManualWorkOrderEntity::getUpdatedAt, now));
         work.setSecretFieldsCiphertext(null);
         work.setSecretWipedAt(now);
         work.setUpdatedAt(now);
-        manualWorkOrderMapper.updateById(work);
         auditService.record(adminId, "MANUAL_SECRET_WIPE", "MANUAL_WORK_ORDER", String.valueOf(id), Map.of(), ip);
         return toManualWorkOrderVO(work, shopOrderMapper.selectById(work.getOrderId()));
     }
@@ -843,6 +857,7 @@ public class AdminOrderService {
             String orderStatus,
             String paymentStatus,
             String fulfillmentStatus,
+            String fulfillmentType,
             Boolean needsAttention,
             String attentionReason,
             Instant from,
@@ -863,6 +878,10 @@ public class AdminOrderService {
         if (fulfillmentStatus != null && !fulfillmentStatus.isBlank()) {
             q.eq(ShopOrderEntity::getFulfillmentStatus, fulfillmentStatus.trim().toUpperCase());
         }
+        String normalizedFulfillmentType = normalizeFulfillmentTypeFilter(fulfillmentType);
+        if (normalizedFulfillmentType != null) {
+            q.eq(ShopOrderEntity::getFulfillmentType, normalizedFulfillmentType);
+        }
         if (needsAttention != null) {
             q.eq(ShopOrderEntity::getNeedsAttention, needsAttention ? 1 : 0);
         }
@@ -878,7 +897,44 @@ public class AdminOrderService {
         return q;
     }
 
-    private AdminOrderSummaryVO toOrderSummary(ShopOrderEntity o) {
+    private static String normalizeFulfillmentTypeFilter(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String upper = raw.trim().toUpperCase();
+        if ("AUTO_VOUCHER".equals(upper) || "VOUCHER".equals(upper)) {
+            return "VOUCHER";
+        }
+        if ("MANUAL_RECHARGE".equals(upper) || "MANUAL".equals(upper)) {
+            return "MANUAL";
+        }
+        return upper;
+    }
+
+    private List<AdminOrderSummaryVO> toOrderSummaries(List<ShopOrderEntity> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return List.of();
+        }
+        List<Long> manualOrderIds = orders.stream()
+                .filter(o -> "MANUAL".equalsIgnoreCase(o.getFulfillmentType()))
+                .map(ShopOrderEntity::getId)
+                .toList();
+        Map<Long, ManualWorkOrderEntity> workByOrderId = manualOrderIds.isEmpty()
+                ? Map.of()
+                : manualWorkOrderMapper.selectList(
+                                new LambdaQueryWrapper<ManualWorkOrderEntity>()
+                                        .in(ManualWorkOrderEntity::getOrderId, manualOrderIds))
+                        .stream()
+                        .collect(Collectors.toMap(
+                                ManualWorkOrderEntity::getOrderId,
+                                Function.identity(),
+                                (a, b) -> a));
+        return orders.stream()
+                .map(o -> toOrderSummary(o, workByOrderId.get(o.getId())))
+                .toList();
+    }
+
+    private AdminOrderSummaryVO toOrderSummary(ShopOrderEntity o, ManualWorkOrderEntity work) {
         return new AdminOrderSummaryVO(
                 String.valueOf(o.getId()),
                 o.getOrderNo(),
@@ -900,7 +956,12 @@ public class AdminOrderService {
                 o.getPaidAt(),
                 o.getCompletedAt(),
                 o.getExpiredAt(),
-                o.getCreatedAt());
+                o.getCreatedAt(),
+                work == null ? null : String.valueOf(work.getId()),
+                work == null ? null : work.getStatus(),
+                work != null && work.getSecretFieldsCiphertext() != null && !work.getSecretFieldsCiphertext().isBlank(),
+                work == null ? null : work.getSecretWipedAt(),
+                work == null ? Map.of() : parseStringMap(work.getPublicFieldsJson()));
     }
 
     private ManualWorkOrderVO toManualWorkOrderVO(ManualWorkOrderEntity w, ShopOrderEntity order) {

@@ -19,18 +19,14 @@ const navGroups: Array<{ group: string; items: NavItem[] }> = [
   {
     group: '高频运营',
     items: [
-      { path: '/dashboard', label: '待处理中心', shortLabel: '待办', badge: true },
+      { path: '/dashboard', label: '运营总览', shortLabel: '总览', badge: true },
       { path: '/orders', label: '订单管理', shortLabel: '订单' },
-      { path: '/manual-orders', label: '人工代充工单', shortLabel: '工单' },
       { path: '/vouchers', label: '卡密库存池', shortLabel: '卡密' },
     ],
   },
   {
-    group: '商品与履约',
-    items: [
-      { path: '/catalog', label: '商品目录', shortLabel: '商品' },
-      { path: '/settings/fulfillment', label: '发货方式库', shortLabel: '履约' },
-    ],
+    group: '商品管理',
+    items: [{ path: '/catalog', label: '商品管理', shortLabel: '商品' }],
   },
   {
     group: '渠道与运维',

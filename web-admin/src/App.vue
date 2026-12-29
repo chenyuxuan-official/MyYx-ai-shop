@@ -11,9 +11,7 @@ import {
 } from './stores/auth';
 import CatalogView from './views/CatalogView.vue';
 import DashboardView from './views/DashboardView.vue';
-import FulfillmentSettingsView from './views/FulfillmentSettingsView.vue';
 import LoginView from './views/LoginView.vue';
-import ManualOrdersView from './views/ManualOrdersView.vue';
 import OpsRefundsView from './views/OpsRefundsView.vue';
 import OrderDetailView from './views/OrderDetailView.vue';
 import OrdersView from './views/OrdersView.vue';
@@ -61,10 +59,8 @@ onMounted(() => {
       v-else-if="currentRoute.name === 'order-detail'"
       :order-no="currentRoute.params.orderNo ?? ''"
     />
-    <ManualOrdersView v-else-if="currentRoute.name === 'manual-orders'" />
     <VouchersView v-else-if="currentRoute.name === 'vouchers'" />
     <CatalogView v-else-if="currentRoute.name === 'catalog'" />
-    <FulfillmentSettingsView v-else-if="currentRoute.name === 'settings-fulfillment'" />
     <PaymentSettingsView v-else-if="currentRoute.name === 'settings-payments'" />
     <SiteSettingsView v-else-if="currentRoute.name === 'settings-site'" />
     <OpsRefundsView v-else-if="currentRoute.name === 'ops-refunds'" />

@@ -2347,6 +2347,14 @@ export interface components {
             expiredAt?: string;
             /** Format: date-time */
             createdAt?: string;
+            manualWorkOrderId?: string;
+            manualWorkOrderStatus?: string;
+            manualHasSecretFields?: boolean;
+            /** Format: date-time */
+            manualSecretWipedAt?: string;
+            manualPublicFields?: {
+                [key: string]: string;
+            };
         };
         ApiResultPageDataAdminOrderSummaryVO: {
             /** Format: int32 */
@@ -2575,6 +2583,16 @@ export interface components {
             /** Format: date-time */
             timestamp?: string;
         };
+        DailyTrendVO: {
+            date?: string;
+            /** Format: int64 */
+            paidAmountCents?: number;
+            paidAmount?: string;
+            /** Format: int32 */
+            paidOrderCount?: number;
+            /** Format: int32 */
+            totalOrderCount?: number;
+        };
         DashboardSummaryVO: {
             /** Format: int32 */
             todayOrderCount?: number;
@@ -2595,6 +2613,32 @@ export interface components {
             failedOutboxCount?: number;
             /** Format: int32 */
             pendingOutboxCount?: number;
+            dailyTrends?: components["schemas"]["DailyTrendVO"][];
+            fulfillmentBreakdown?: components["schemas"]["FulfillmentBreakdownVO"][];
+            specStockLevels?: components["schemas"]["SpecStockLevelVO"][];
+        };
+        FulfillmentBreakdownVO: {
+            fulfillmentType?: string;
+            label?: string;
+            /** Format: int32 */
+            totalOrderCount?: number;
+            /** Format: int32 */
+            paidOrderCount?: number;
+            /** Format: int64 */
+            paidAmountCents?: number;
+            paidAmount?: string;
+        };
+        SpecStockLevelVO: {
+            specId?: string;
+            poolId?: string;
+            brandName?: string;
+            specName?: string;
+            poolName?: string;
+            /** Format: int32 */
+            availableCount?: number;
+            /** Format: int32 */
+            lowStockThreshold?: number;
+            stockLevel?: string;
         };
         ApiResultListAdminCategoryVO: {
             /** Format: int32 */
@@ -4397,7 +4441,9 @@ export interface operations {
                 orderStatus?: string;
                 paymentStatus?: string;
                 fulfillmentStatus?: string;
+                fulfillmentType?: string;
                 needsAttention?: boolean;
+                attentionReason?: string;
                 from?: string;
                 to?: string;
                 page?: number;

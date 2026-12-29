@@ -159,7 +159,7 @@ async function handleResendEmail(): Promise<void> {
   actionLoading.value = true;
   try {
     const res = await resendOrderEmail(order.value.orderNo);
-    ElMessage.success(`重发邮件已入队（Outbox #${res.outboxTaskId ?? '-'}）`);
+    ElMessage.success(`重发邮件已加入发送队列（任务 #${res.outboxTaskId ?? '-'}）`);
     await loadDetail();
   } catch (err) {
     ElMessage.error(getErrorMessage(err, '重发交付邮件失败'));
@@ -410,7 +410,11 @@ async function submitRefundConfirm(): Promise<void> {
               text
               type="primary"
               size="small"
-              @click="navigateTo('/manual-orders', { query: { id: detail.manualWorkOrder.id } })"
+              @click="
+                navigateTo('/orders', {
+                  query: { fulfillmentType: 'MANUAL', workOrderId: detail.manualWorkOrder.id },
+                })
+              "
             >
               前往办理
             </el-button>

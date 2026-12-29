@@ -15,6 +15,8 @@ import cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentCallbackLogEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentRecordEntity;
+import cn.mayouye.shop.infra.persistence.entity.ProductBrandEntity;
+import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
 import cn.mayouye.shop.infra.persistence.entity.RefundRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.SiteSettingEntity;
@@ -25,6 +27,8 @@ import cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentCallbackLogMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentRecordMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ProductBrandMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
 import cn.mayouye.shop.infra.persistence.mapper.RefundRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SiteSettingMapper;
@@ -48,16 +52,22 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -73,6 +83,8 @@ public class AdminPaymentAndOpsService {
     private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
     private static final String REFUND_CHARS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
+    private static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final DateTimeFormatter ISO_DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE;
 
     public record PaymentMethodAdminVO(
             String id,
@@ -211,6 +223,31 @@ public class AdminPaymentAndOpsService {
             Instant createdAt,
             Instant updatedAt) {}
 
+    public record DailyTrendVO(
+            String date,
+            long paidAmountCents,
+            String paidAmount,
+            int paidOrderCount,
+            int totalOrderCount) {}
+
+    public record FulfillmentBreakdownVO(
+            String fulfillmentType,
+            String label,
+            int totalOrderCount,
+            int paidOrderCount,
+            long paidAmountCents,
+            String paidAmount) {}
+
+    public record SpecStockLevelVO(
+            String specId,
+            String poolId,
+            String brandName,
+            String specName,
+            String poolName,
+            int availableCount,
+            int lowStockThreshold,
+            String stockLevel) {}
+
     public record DashboardSummaryVO(
             int todayOrderCount,
             int todayPaidOrderCount,
@@ -221,7 +258,10 @@ public class AdminPaymentAndOpsService {
             Map<String, Integer> attentionByReason,
             int lowStockPoolCount,
             int failedOutboxCount,
-            int pendingOutboxCount) {}
+            int pendingOutboxCount,
+            List<DailyTrendVO> dailyTrends,
+            List<FulfillmentBreakdownVO> fulfillmentBreakdown,
+            List<SpecStockLevelVO> specStockLevels) {}
 
     private final PaymentMethodMapper paymentMethodMapper;
     private final PaymentRecordMapper paymentRecordMapper;
@@ -234,6 +274,8 @@ public class AdminPaymentAndOpsService {
     private final OutboxTaskMapper outboxTaskMapper;
     private final VoucherPoolMapper voucherPoolMapper;
     private final VoucherCodeMapper voucherCodeMapper;
+    private final ProductSpecMapper productSpecMapper;
+    private final ProductBrandMapper productBrandMapper;
     private final SiteConfigService siteConfigService;
     private final PaymentGatewayRegistry paymentGatewayRegistry;
     private final PaymentConfirmService paymentConfirmService;
@@ -255,6 +297,8 @@ public class AdminPaymentAndOpsService {
             OutboxTaskMapper outboxTaskMapper,
             VoucherPoolMapper voucherPoolMapper,
             VoucherCodeMapper voucherCodeMapper,
+            ProductSpecMapper productSpecMapper,
+            ProductBrandMapper productBrandMapper,
             SiteConfigService siteConfigService,
             PaymentGatewayRegistry paymentGatewayRegistry,
             PaymentConfirmService paymentConfirmService,
@@ -273,6 +317,8 @@ public class AdminPaymentAndOpsService {
         this.outboxTaskMapper = outboxTaskMapper;
         this.voucherPoolMapper = voucherPoolMapper;
         this.voucherCodeMapper = voucherCodeMapper;
+        this.productSpecMapper = productSpecMapper;
+        this.productBrandMapper = productBrandMapper;
         this.siteConfigService = siteConfigService;
         this.paymentGatewayRegistry = paymentGatewayRegistry;
         this.paymentConfirmService = paymentConfirmService;
@@ -886,7 +932,18 @@ public class AdminPaymentAndOpsService {
     }
 
     public DashboardSummaryVO getDashboardSummary() {
-        Instant todayStart = LocalDate.now(ZoneOffset.UTC).atStartOfDay().toInstant(ZoneOffset.UTC);
+        LocalDate todayShanghai = LocalDate.now(SHANGHAI_ZONE);
+        Instant todayStart = todayShanghai.atStartOfDay(SHANGHAI_ZONE).toInstant();
+        LocalDate firstTrendDay = todayShanghai.minusDays(6);
+
+        Map<LocalDate, DailyAccumulator> trendBuckets = new LinkedHashMap<>();
+        for (int i = 0; i < 7; i++) {
+            trendBuckets.put(firstTrendDay.plusDays(i), new DailyAccumulator());
+        }
+
+        FulfillmentAccumulator voucherAcc = new FulfillmentAccumulator("VOUCHER", "自动发卡");
+        FulfillmentAccumulator manualAcc = new FulfillmentAccumulator("MANUAL", "人工代充");
+
         List<ShopOrderEntity> allOrders = shopOrderMapper.selectList(null);
 
         int todayOrders = 0;
@@ -898,19 +955,43 @@ public class AdminPaymentAndOpsService {
         Map<String, Integer> attentionByReason = new LinkedHashMap<>();
 
         for (ShopOrderEntity o : allOrders) {
-            boolean isToday = o.getCreatedAt() != null && !o.getCreatedAt().isBefore(todayStart);
-            if (isToday) {
-                todayOrders++;
+            BigDecimal amount = o.getTotalAmount() == null ? BigDecimal.ZERO : o.getTotalAmount();
+            boolean isManual = "MANUAL".equalsIgnoreCase(o.getFulfillmentType())
+                    || "MANUAL_RECHARGE".equalsIgnoreCase(o.getFulfillmentType());
+            FulfillmentAccumulator fulfillmentAcc = isManual ? manualAcc : voucherAcc;
+            fulfillmentAcc.totalOrderCount++;
+
+            if (o.getCreatedAt() != null) {
+                if (!o.getCreatedAt().isBefore(todayStart)) {
+                    todayOrders++;
+                }
+                LocalDate createdDay = o.getCreatedAt().atZone(SHANGHAI_ZONE).toLocalDate();
+                DailyAccumulator createdBucket = trendBuckets.get(createdDay);
+                if (createdBucket != null) {
+                    createdBucket.totalOrderCount++;
+                }
             }
+
             boolean isPaid = "PAID".equals(o.getPaymentStatus());
             if (isPaid) {
                 totalPaid++;
-                totalRev = totalRev.add(o.getTotalAmount() == null ? BigDecimal.ZERO : o.getTotalAmount());
-                if (o.getPaidAt() != null && !o.getPaidAt().isBefore(todayStart)) {
-                    todayPaid++;
-                    todayRev = todayRev.add(o.getTotalAmount() == null ? BigDecimal.ZERO : o.getTotalAmount());
+                totalRev = totalRev.add(amount);
+                fulfillmentAcc.paidOrderCount++;
+                fulfillmentAcc.paidAmount = fulfillmentAcc.paidAmount.add(amount);
+                if (o.getPaidAt() != null) {
+                    if (!o.getPaidAt().isBefore(todayStart)) {
+                        todayPaid++;
+                        todayRev = todayRev.add(amount);
+                    }
+                    LocalDate paidDay = o.getPaidAt().atZone(SHANGHAI_ZONE).toLocalDate();
+                    DailyAccumulator paidBucket = trendBuckets.get(paidDay);
+                    if (paidBucket != null) {
+                        paidBucket.paidOrderCount++;
+                        paidBucket.paidAmount = paidBucket.paidAmount.add(amount);
+                    }
                 }
             }
+
             if (o.getNeedsAttention() != null && o.getNeedsAttention() == 1) {
                 attentionCount++;
                 String r = (o.getAttentionReason() == null || o.getAttentionReason().isBlank())
@@ -920,15 +1001,65 @@ public class AdminPaymentAndOpsService {
             }
         }
 
+        List<DailyTrendVO> dailyTrends = trendBuckets.entrySet().stream()
+                .map(entry -> new DailyTrendVO(
+                        ISO_DATE_FMT.format(entry.getKey()),
+                        toCents(entry.getValue().paidAmount),
+                        formatMoney(entry.getValue().paidAmount),
+                        entry.getValue().paidOrderCount,
+                        entry.getValue().totalOrderCount))
+                .toList();
+
+        List<FulfillmentBreakdownVO> fulfillmentBreakdown = List.of(
+                voucherAcc.toVO(),
+                manualAcc.toVO());
+
+        List<VoucherPoolEntity> activePools = voucherPoolMapper.selectList(
+                new LambdaQueryWrapper<VoucherPoolEntity>().eq(VoucherPoolEntity::getStatus, "ACTIVE"));
+        Set<Long> specIds = activePools.stream()
+                .map(VoucherPoolEntity::getSpecId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, ProductSpecEntity> specMap = specIds.isEmpty()
+                ? Map.of()
+                : productSpecMapper.selectBatchIds(specIds).stream()
+                        .collect(Collectors.toMap(ProductSpecEntity::getId, Function.identity(), (a, b) -> a));
+        Set<Long> brandIds = specMap.values().stream()
+                .map(ProductSpecEntity::getBrandId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, ProductBrandEntity> brandMap = brandIds.isEmpty()
+                ? Map.of()
+                : productBrandMapper.selectBatchIds(brandIds).stream()
+                        .collect(Collectors.toMap(ProductBrandEntity::getId, Function.identity(), (a, b) -> a));
+
         int lowStockPools = 0;
-        for (VoucherPoolEntity pool : voucherPoolMapper.selectList(
-                new LambdaQueryWrapper<VoucherPoolEntity>().eq(VoucherPoolEntity::getStatus, "ACTIVE"))) {
-            long avail = voucherCodeMapper.countAvailableByPoolId(pool.getId());
+        List<SpecStockLevelVO> specStockLevels = new ArrayList<>(activePools.size());
+        for (VoucherPoolEntity pool : activePools) {
+            int avail = (int) voucherCodeMapper.countAvailableByPoolId(pool.getId());
             int threshold = pool.getLowStockThreshold() == null ? 5 : pool.getLowStockThreshold();
             if (avail <= threshold) {
                 lowStockPools++;
             }
+            String stockLevel = avail <= 0 ? "EMPTY" : (avail <= threshold ? "LOW" : "HEALTHY");
+            ProductSpecEntity spec = pool.getSpecId() == null ? null : specMap.get(pool.getSpecId());
+            ProductBrandEntity brand = (spec == null || spec.getBrandId() == null)
+                    ? null
+                    : brandMap.get(spec.getBrandId());
+            specStockLevels.add(new SpecStockLevelVO(
+                    pool.getSpecId() == null ? "" : String.valueOf(pool.getSpecId()),
+                    String.valueOf(pool.getId()),
+                    brand == null ? "" : brand.getName(),
+                    spec == null ? pool.getName() : spec.getName(),
+                    pool.getName(),
+                    avail,
+                    threshold,
+                    stockLevel));
         }
+        specStockLevels.sort(Comparator
+                .comparingInt((SpecStockLevelVO s) -> stockLevelRank(s.stockLevel()))
+                .thenComparingInt(SpecStockLevelVO::availableCount)
+                .thenComparing(SpecStockLevelVO::specId));
 
         Long failedOutbox = outboxTaskMapper.selectCount(new LambdaQueryWrapper<OutboxTaskEntity>()
                 .in(OutboxTaskEntity::getStatus, List.of("FAILED", "DEAD")));
@@ -945,7 +1076,56 @@ public class AdminPaymentAndOpsService {
                 attentionByReason,
                 lowStockPools,
                 failedOutbox == null ? 0 : failedOutbox.intValue(),
-                pendingOutbox == null ? 0 : pendingOutbox.intValue());
+                pendingOutbox == null ? 0 : pendingOutbox.intValue(),
+                dailyTrends,
+                fulfillmentBreakdown,
+                specStockLevels);
+    }
+
+    private static final class DailyAccumulator {
+        BigDecimal paidAmount = BigDecimal.ZERO;
+        int paidOrderCount = 0;
+        int totalOrderCount = 0;
+    }
+
+    private static final class FulfillmentAccumulator {
+        final String fulfillmentType;
+        final String label;
+        int totalOrderCount = 0;
+        int paidOrderCount = 0;
+        BigDecimal paidAmount = BigDecimal.ZERO;
+
+        FulfillmentAccumulator(String fulfillmentType, String label) {
+            this.fulfillmentType = fulfillmentType;
+            this.label = label;
+        }
+
+        FulfillmentBreakdownVO toVO() {
+            return new FulfillmentBreakdownVO(
+                    fulfillmentType,
+                    label,
+                    totalOrderCount,
+                    paidOrderCount,
+                    toCents(paidAmount),
+                    formatMoney(paidAmount));
+        }
+    }
+
+    private static int stockLevelRank(String stockLevel) {
+        if ("EMPTY".equals(stockLevel)) {
+            return 0;
+        }
+        if ("LOW".equals(stockLevel)) {
+            return 1;
+        }
+        return 2;
+    }
+
+    private static long toCents(BigDecimal v) {
+        return (v == null ? BigDecimal.ZERO : v)
+                .multiply(BigDecimal.valueOf(100))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact();
     }
 
     // ==================== Helpers ====================

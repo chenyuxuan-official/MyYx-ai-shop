@@ -5,10 +5,8 @@ export type RouteName =
   | 'dashboard'
   | 'orders'
   | 'order-detail'
-  | 'manual-orders'
   | 'vouchers'
   | 'catalog'
-  | 'settings-fulfillment'
   | 'settings-payments'
   | 'settings-site'
   | 'ops-refunds';
@@ -22,18 +20,6 @@ export interface RouteMatch {
   menuKey: string;
 }
 
-const locationState = reactive({
-  pathname: window.location.pathname || '/',
-  search: window.location.search || '',
-});
-
-function syncFromWindow(): void {
-  locationState.pathname = window.location.pathname || '/';
-  locationState.search = window.location.search || '';
-}
-
-window.addEventListener('popstate', syncFromWindow);
-
 function parseQuery(search: string): Record<string, string> {
   const params = new URLSearchParams(search);
   const result: Record<string, string> = {};
@@ -42,6 +28,67 @@ function parseQuery(search: string): Record<string, string> {
   });
   return result;
 }
+
+function resolveLegacyRedirect(
+  pathname: string,
+  search: string,
+): { pathname: string; search: string; redirected: boolean } {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(search);
+
+  if (normalized === '/manual-orders') {
+    const nextParams = new URLSearchParams();
+    nextParams.set('fulfillmentType', 'MANUAL');
+    const legacyId = params.get('id') || params.get('workOrderId');
+    if (legacyId) {
+      nextParams.set('workOrderId', legacyId);
+    }
+    return {
+      pathname: '/orders',
+      search: `?${nextParams.toString()}`,
+      redirected: true,
+    };
+  }
+
+  if (normalized === '/settings/fulfillment') {
+    const nextParams = new URLSearchParams(search);
+    nextParams.set('tab', 'fulfillment-templates');
+    return {
+      pathname: '/catalog',
+      search: `?${nextParams.toString()}`,
+      redirected: true,
+    };
+  }
+
+  return { pathname, search, redirected: false };
+}
+
+const initialResolved = resolveLegacyRedirect(
+  window.location.pathname || '/',
+  window.location.search || '',
+);
+if (initialResolved.redirected) {
+  window.history.replaceState({}, '', `${initialResolved.pathname}${initialResolved.search}`);
+}
+
+const locationState = reactive({
+  pathname: initialResolved.pathname,
+  search: initialResolved.search,
+});
+
+function syncFromWindow(): void {
+  const resolved = resolveLegacyRedirect(
+    window.location.pathname || '/',
+    window.location.search || '',
+  );
+  if (resolved.redirected) {
+    window.history.replaceState({}, '', `${resolved.pathname}${resolved.search}`);
+  }
+  locationState.pathname = resolved.pathname;
+  locationState.search = resolved.search;
+}
+
+window.addEventListener('popstate', syncFromWindow);
 
 function matchPath(pathname: string, search: string): RouteMatch {
   const normalized = pathname.replace(/\/+$/, '') || '/';
@@ -56,7 +103,7 @@ function matchPath(pathname: string, search: string): RouteMatch {
       path: '/dashboard',
       params: {},
       query,
-      title: '待处理中心',
+      title: '运营总览',
       menuKey: '/dashboard',
     };
   }
@@ -72,16 +119,6 @@ function matchPath(pathname: string, search: string): RouteMatch {
       query,
       title: `订单详情 · ${decodeURIComponent(orderDetailMatch[1])}`,
       menuKey: '/orders',
-    };
-  }
-  if (normalized === '/manual-orders') {
-    return {
-      name: 'manual-orders',
-      path: '/manual-orders',
-      params: {},
-      query,
-      title: '人工代充工单',
-      menuKey: '/manual-orders',
     };
   }
   if (normalized === '/vouchers') {
@@ -100,18 +137,8 @@ function matchPath(pathname: string, search: string): RouteMatch {
       path: '/catalog',
       params: {},
       query,
-      title: '商品目录',
+      title: '商品管理',
       menuKey: '/catalog',
-    };
-  }
-  if (normalized === '/settings/fulfillment') {
-    return {
-      name: 'settings-fulfillment',
-      path: '/settings/fulfillment',
-      params: {},
-      query,
-      title: '履约与发货方式',
-      menuKey: '/settings/fulfillment',
     };
   }
   if (normalized === '/settings/payments') {
@@ -150,7 +177,7 @@ function matchPath(pathname: string, search: string): RouteMatch {
     path: '/dashboard',
     params: {},
     query,
-    title: '待处理中心',
+    title: '运营总览',
     menuKey: '/dashboard',
   };
 }
@@ -161,22 +188,23 @@ export const currentRoute = computed<RouteMatch>(() =>
 
 export function navigateTo(
   path: string,
-  options?: { replace?: boolean; query?: Record<string, string | number | undefined> },
+  options?: { replace?: boolean; query?: Record<string, string | number | boolean | undefined> },
 ): void {
-  let target = path;
+  const [rawPath, rawSearch = ''] = path.split('?');
+  const params = new URLSearchParams(rawSearch);
   if (options?.query) {
-    const params = new URLSearchParams();
     for (const [k, v] of Object.entries(options.query)) {
       if (v !== undefined && v !== '') {
         params.set(k, String(v));
+      } else {
+        params.delete(k);
       }
     }
-    const qs = params.toString();
-    if (qs) {
-      target = `${path}?${qs}`;
-    }
   }
-  if (options?.replace) {
+  const qs = params.toString();
+  const resolved = resolveLegacyRedirect(rawPath || '/', qs ? `?${qs}` : '');
+  const target = `${resolved.pathname}${resolved.search}`;
+  if (options?.replace || resolved.redirected) {
     window.history.replaceState({}, '', target);
   } else {
     window.history.pushState({}, '', target);

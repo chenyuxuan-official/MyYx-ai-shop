@@ -2358,11 +2358,25 @@
             "type" : "string"
           }
         }, {
+          "name" : "fulfillmentType",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
           "name" : "needsAttention",
           "in" : "query",
           "required" : false,
           "schema" : {
             "type" : "boolean"
+          }
+        }, {
+          "name" : "attentionReason",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
           }
         }, {
           "name" : "from",
@@ -5613,6 +5627,25 @@
           "createdAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "manualWorkOrderId" : {
+            "type" : "string"
+          },
+          "manualWorkOrderStatus" : {
+            "type" : "string"
+          },
+          "manualHasSecretFields" : {
+            "type" : "boolean"
+          },
+          "manualSecretWipedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "manualPublicFields" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
           }
         }
       },
@@ -6216,6 +6249,29 @@
           }
         }
       },
+      "DailyTrendVO" : {
+        "type" : "object",
+        "properties" : {
+          "date" : {
+            "type" : "string"
+          },
+          "paidAmountCents" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "paidAmount" : {
+            "type" : "string"
+          },
+          "paidOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "totalOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "DashboardSummaryVO" : {
         "type" : "object",
         "properties" : {
@@ -6259,6 +6315,81 @@
           "pendingOutboxCount" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "dailyTrends" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/DailyTrendVO"
+            }
+          },
+          "fulfillmentBreakdown" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FulfillmentBreakdownVO"
+            }
+          },
+          "specStockLevels" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SpecStockLevelVO"
+            }
+          }
+        }
+      },
+      "FulfillmentBreakdownVO" : {
+        "type" : "object",
+        "properties" : {
+          "fulfillmentType" : {
+            "type" : "string"
+          },
+          "label" : {
+            "type" : "string"
+          },
+          "totalOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "paidOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "paidAmountCents" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "paidAmount" : {
+            "type" : "string"
+          }
+        }
+      },
+      "SpecStockLevelVO" : {
+        "type" : "object",
+        "properties" : {
+          "specId" : {
+            "type" : "string"
+          },
+          "poolId" : {
+            "type" : "string"
+          },
+          "brandName" : {
+            "type" : "string"
+          },
+          "specName" : {
+            "type" : "string"
+          },
+          "poolName" : {
+            "type" : "string"
+          },
+          "availableCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lowStockThreshold" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "stockLevel" : {
+            "type" : "string"
           }
         }
       },
