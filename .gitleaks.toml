@@ -9,7 +9,8 @@ regexes = [
   '''SECRET_ABC_123''',
   '''DRYRUN_SECRET_KEY_FOR_SELF_CHECK''',
   '''DEV_PLACEHOLDER_KEY''',
-  '''0123456789abcdef0123456789abcdef'''
+  '''0123456789abcdef0123456789abcdef''',
+  '''REFUND_SECRET_KEY_2026'''
 ]
 paths = [
   '''pnpm-lock\.yaml$'''

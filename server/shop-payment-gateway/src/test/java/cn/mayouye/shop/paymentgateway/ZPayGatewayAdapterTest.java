@@ -477,8 +477,8 @@ class ZPayGatewayAdapterTest {
 
     @Test
     void refundOriginalRouteMakesSingleRequestAndKeepsProcessingOnTimeoutWithoutRetry() throws Exception {
-        String secretKey = "REFUND_SECRET_KEY_2026";
-        ZPayConfig refundCfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "SUBMIT_POST", true);
+        String refundFixture = "dummy-refund-fixture";
+        ZPayConfig refundCfg = new ZPayConfig("https://zpayz.cn", "20220715225121", refundFixture, "", "SUBMIT_POST", true);
         String paymentNo = "202612290800001234567890";
 
         // 1. 成功返回 T-27 实测原文 {"code":1,"msg":"已退款"} -> SUCCEEDED
@@ -515,7 +515,7 @@ class ZPayGatewayAdapterTest {
         assertEquals("PROCESSING", unknown.status());
         assertTrue(unknown.gatewayCalled());
         assertEquals(1, timeoutCalls.get(), "Refund must NEVER auto-retry");
-        assertFalse(unknown.message().contains(secretKey));
+        assertFalse(unknown.message().contains(refundFixture));
     }
 
     @Test
