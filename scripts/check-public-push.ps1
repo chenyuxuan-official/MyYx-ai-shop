@@ -3,6 +3,8 @@ param(
     [ValidateSet('PrePush', 'Staged', 'Head', 'AllHistory', 'Range')]
     [string]$Target = 'PrePush',
     [string]$Range = '',
+    [ValidateRange(50, 30000)]
+    [int]$StdinTimeoutMs = 1000,
     [switch]$Audit,
     [switch]$StrictPublic,
     [switch]$SelfTest
@@ -215,6 +217,177 @@ function Scan-FileName {
     }
 }
 
+function Read-PrePushStdin {
+    param(
+        [int]$InitialTimeoutMs = 1000,
+        [int]$IdleTimeoutMs = 250
+    )
+
+    if (-not [Console]::IsInputRedirected) {
+        return [PSCustomObject]@{
+            Status = 'NotRedirected'
+            Text   = ''
+        }
+    }
+
+    if (-not ('PublicPushStdinHelper' -as [type])) {
+        $csharpCode = @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+
+public static class PublicPushStdinHelper {
+    private const int STD_INPUT_HANDLE = -10;
+    private const uint FILE_TYPE_DISK = 0x0001;
+    private const uint FILE_TYPE_CHAR = 0x0002;
+    private const uint FILE_TYPE_PIPE = 0x0003;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetFileType(IntPtr hFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool PeekNamedPipe(
+        IntPtr hNamedPipe,
+        IntPtr lpBuffer,
+        uint nBufferSize,
+        IntPtr lpBytesRead,
+        out uint lpTotalBytesAvail,
+        IntPtr lpBytesLeftThisMessage);
+
+    public static string ReadNonBlocking(int initialTimeoutMs, int idleTimeoutMs, out string status) {
+        if (!Console.IsInputRedirected) {
+            status = "NotRedirected";
+            return string.Empty;
+        }
+
+        IntPtr hIn = GetStdHandle(STD_INPUT_HANDLE);
+        if (hIn == IntPtr.Zero || hIn == new IntPtr(-1)) {
+            status = "InvalidHandle";
+            return string.Empty;
+        }
+
+        uint ftype = GetFileType(hIn);
+        if (ftype == FILE_TYPE_DISK) {
+            status = "DiskFile";
+            return Console.In.ReadToEnd();
+        }
+        if (ftype != FILE_TYPE_PIPE) {
+            status = "NonPipe_" + ftype;
+            return string.Empty;
+        }
+
+        using (SafeFileHandle safeHandle = new SafeFileHandle(hIn, false))
+        using (FileStream fs = new FileStream(safeHandle, FileAccess.Read, 4096, false))
+        using (MemoryStream ms = new MemoryStream()) {
+            byte[] buf = new byte[4096];
+            Stopwatch totalSw = Stopwatch.StartNew();
+            Stopwatch idleSw = Stopwatch.StartNew();
+            bool gotAnyData = false;
+
+            while (true) {
+                uint avail = 0;
+                bool ok = PeekNamedPipe(hIn, IntPtr.Zero, 0, IntPtr.Zero, out avail, IntPtr.Zero);
+                if (!ok) {
+                    status = gotAnyData ? "PipeEOF" : "EmptyPipeEOF";
+                    break;
+                }
+                if (avail > 0) {
+                    int toRead = (int)Math.Min(avail, (uint)buf.Length);
+                    int n = fs.Read(buf, 0, toRead);
+                    if (n <= 0) {
+                        status = gotAnyData ? "PipeEOF" : "EmptyPipeEOF";
+                        break;
+                    }
+                    ms.Write(buf, 0, n);
+                    gotAnyData = true;
+                    idleSw.Restart();
+                    continue;
+                }
+
+                long elapsed = gotAnyData ? idleSw.ElapsedMilliseconds : totalSw.ElapsedMilliseconds;
+                int limit = gotAnyData ? idleTimeoutMs : initialTimeoutMs;
+                if (elapsed >= limit) {
+                    status = gotAnyData ? "PipeIdleDone" : "PipeTimeout";
+                    break;
+                }
+                Thread.Sleep(20);
+            }
+
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+    }
+}
+'@
+        Add-Type -TypeDefinition $csharpCode -Language CSharp
+    }
+
+    $status = ''
+    $rawText = [PublicPushStdinHelper]::ReadNonBlocking($InitialTimeoutMs, $IdleTimeoutMs, [ref]$status)
+    if ($null -eq $rawText) { $rawText = '' }
+    $cleanText = $rawText.TrimStart([char]0xFEFF)
+    return [PSCustomObject]@{
+        Status = $status
+        Text   = $cleanText
+    }
+}
+
+function Resolve-PrePushFallbackCommits {
+    param(
+        [System.Collections.Generic.List[string]]$CommitHashes
+    )
+
+    $upRes = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+    if ($upRes.ExitCode -eq 0 -and (-not [string]::IsNullOrWhiteSpace($upRes.StdOut))) {
+        $upstream = $upRes.StdOut.Trim()
+        $revRes = Invoke-Git @('rev-list', "$upstream..HEAD")
+        if ($revRes.ExitCode -eq 0) {
+            foreach ($h in ($revRes.StdOut -split "`r?`n")) {
+                if (-not [string]::IsNullOrWhiteSpace($h)) {
+                    $trimmed = $h.Trim()
+                    if (-not $CommitHashes.Contains($trimmed)) { $CommitHashes.Add($trimmed) }
+                }
+            }
+            if ($CommitHashes.Count -gt 0) {
+                Write-Output "[INFO] 安全回退扫描未推送范围：$upstream..HEAD（共 $($CommitHashes.Count) 个提交）"
+                return
+            }
+            $headRes = Invoke-Git @('rev-parse', 'HEAD')
+            if ($headRes.ExitCode -eq 0 -and (-not [string]::IsNullOrWhiteSpace($headRes.StdOut))) {
+                $CommitHashes.Add($headRes.StdOut.Trim())
+                Write-Output "[INFO] 当前分支相对 $upstream 无未推送提交，安全回退复检最新提交 HEAD"
+                return
+            }
+        }
+    }
+
+    $unpushedRes = Invoke-Git @('rev-list', 'HEAD', '--not', '--remotes')
+    if ($unpushedRes.ExitCode -eq 0) {
+        foreach ($h in ($unpushedRes.StdOut -split "`r?`n")) {
+            if (-not [string]::IsNullOrWhiteSpace($h)) {
+                $trimmed = $h.Trim()
+                if (-not $CommitHashes.Contains($trimmed)) { $CommitHashes.Add($trimmed) }
+            }
+        }
+        if ($CommitHashes.Count -gt 0) {
+            Write-Output "[INFO] 未检测到上游跟踪分支，安全回退扫描本地未推送提交（HEAD --not --remotes，共 $($CommitHashes.Count) 个提交）"
+            return
+        }
+    }
+
+    $headOnlyRes = Invoke-Git @('rev-parse', 'HEAD')
+    if ($headOnlyRes.ExitCode -eq 0 -and (-not [string]::IsNullOrWhiteSpace($headOnlyRes.StdOut))) {
+        $CommitHashes.Add($headOnlyRes.StdOut.Trim())
+        Write-Output '[INFO] 未检测到未推送提交，安全回退复检最新提交 HEAD'
+    }
+}
+
 function Run-SelfTest {
     Write-Output '=== check-public-push 内置防泄密拦截自测 ==='
     $allowlist = Load-Allowlist $AllowlistPath
@@ -254,6 +427,17 @@ function Run-SelfTest {
         Write-Output '[PASS] 提交邮箱正则正确放行 noreply 并拒绝个人邮箱'
     } else {
         Write-Output '[FAIL] 提交邮箱正则校验异常'
+        $failed++
+    }
+
+    # Verify non-blocking PrePush stdin helper returns promptly without hanging
+    $probeSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $probeRes = Read-PrePushStdin -InitialTimeoutMs 150 -IdleTimeoutMs 50
+    $probeSw.Stop()
+    if ($probeSw.ElapsedMilliseconds -lt 2000 -and (-not [string]::IsNullOrWhiteSpace($probeRes.Status))) {
+        Write-Output "[PASS] PrePush 非阻塞 stdin 探测正常完成（Status=$($probeRes.Status), 耗时=$($probeSw.ElapsedMilliseconds)ms）"
+    } else {
+        Write-Output "[FAIL] PrePush 非阻塞 stdin 探测异常（Status=$($probeRes.Status), 耗时=$($probeSw.ElapsedMilliseconds)ms）"
         $failed++
     }
 
@@ -301,18 +485,24 @@ if ($Target -eq 'Staged') {
     $zeroSha = '0000000000000000000000000000000000000000'
 
     if ($Target -eq 'PrePush') {
-        $stdinText = ''
-        if ([Console]::IsInputRedirected) {
-            $stdinText = [Console]::In.ReadToEnd()
-        }
+        $stdinRes = Read-PrePushStdin -InitialTimeoutMs $StdinTimeoutMs
+        $stdinText = $stdinRes.Text
         $pushLines = @($stdinText -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
         if ($pushLines.Count -eq 0) {
-            # Fallback when invoked manually without stdin: check HEAD history
-            $revRes = Invoke-Git @('rev-list', 'HEAD')
-            foreach ($h in ($revRes.StdOut -split "`r?`n")) {
-                if (-not [string]::IsNullOrWhiteSpace($h)) { $commitHashes.Add($h.Trim()) }
+            switch ($stdinRes.Status) {
+                'NotRedirected' {
+                    Write-Output '[INFO] 检测到手动直接执行 -Target PrePush（stdin 未重定向），跳过阻塞等待。'
+                }
+                'PipeTimeout' {
+                    Write-Output "[INFO] 检测到 -Target PrePush 的 stdin 管道在 ${StdinTimeoutMs}ms 内无 ref 数据到达，已主动结束等待避免挂起。"
+                }
+                default {
+                    Write-Output "[INFO] 检测到 -Target PrePush 未收到有效 ref 行（stdin 状态：$($stdinRes.Status)）。"
+                }
             }
+            Resolve-PrePushFallbackCommits -CommitHashes $commitHashes
         } else {
+            Write-Output "[INFO] 已接收 PrePush ref 更新共 $($pushLines.Count) 条（stdin 状态：$($stdinRes.Status)）"
             foreach ($pl in $pushLines) {
                 $parts = $pl.Trim() -split '\s+'
                 if ($parts.Count -lt 4) { continue }
@@ -323,6 +513,10 @@ if ($Target -eq 'Staged') {
                     $revRes = Invoke-Git @('rev-list', $localSha, '--not', '--remotes')
                 } else {
                     $revRes = Invoke-Git @('rev-list', "$remoteSha..$localSha")
+                }
+                if ($revRes.ExitCode -ne 0) {
+                    $Blocks.Add("[PREPUSH-RANGE] 无法解析待推送 ref 提交范围（$pl）：$($revRes.StdErr.Trim())")
+                    continue
                 }
                 foreach ($h in ($revRes.StdOut -split "`r?`n")) {
                     if (-not [string]::IsNullOrWhiteSpace($h)) {
