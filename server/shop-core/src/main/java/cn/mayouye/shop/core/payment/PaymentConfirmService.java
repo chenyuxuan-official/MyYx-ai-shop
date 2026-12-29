@@ -47,6 +47,7 @@ public class PaymentConfirmService {
         DUPLICATE,
         DUPLICATE_PAYMENT,
         PAID_AFTER_CANCEL,
+        AMOUNT_MISMATCH,
         ORDER_NOT_FOUND
     }
 
@@ -118,7 +119,21 @@ public class PaymentConfirmService {
 
         if (paidAmount == null || payment.getAmount() == null
                 || paidAmount.compareTo(payment.getAmount()) != 0) {
-            throw new BusinessException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+            Instant mismatchAt = Instant.now();
+            String effectiveSource = (source == null || source.isBlank()) ? "CALLBACK" : source;
+            order.setNeedsAttention(1);
+            order.setAttentionReason("AMOUNT_MISMATCH");
+            order.setUpdatedAt(mismatchAt);
+            shopOrderMapper.updateById(order);
+
+            insertStatusLog(
+                    order,
+                    order.getOrderStatus(),
+                    order.getPaymentStatus(),
+                    order.getFulfillmentStatus(),
+                    effectiveSource,
+                    "Payment amount mismatch: expected=" + payment.getAmount() + ", actual=" + paidAmount);
+            return new ConfirmResult(ConfirmOutcome.AMOUNT_MISMATCH, order.getId(), order.getOrderNo(), null, null);
         }
 
         // 3. 同一笔支付流水重复回调：严格幂等返回，不重复发卡、不重复写 Outbox
@@ -282,6 +297,44 @@ public class PaymentConfirmService {
             return new ConfirmResult(
                     ConfirmOutcome.MANUAL_PENDING, order.getId(), order.getOrderNo(), null, manualTask.getId());
         }
+    }
+
+    @Transactional
+    public ConfirmResult markAmountMismatch(
+            String paymentNo, BigDecimal receivedAmount, String channelTradeNo, String source) {
+        if (paymentNo == null || paymentNo.isBlank()) {
+            return new ConfirmResult(ConfirmOutcome.ORDER_NOT_FOUND, null, null, null, null);
+        }
+        PaymentRecordEntity lookup = paymentRecordMapper.selectOne(
+                new LambdaQueryWrapper<PaymentRecordEntity>()
+                        .eq(PaymentRecordEntity::getPaymentNo, paymentNo.trim())
+                        .last("LIMIT 1"));
+        if (lookup == null) {
+            return new ConfirmResult(ConfirmOutcome.ORDER_NOT_FOUND, null, null, null, null);
+        }
+        ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(lookup.getOrderId());
+        if (order == null) {
+            return new ConfirmResult(ConfirmOutcome.ORDER_NOT_FOUND, null, null, null, null);
+        }
+        PaymentRecordEntity payment = paymentRecordMapper.selectByPaymentNoForUpdate(paymentNo.trim());
+        Instant now = Instant.now();
+        String effectiveSource = (source == null || source.isBlank()) ? "CALLBACK" : source;
+        order.setNeedsAttention(1);
+        order.setAttentionReason("AMOUNT_MISMATCH");
+        order.setUpdatedAt(now);
+        shopOrderMapper.updateById(order);
+
+        insertStatusLog(
+                order,
+                order.getOrderStatus(),
+                order.getPaymentStatus(),
+                order.getFulfillmentStatus(),
+                effectiveSource,
+                "Payment amount mismatch: expected="
+                        + (payment == null ? "null" : payment.getAmount())
+                        + ", actual=" + receivedAmount
+                        + (channelTradeNo == null || channelTradeNo.isBlank() ? "" : ", tradeNo=" + channelTradeNo.trim()));
+        return new ConfirmResult(ConfirmOutcome.AMOUNT_MISMATCH, order.getId(), order.getOrderNo(), null, null);
     }
 
     private OutboxTaskEntity insertEmailOutboxTask(

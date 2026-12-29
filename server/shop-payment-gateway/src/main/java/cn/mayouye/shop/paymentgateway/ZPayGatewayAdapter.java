@@ -214,10 +214,10 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
     }
 
     /**
-     * 异步回调强校验链：sign_type=MD5 + 常量时间验签 + pid 一致 + trade_status=TRADE_SUCCESS + BigDecimal 金额一致。
+     * 仅校验异步回调签名、商户号与交易状态（不校金额），用于区分伪造签名与真实网关金额不符。
      */
-    public boolean verifyCallback(Map<String, String> params, BigDecimal expectedAmount) {
-        if (params == null || expectedAmount == null) {
+    public boolean verifyCallbackSignatureAndStatus(Map<String, String> params) {
+        if (params == null) {
             return false;
         }
         if (!"MD5".equalsIgnoreCase(params.getOrDefault("sign_type", ""))) {
@@ -237,7 +237,14 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
         if (!config.pid().equals(params.getOrDefault("pid", ""))) {
             return false;
         }
-        if (!"TRADE_SUCCESS".equals(params.getOrDefault("trade_status", ""))) {
+        return "TRADE_SUCCESS".equals(params.getOrDefault("trade_status", ""));
+    }
+
+    /**
+     * 异步回调强校验链：sign_type=MD5 + 常量时间验签 + pid 一致 + trade_status=TRADE_SUCCESS + BigDecimal 金额一致。
+     */
+    public boolean verifyCallback(Map<String, String> params, BigDecimal expectedAmount) {
+        if (expectedAmount == null || !verifyCallbackSignatureAndStatus(params)) {
             return false;
         }
         String moneyStr = params.get("money");

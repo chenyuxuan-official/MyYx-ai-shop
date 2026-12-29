@@ -78,6 +78,8 @@ public class OrderService {
     private static final Duration RECOVERY_CODE_TTL = Duration.ofMinutes(10);
     private static final Duration RECOVERY_LOCK_DURATION = Duration.ofMinutes(15);
     private static final int RECOVERY_MAX_FAILURES = 5;
+    private static final int RECOVERY_EMAIL_HOURLY_LIMIT = 5;
+    private static final int RECOVERY_IP_HOURLY_LIMIT = 20;
     private static final int MAX_OPEN_ORDERS = 10;
 
     private final SecureRandom secureRandom = new SecureRandom();
@@ -298,16 +300,18 @@ public class OrderService {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "Idempotency-Key 长度超限");
         }
 
-        // 1. 幂等快速命中
-        Optional<CreateResponse> existing = findExistingByIdempotencyKey(normalizedIdemKey);
+        // 1. 解析并核验参数后再查幂等键，严禁仅凭 Idempotency-Key 异参重放或对已支付订单重签凭证（P0）
+        Long specId = parsePositiveId(request.specId(), "specId");
+        Long fulfillmentMethodId = parsePositiveId(request.fulfillmentMethodId(), "fulfillmentMethodId");
+        Long paymentMethodId = parsePositiveId(request.paymentMethodId(), "paymentMethodId");
+
+        Optional<CreateResponse> existing = findMatchingExistingByIdempotencyKey(
+                normalizedIdemKey, email, specId, fulfillmentMethodId, paymentMethodId, request.quantity());
         if (existing.isPresent()) {
             return existing.get();
         }
 
         // 2. 级联校验商品目录、规格、发货方式与支付方式全部上架/启用
-        Long specId = parsePositiveId(request.specId(), "specId");
-        Long fulfillmentMethodId = parsePositiveId(request.fulfillmentMethodId(), "fulfillmentMethodId");
-        Long paymentMethodId = parsePositiveId(request.paymentMethodId(), "paymentMethodId");
 
         ProductSpecEntity spec = productSpecMapper.selectById(specId);
         if (spec == null || !"ON_SALE".equals(spec.getStatus())) {
@@ -460,8 +464,9 @@ public class OrderService {
                 return toCreateResponse(order, paymentRecord, pm.getSubChannel());
             });
         } catch (DuplicateKeyException dup) {
-            return findExistingByIdempotencyKey(normalizedIdemKey)
-                    .orElseThrow(() -> dup);
+            return findMatchingExistingByIdempotencyKey(
+                            normalizedIdemKey, email, specId, fulfillmentMethodId, paymentMethodId, request.quantity())
+                    .orElseThrow(() -> new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT));
         }
     }
 
@@ -644,6 +649,10 @@ public class OrderService {
     }
 
     public void sendCode(String email, String orderNo) {
+        sendCode(email, orderNo, "");
+    }
+
+    public void sendCode(String email, String orderNo, String clientIp) {
         String normalized = normalizeEmail(email);
         if (!normalized.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "邮箱格式不正确");
@@ -652,8 +661,18 @@ public class OrderService {
         if (redisGuardService.isRecoveryLocked(emailHash)) {
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证失败次数过多，请稍后再试");
         }
+        String normalizedIp = clientIp == null ? "" : clientIp.trim();
+        if (!normalizedIp.isBlank()) {
+            String ipHash = recoveryIpHash(normalizedIp);
+            if (!redisGuardService.allowRecoveryIpHourly(ipHash, RECOVERY_IP_HOURLY_LIMIT)) {
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "当前 IP 请求过于频繁，请稍后再试");
+            }
+        }
         if (!redisGuardService.tryAcquireRecoverySendCooldown(emailHash, RECOVERY_SEND_COOLDOWN)) {
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码发送过于频繁，请 60 秒后重试");
+        }
+        if (!redisGuardService.allowRecoveryEmailHourly(emailHash, RECOVERY_EMAIL_HOURLY_LIMIT)) {
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "该邮箱每小时验证码发送次数已达上限");
         }
 
         String code = String.format("%06d", secureRandom.nextInt(1_000_000));
@@ -676,8 +695,9 @@ public class OrderService {
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证失败次数过多，已临时锁定");
         }
         String codeKey = recoveryCodeKey(emailHash, orderNo);
-        String expected = redisGuardService.getRecoveryCode(codeKey);
-        if (expected == null || code == null || !expected.equals(code.trim())) {
+        // Lua 原子比对并一次性删除验证码，彻底消除并发双成功窗口
+        boolean consumed = redisGuardService.consumeRecoveryCodeIfMatches(codeKey, code);
+        if (!consumed) {
             long failures = redisGuardService.recordRecoveryFailure(
                     emailHash, RECOVERY_MAX_FAILURES, RECOVERY_LOCK_DURATION);
             if (failures >= RECOVERY_MAX_FAILURES) {
@@ -686,7 +706,7 @@ public class OrderService {
             throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
         }
 
-        // 一次性消费并清空失败计数
+        // 清空历史失败计数与锁定状态
         redisGuardService.clearRecoveryState(emailHash, codeKey);
 
         List<ShopOrderEntity> rows = shopOrderMapper.selectRecentByEmail(
@@ -702,17 +722,35 @@ public class OrderService {
         return hmacBlindIndexService.hashNormalizedCode("recovery:" + normalizeEmail(normalizedEmail));
     }
 
+    public String recoveryIpHash(String clientIp) {
+        return hmacBlindIndexService.hashNormalizedCode("recovery-ip:" + (clientIp == null ? "" : clientIp.trim()));
+    }
+
     public String recoveryCodeKey(String emailHash, String orderNo) {
         String suffix = (orderNo == null || orderNo.isBlank()) ? "ALL" : orderNo.trim();
         return emailHash + ":" + suffix;
     }
 
-    private Optional<CreateResponse> findExistingByIdempotencyKey(String idempotencyKey) {
+    private Optional<CreateResponse> findMatchingExistingByIdempotencyKey(
+            String idempotencyKey,
+            String email,
+            Long specId,
+            Long fulfillmentMethodId,
+            Long paymentMethodId,
+            int quantity) {
         ShopOrderEntity existing = shopOrderMapper.selectOne(new LambdaQueryWrapper<ShopOrderEntity>()
                 .eq(ShopOrderEntity::getIdempotencyKey, idempotencyKey)
                 .last("LIMIT 1"));
         if (existing == null) {
             return Optional.empty();
+        }
+        boolean paramsMatch = email.equals(existing.getEmail())
+                && specId.equals(existing.getSpecId())
+                && fulfillmentMethodId.equals(existing.getFulfillmentMethodId())
+                && paymentMethodId.equals(existing.getPaymentMethodId())
+                && Integer.valueOf(quantity).equals(existing.getQuantity());
+        if (!paramsMatch || !"PENDING_PAYMENT".equals(existing.getOrderStatus())) {
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT);
         }
         PaymentRecordEntity payment = findLatestPayment(existing.getId());
         PaymentMethodEntity pm = paymentMethodMapper.selectById(existing.getPaymentMethodId());

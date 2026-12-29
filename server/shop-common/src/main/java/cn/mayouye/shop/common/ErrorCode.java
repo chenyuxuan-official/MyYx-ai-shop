@@ -25,6 +25,7 @@ public enum ErrorCode {
     TOO_MANY_OPEN_ORDERS(40004, 429, "未完成订单过多"),
     ORDER_TOKEN_INVALID(40005, 401, "订单访问凭证无效或已过期"),
     QUANTITY_LIMITED_TO_ONE(40006, 400, "首版单笔数量仅限 1"),
+    IDEMPOTENCY_CONFLICT(40007, 409, "幂等键冲突或已被其他订单占用"),
 
     PAYMENT_CHANNEL_UNAVAILABLE(50001, 400, "支付渠道不可用"),
     PAYMENT_AMOUNT_MISMATCH(50002, 409, "支付金额不一致"),

@@ -22,9 +22,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 可靠 Outbox 异步投递调度器：
- * 1. 短事务内通过 FOR UPDATE SKIP LOCKED 抢占任务并写入租约（locked_by / locked_until）；
- * 2. 事务外执行业务处理器（零事务内外部网络 I/O）；
- * 3. 支持事务提交后 afterCommit 立即异步唤醒与定时扫描兜底。
+ * 1. 抢占前先将“末次领取后崩溃且租约过期（attempts >= max_attempts）”任务自动转 DEAD，防止滞留 PROCESSING；
+ * 2. 短事务内通过 FOR UPDATE SKIP LOCKED 抢占任务并写入每次唯一的租约凭证（locked_by / locked_until）；
+ * 3. 事务外执行业务处理器，回写状态时严格校验 locked_by CAS 防止过期执行者覆写新结果。
  */
 @Component
 public class OutboxDispatcher {
@@ -92,6 +92,7 @@ public class OutboxDispatcher {
     public boolean dispatchTaskById(Long taskId) {
         OutboxTaskEntity claimed = requiresNewTx.execute(status -> {
             Instant now = Instant.now();
+            outboxTaskMapper.markExpiredExhaustedTaskDeadById(taskId, now);
             OutboxTaskEntity task = outboxTaskMapper.selectTaskByIdForUpdateSkipLocked(taskId, now);
             if (task == null) {
                 return null;
@@ -109,6 +110,7 @@ public class OutboxDispatcher {
     public int dispatchBatch(int limit) {
         List<OutboxTaskEntity> claimed = requiresNewTx.execute(status -> {
             Instant now = Instant.now();
+            outboxTaskMapper.markExpiredExhaustedTasksDead(now);
             List<OutboxTaskEntity> due = outboxTaskMapper.selectDueTasksForUpdateSkipLocked(now, limit);
             for (OutboxTaskEntity task : due) {
                 claimTask(task, now);
@@ -127,15 +129,17 @@ public class OutboxDispatcher {
     }
 
     private void claimTask(OutboxTaskEntity task, Instant now) {
+        String leaseOwner = workerId + ":" + UUID.randomUUID().toString().substring(0, 8);
         task.setStatus("PROCESSING");
         task.setAttempts((task.getAttempts() == null ? 0 : task.getAttempts()) + 1);
-        task.setLockedBy(workerId);
+        task.setLockedBy(leaseOwner);
         task.setLockedUntil(now.plusSeconds(LEASE_SECONDS));
         task.setUpdatedAt(now);
         outboxTaskMapper.updateById(task);
     }
 
     private void executeClaimedTask(OutboxTaskEntity task) {
+        String leaseOwner = task.getLockedBy();
         try {
             OutboxTaskHandler handler = handlers.stream()
                     .filter(h -> h.supports(task.getTaskType()))
@@ -143,7 +147,7 @@ public class OutboxDispatcher {
                     .orElseThrow(() -> new IllegalStateException("No OutboxTaskHandler for type=" + task.getTaskType()));
             // 事务外执行（可能含邮件发送等 I/O）
             handler.handle(task);
-            markSucceeded(task.getId());
+            markSucceeded(task.getId(), leaseOwner);
         } catch (Exception ex) {
             String sanitizedError = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
             if (sanitizedError.length() > 500) {
@@ -151,48 +155,36 @@ public class OutboxDispatcher {
             }
             log.warn("Outbox task failed id={} type={} attempts={}: {}",
                     task.getId(), task.getTaskType(), task.getAttempts(), sanitizedError);
-            markFailedOrDead(task.getId(), task.getAttempts(), task.getMaxAttempts(), sanitizedError);
+            markFailedOrDead(task.getId(), leaseOwner, task.getAttempts(), task.getMaxAttempts(), sanitizedError);
         }
     }
 
-    private void markSucceeded(Long taskId) {
-        requiresNewTx.executeWithoutResult(status -> {
-            OutboxTaskEntity entity = outboxTaskMapper.selectById(taskId);
-            if (entity == null) {
-                return;
-            }
-            Instant now = Instant.now();
-            entity.setStatus("SUCCEEDED");
-            entity.setLockedBy(null);
-            entity.setLockedUntil(null);
-            entity.setLastError("");
-            entity.setUpdatedAt(now);
-            outboxTaskMapper.updateById(entity);
-        });
+    /** 严格核对 locked_by 租约归属，过期执行者更新 0 行、严禁覆写新执行者结果。 */
+    public boolean markSucceeded(Long taskId, String leaseOwner) {
+        if (taskId == null || leaseOwner == null || leaseOwner.isBlank()) {
+            return false;
+        }
+        Integer updated = requiresNewTx.execute(status ->
+                outboxTaskMapper.completeWithLease(taskId, leaseOwner, Instant.now()));
+        return updated != null && updated == 1;
     }
 
-    private void markFailedOrDead(Long taskId, Integer attempts, Integer maxAttempts, String error) {
-        requiresNewTx.executeWithoutResult(status -> {
-            OutboxTaskEntity entity = outboxTaskMapper.selectById(taskId);
-            if (entity == null) {
-                return;
-            }
+    public boolean markFailedOrDead(
+            Long taskId, String leaseOwner, Integer attempts, Integer maxAttempts, String error) {
+        if (taskId == null || leaseOwner == null || leaseOwner.isBlank()) {
+            return false;
+        }
+        Integer updated = requiresNewTx.execute(status -> {
             Instant now = Instant.now();
             int cur = attempts == null ? 1 : attempts;
             int max = maxAttempts == null ? 5 : maxAttempts;
-            if (cur >= max) {
-                entity.setStatus("DEAD");
-            } else {
-                entity.setStatus("PENDING");
-                long backoffSec = Math.min(300L, (1L << Math.min(cur, 8)) * 5L);
-                entity.setNextRetryAt(now.plusSeconds(backoffSec));
-            }
-            entity.setLockedBy(null);
-            entity.setLockedUntil(null);
-            entity.setLastError(error);
-            entity.setUpdatedAt(now);
-            outboxTaskMapper.updateById(entity);
+            String newStatus = cur >= max ? "DEAD" : "PENDING";
+            Instant nextRetryAt = cur >= max
+                    ? null
+                    : now.plusSeconds(Math.min(300L, (1L << Math.min(cur, 8)) * 5L));
+            return outboxTaskMapper.failWithLease(taskId, leaseOwner, newStatus, nextRetryAt, error, now);
         });
+        return updated != null && updated == 1;
     }
 
     @PreDestroy

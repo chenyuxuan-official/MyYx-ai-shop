@@ -2,6 +2,33 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper">
 
+    <update id="markExpiredExhaustedTasksDead">
+        UPDATE outbox_task
+        SET status = 'DEAD',
+            locked_by = NULL,
+            locked_until = NULL,
+            last_error = CASE WHEN last_error = '' THEN 'LEASE_EXPIRED_MAX_ATTEMPTS' ELSE last_error END,
+            updated_at = #{now}
+        WHERE status = 'PROCESSING'
+          AND locked_until IS NOT NULL
+          AND locked_until &lt;= #{now}
+          AND attempts &gt;= max_attempts
+    </update>
+
+    <update id="markExpiredExhaustedTaskDeadById">
+        UPDATE outbox_task
+        SET status = 'DEAD',
+            locked_by = NULL,
+            locked_until = NULL,
+            last_error = CASE WHEN last_error = '' THEN 'LEASE_EXPIRED_MAX_ATTEMPTS' ELSE last_error END,
+            updated_at = #{now}
+        WHERE id = #{id}
+          AND status = 'PROCESSING'
+          AND locked_until IS NOT NULL
+          AND locked_until &lt;= #{now}
+          AND attempts &gt;= max_attempts
+    </update>
+
     <select id="selectDueTasksForUpdateSkipLocked" resultType="cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity">
         SELECT *
         FROM outbox_task
@@ -21,6 +48,41 @@
                OR (status = 'PROCESSING' AND locked_until IS NOT NULL AND locked_until &lt;= #{now}))
           AND attempts &lt; max_attempts
         FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="completeWithLease">
+        UPDATE outbox_task
+        SET status = 'SUCCEEDED',
+            locked_by = NULL,
+            locked_until = NULL,
+            last_error = '',
+            updated_at = #{now}
+        WHERE id = #{id}
+          AND status = 'PROCESSING'
+          AND locked_by = #{lockedBy}
+    </update>
+
+    <update id="failWithLease">
+        UPDATE outbox_task
+        SET status = #{newStatus},
+            next_retry_at = COALESCE(#{nextRetryAt}, next_retry_at),
+            locked_by = NULL,
+            locked_until = NULL,
+            last_error = #{lastError},
+            updated_at = #{now}
+        WHERE id = #{id}
+          AND status = 'PROCESSING'
+          AND locked_by = #{lockedBy}
+    </update>
+
+    <select id="countActiveLease" resultType="int">
+        SELECT COUNT(*)
+        FROM outbox_task
+        WHERE id = #{id}
+          AND status = 'PROCESSING'
+          AND locked_by = #{lockedBy}
+          AND locked_until IS NOT NULL
+          AND locked_until &gt; #{now}
     </select>
 
     <select id="countBacklog" resultType="long">

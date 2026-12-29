@@ -2,27 +2,43 @@ package cn.mayouye.shop.infra.redis;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 /**
  * Redis 轻量防护与冷却服务（ADR-02 / ADR-08）：
- * 1. 承载非权威状态：接口限流、5 秒主动查单冷却（pay:sync:cd:{paymentNo}）、6 位找回验证码（60s 冷却 + 5 次失败锁定）；
+ * 1. 承载非权威状态：接口限流、5 秒主动查单冷却（pay:sync:cd:{paymentNo}）、6 位找回验证码（IP/邮箱小时限流 + 60s 冷却 + Lua 原子消费 + 5 次失败锁定）；
  * 2. Redis 不可用或本机显式关闭时自动降级到本地内存 TTL Map，确保核心交易与测试不雪崩。
  */
 @Service
 public class RedisGuardService {
 
     private static final Logger log = LoggerFactory.getLogger(RedisGuardService.class);
+
+    /**
+     * Lua 原子校验并一次性消费验证码：
+     * - 返回 1：匹配且已原子删除（并发多请求仅 1 路成功）；
+     * - 返回 0：键存在但验证码不匹配（保留供重试直至过期或锁定）；
+     * - 返回 -1：键不存在或已过期。
+     */
+    private static final DefaultRedisScript<Long> CONSUME_CODE_SCRIPT = new DefaultRedisScript<>(
+            "local val = redis.call('GET', KEYS[1]); "
+                    + "if not val then return -1 end; "
+                    + "if val == ARGV[1] then redis.call('DEL', KEYS[1]); return 1 end; "
+                    + "return 0;",
+            Long.class);
 
     private record LocalEntry(String value, Instant expiresAt) {
         boolean isExpired(Instant now) {
@@ -86,12 +102,41 @@ public class RedisGuardService {
         return setIfAbsent("recovery:cd:" + emailHash, "1", cooldown);
     }
 
+    public boolean allowRecoveryEmailHourly(String emailHash, int maxPerHour) {
+        return allowRateLimit("recovery:email:h:" + emailHash, maxPerHour, Duration.ofHours(1));
+    }
+
+    public boolean allowRecoveryIpHourly(String ipHash, int maxPerHour) {
+        return allowRateLimit("recovery:ip:h:" + ipHash, maxPerHour, Duration.ofHours(1));
+    }
+
     public void storeRecoveryCode(String key, String code, Duration ttl) {
         setValue("recovery:code:" + key, code, ttl);
     }
 
     public String getRecoveryCode(String key) {
         return getValue("recovery:code:" + key);
+    }
+
+    /**
+     * 原子比对并一次性消费找回验证码（防并发双成功）。
+     * 返回 true 表示校验通过并已原子删除；false 表示不存在、已过期或不匹配。
+     */
+    public boolean consumeRecoveryCodeIfMatches(String key, String candidateCode) {
+        if (candidateCode == null || candidateCode.isBlank()) {
+            return false;
+        }
+        String fullKey = "recovery:code:" + key;
+        String trimmed = candidateCode.trim();
+        if (isUsingRealRedis()) {
+            try {
+                Long res = redisTemplate.execute(CONSUME_CODE_SCRIPT, List.of(fullKey), trimmed);
+                return Long.valueOf(1L).equals(res);
+            } catch (RuntimeException ex) {
+                log.warn("Redis atomic consume failed for key={}, fallback to local memory: {}", fullKey, ex.getMessage());
+            }
+        }
+        return localConsumeIfMatches(fullKey, trimmed);
     }
 
     public void deleteRecoveryCode(String key) {
@@ -119,6 +164,11 @@ public class RedisGuardService {
     public void clearRecoveryAllForTest(String emailHash, String codeKey) {
         clearRecoveryState(emailHash, codeKey);
         deleteKey("recovery:cd:" + emailHash);
+        deleteKey("rl:recovery:email:h:" + emailHash);
+    }
+
+    public void clearRecoveryIpLimitForTest(String ipHash) {
+        deleteKey("rl:recovery:ip:h:" + ipHash);
     }
 
     public void clearPaySyncCooldownForTest(String paymentNo) {
@@ -203,6 +253,24 @@ public class RedisGuardService {
         }
         long millis = Duration.between(now, entry.expiresAt()).toMillis();
         return millis <= 0 ? 0L : (long) Math.ceil(millis / 1000.0);
+    }
+
+    private boolean localConsumeIfMatches(String key, String candidate) {
+        Instant now = Instant.now();
+        AtomicInteger outcome = new AtomicInteger(0);
+        localFallback.compute(key, (k, existing) -> {
+            if (existing == null || existing.isExpired(now)) {
+                outcome.set(-1);
+                return null;
+            }
+            if (candidate.equals(existing.value())) {
+                outcome.set(1);
+                return null;
+            }
+            outcome.set(0);
+            return existing;
+        });
+        return outcome.get() == 1;
     }
 
     private boolean localSetIfAbsent(String key, String value, Duration ttl) {

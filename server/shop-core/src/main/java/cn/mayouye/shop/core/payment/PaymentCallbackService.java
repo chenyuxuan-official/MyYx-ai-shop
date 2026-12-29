@@ -66,19 +66,28 @@ public class PaymentCallbackService {
 
         BigDecimal expectedAmount = expectedAmountOpt.get();
         ZPayGatewayAdapter adapter = paymentGatewayRegistry.zpay();
-        boolean valid;
+        boolean signatureAndStatusValid;
         try {
-            valid = adapter.verifyCallback(params, expectedAmount);
+            signatureAndStatusValid = adapter.verifyCallbackSignatureAndStatus(params);
         } catch (RuntimeException ex) {
             saveCallbackLog(paymentNo, channelTradeNo, callbackAmount, false, false, "ERROR",
                     ZPayGatewayAdapter.redactSensitiveText(ex.getMessage()), redactedPayload);
             return false;
         }
 
-        if (!valid) {
+        if (!signatureAndStatusValid) {
             boolean amountMatch = callbackAmount != null && callbackAmount.compareTo(expectedAmount) == 0;
-            String result = amountMatch ? "REJECTED_SIGN" : "REJECTED_AMOUNT";
-            saveCallbackLog(paymentNo, channelTradeNo, callbackAmount, false, amountMatch, result, "callback verification failed", redactedPayload);
+            saveCallbackLog(paymentNo, channelTradeNo, callbackAmount, false, amountMatch,
+                    "REJECTED_SIGN", "callback signature or status verification failed", redactedPayload);
+            return false;
+        }
+
+        boolean amountMatch = callbackAmount != null && callbackAmount.compareTo(expectedAmount) == 0;
+        if (!amountMatch) {
+            // 真实签名但金额不符：拒绝发货并按 DB v0.3 写入订单待处理中心 AMOUNT_MISMATCH
+            paymentConfirmService.markAmountMismatch(paymentNo, callbackAmount, channelTradeNo, "CALLBACK");
+            saveCallbackLog(paymentNo, channelTradeNo, callbackAmount, true, false,
+                    "REJECTED_AMOUNT", "callback amount mismatch", redactedPayload);
             return false;
         }
 
@@ -88,10 +97,14 @@ public class PaymentCallbackService {
             case DELIVERED, OUT_OF_STOCK, MANUAL_PENDING -> "SUCCESS";
             case DUPLICATE -> "DUPLICATE";
             case DUPLICATE_PAYMENT, PAID_AFTER_CANCEL -> "ANOMALY";
+            case AMOUNT_MISMATCH -> "REJECTED_AMOUNT";
             case ORDER_NOT_FOUND -> "ORDER_NOT_FOUND";
         };
-        saveCallbackLog(paymentNo, channelTradeNo, callbackAmount, true, true, processResult, "", redactedPayload);
-        return true;
+        boolean accepted = confirmResult.outcome() != PaymentConfirmService.ConfirmOutcome.AMOUNT_MISMATCH
+                && confirmResult.outcome() != PaymentConfirmService.ConfirmOutcome.ORDER_NOT_FOUND;
+        saveCallbackLog(paymentNo, channelTradeNo, callbackAmount, true, accepted, processResult,
+                accepted ? "" : "amount mismatch or order missing", redactedPayload);
+        return accepted;
     }
 
     private void saveCallbackLog(

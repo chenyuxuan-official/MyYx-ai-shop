@@ -132,8 +132,8 @@ public class OrderController {
 
     @Operation(summary = "发送跨设备订单找回 6 位一次性邮箱验证码（60s 冷却）")
     @PostMapping("/recovery/send-code")
-    public ApiResult<Void> send(@Valid @RequestBody RecoveryBody body) {
-        orders.sendCode(body.email(), body.orderNo());
+    public ApiResult<Void> send(@Valid @RequestBody RecoveryBody body, HttpServletRequest request) {
+        orders.sendCode(body.email(), body.orderNo(), resolveClientIp(request));
         return ApiResult.ok(TraceIdFilter.currentTraceId());
     }
 

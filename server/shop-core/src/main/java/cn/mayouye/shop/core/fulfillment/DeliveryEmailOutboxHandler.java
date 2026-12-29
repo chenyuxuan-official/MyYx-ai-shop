@@ -8,6 +8,7 @@ import cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.mapper.NotificationRecordMapper;
+import cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -30,6 +31,7 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
     private final ShopOrderMapper shopOrderMapper;
     private final VoucherCodeMapper voucherCodeMapper;
     private final NotificationRecordMapper notificationRecordMapper;
+    private final OutboxTaskMapper outboxTaskMapper;
     private final VoucherInventoryService voucherInventoryService;
     private final MailSender mailSender;
 
@@ -37,11 +39,13 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
             ShopOrderMapper shopOrderMapper,
             VoucherCodeMapper voucherCodeMapper,
             NotificationRecordMapper notificationRecordMapper,
+            OutboxTaskMapper outboxTaskMapper,
             VoucherInventoryService voucherInventoryService,
             MailSender mailSender) {
         this.shopOrderMapper = shopOrderMapper;
         this.voucherCodeMapper = voucherCodeMapper;
         this.notificationRecordMapper = notificationRecordMapper;
+        this.outboxTaskMapper = outboxTaskMapper;
         this.voucherInventoryService = voucherInventoryService;
         this.mailSender = mailSender;
     }
@@ -61,6 +65,15 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
                 throw new IllegalArgumentException("Invalid orderId in outbox payload");
             }
 
+            // 发信前核验当前执行者仍持有有效租约，防止租约过期后与新执行者并发重发
+            if (task.getId() != null && task.getLockedBy() != null && !task.getLockedBy().isBlank()) {
+                int validLease = outboxTaskMapper.countActiveLease(
+                        task.getId(), task.getLockedBy(), Instant.now());
+                if (validLease <= 0) {
+                    return;
+                }
+            }
+
             // 发信级幂等校验：同订单同模板已 SENT 不重复发送
             Long alreadySent = notificationRecordMapper.selectCount(new LambdaQueryWrapper<NotificationRecordEntity>()
                     .eq(NotificationRecordEntity::getOrderId, orderId)
@@ -74,6 +87,9 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
             ShopOrderEntity order = shopOrderMapper.selectById(orderId);
             if (order == null) {
                 throw new IllegalStateException("Order not found for email task: orderId=" + orderId);
+            }
+            if ("ORDER_DELIVERED".equals(templateCode) && order.getDeliveryEmailSentAt() != null) {
+                return;
             }
 
             String subject;
