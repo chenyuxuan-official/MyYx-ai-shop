@@ -44,11 +44,11 @@ shop:
     scheduling-enabled: ${SHOP_OUTBOX_SCHEDULING_ENABLED:true}
     poll-delay-ms: ${SHOP_OUTBOX_POLL_DELAY_MS:5000}
   crypto:
-    master-key: ${APP_CRYPTO_MASTER_KEY:dev-placeholder-aes256-key-32len}
+    master-key: ${APP_CRYPTO_MASTER_KEY:}
     key-version: ${APP_CRYPTO_KEY_VERSION:1}
-    hash-pepper: ${APP_HASH_PEPPER:dev-placeholder-hmac-pepper-2026}
+    hash-pepper: ${APP_HASH_PEPPER:}
   security:
-    order-cookie-secret: ${APP_ORDER_COOKIE_SECRET:dev-placeholder-order-cookie-key}
+    order-cookie-secret: ${APP_ORDER_COOKIE_SECRET:}
     cookie:
       secure: ${SHOP_COOKIE_SECURE:true}
   storage:
@@ -64,8 +64,10 @@ shop:
     callback-base-url: ${SHOP_CALLBACK_BASE_URL:https://shop.example.com}
     zpay:
       gateway-base-url: ${SHOP_ZPAY_GATEWAY_BASE_URL:https://zpayz.cn}
-      pid: ${SHOP_ZPAY_PID:DEV_PLACEHOLDER_PID}
-      key: ${SHOP_ZPAY_KEY:DEV_PLACEHOLDER_KEY}
+      pid: ${SHOP_ZPAY_PID:}
+      key: ${SHOP_ZPAY_KEY:}
       cid: ${SHOP_ZPAY_CID:}
       checkout-mode: ${SHOP_ZPAY_CHECKOUT_MODE:SUBMIT_POST}
       original-refund-enabled: ${SHOP_ZPAY_ORIGINAL_REFUND_ENABLED:false}
+  demo-seed:
+    enabled: ${SHOP_DEMO_SEED_ENABLED:false}

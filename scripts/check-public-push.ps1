@@ -120,7 +120,7 @@ $ContentRules = @(
     @{ Name = 'P0-JWT-TOKEN'; Level = 'BLOCK'; Regex = '\beyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}\b'; Lockfile = $true; MaskType = 'secret'; Desc = '疑似明文 JWT 令牌' },
     @{ Name = 'P0-URL-CREDS'; Level = 'BLOCK'; Regex = '[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:[^/\s@]+@[^\s''"<>]+'; Lockfile = $true; MaskType = 'secret'; Desc = '疑似包含账密的连接 URL' },
     @{ Name = 'P0-SECRET-ASSIGN'; Level = 'BLOCK'; Regex = '(?i)\b(?:ZPAY_KEY|RESEND_API_KEY|DB_PASSWORD|MYSQL_PASSWORD|REDIS_PASSWORD|MASTER_KEY|HMAC_KEY|API_KEY|APP_SECRET)\b\s*[:=]\s*[''"]?([A-Za-z0-9_\-\+/=]{12,})[''"]?'; Lockfile = $false; MaskType = 'assign'; Desc = '疑似硬编码高危密钥赋值' },
-    @{ Name = 'P1-WIN-ABS-PATH'; Level = 'BLOCK'; Regex = '(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s''"`<>|;,)]+'; Lockfile = $true; MaskType = 'raw'; Desc = '包含 Windows 本机绝对路径' },
+    @{ Name = 'P1-WIN-ABS-PATH'; Level = 'BLOCK'; Regex = '(?<![A-Za-z0-9_/:])[A-Za-z]:(?:\\|/(?!/))[^\s''"`<>|;,)]+'; Lockfile = $true; MaskType = 'raw'; Desc = '包含 Windows 本机绝对路径（含正/反斜杠）' },
     @{ Name = 'P1-FILE-URI-PATH'; Level = 'BLOCK'; Regex = 'file:///[A-Za-z]:/[^\s''"`<>)]+'; Lockfile = $true; MaskType = 'raw'; Desc = '包含本地 file:// 绝对路径链接' },
     @{ Name = 'P1-PERSONAL-EMAIL'; Level = 'BLOCK'; Regex = '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'; Lockfile = $false; MaskType = 'email'; Desc = '包含非占位个人邮箱地址' },
     @{ Name = 'P1-PRIVATE-IP'; Level = 'BLOCK'; Regex = '\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b'; Lockfile = $false; MaskType = 'raw'; Desc = '包含内网或 Tailscale IP 地址' },
@@ -221,7 +221,8 @@ function Run-SelfTest {
     $cases = @(
         @{ Name = '拦截假 Resend Key'; File = 'server/demo.yml'; Line = ('resend_key: ' + 're_' + 'FakeTestKey1234567890abcd'); ExpectBlock = $true },
         @{ Name = '拦截假个人 QQ 邮箱'; File = 'docs/note.md'; Line = ('contact: ' + '987654321' + '@' + 'qq.com'); ExpectBlock = $true },
-        @{ Name = '拦截 Windows 本机绝对路径'; File = 'scripts/demo.ps1'; Line = ('JAVA_HOME=' + 'D:' + '\LocalTools\JDK21'); ExpectBlock = $true },
+        @{ Name = '拦截 Windows 本机绝对路径（反斜杠）'; File = 'scripts/demo.ps1'; Line = ('JAVA_HOME=' + 'D:' + '\LocalTools\JDK21'); ExpectBlock = $true },
+        @{ Name = '拦截 Windows 本机绝对路径（正斜杠）'; File = 'scripts/demo.ps1'; Line = ('CONFIG=' + 'C:' + '/Users/demo/project'); ExpectBlock = $true },
         @{ Name = '拦截明文私钥头'; File = 'deploy/tls.txt'; Line = ('-----BEGIN ' + 'RSA PRIVATE KEY' + '-----'); ExpectBlock = $true },
         @{ Name = '拦截违禁 .env 文件名'; File = '.env.production'; Line = 'PORT=8080'; ExpectBlock = $true; CheckFileName = $true },
         @{ Name = '放行 GitHub noreply 与 example 占位'; File = 'docs/readme.md'; Line = 'author: 254419017+chenyuxuan-official@users.noreply.github.com / buyer@example.com'; ExpectBlock = $false },

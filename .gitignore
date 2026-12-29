@@ -3,6 +3,10 @@
 **/target/
 node_modules/
 dist/
+data/
+*.log
+*.sql.bak
+*.dump
 
 # 本地敏感凭证与环境配置（严禁入库）
 docs/secrets.local*

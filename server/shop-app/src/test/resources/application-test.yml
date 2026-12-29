@@ -18,15 +18,22 @@ spring:
       timeout: 3000ms
 
 shop:
+  crypto:
+    master-key: ${APP_CRYPTO_MASTER_KEY:dev-placeholder-aes256-key-32len}
+    hash-pepper: ${APP_HASH_PEPPER:dev-placeholder-hmac-pepper-2026}
+  security:
+    order-cookie-secret: ${APP_ORDER_COOKIE_SECRET:dev-placeholder-order-cookie-key}
+    cookie:
+      secure: false
   redis:
     enabled: true
   outbox:
     scheduling-enabled: false
   payment:
     mock-enabled: true
-  security:
-    cookie:
-      secure: false
+    zpay:
+      pid: ${SHOP_ZPAY_PID:DEV_PLACEHOLDER_PID}
+      key: ${SHOP_ZPAY_KEY:DEV_PLACEHOLDER_KEY}
   order:
     expiration-delay-ms: 3600000
   storage:
