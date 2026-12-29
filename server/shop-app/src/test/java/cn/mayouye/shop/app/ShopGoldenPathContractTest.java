@@ -387,20 +387,36 @@ class ShopGoldenPathContractTest {
         assertEquals("PENDING_PAYMENT", orderService.detail(unpaid.orderNo()).orderStatus());
         assertEquals("UNPAID", orderService.detail(unpaid.orderNo()).paymentStatus());
 
-        // 6. SUBMIT_POST 中转收银页：仅放行 PENDING 的 ZPAY 订单并强制 no-store 与 HTML 转义
+        // 6. 默认 MAPI 模式下不暴露 SUBMIT_POST 中转页；切换 DB 配置为 SUBMIT_POST 热刷新后放行 PENDING 的 ZPAY 订单并强制 no-store 与 HTML 转义
         jdbcTemplate.update(
                 "UPDATE payment_record SET provider_code = 'ZPAY' WHERE payment_no = ?",
                 unpaid.payment().paymentNo());
+        assertEquals("MAPI", paymentGatewayRegistry.zpay().config().checkoutMode());
         mockMvc.perform(get("/api/shop/payments/{paymentNo}/checkout", unpaid.payment().paymentNo()))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", containsString("no-store")))
-                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
-                .andExpect(content().string(containsString("action=\"https://zpayz.cn/submit.php\"")))
-                .andExpect(content().string(containsString("name=\"out_trade_no\" value=\"" + unpaid.payment().paymentNo() + "\"")))
-                .andExpect(content().string(containsString("name=\"sign_type\" value=\"MD5\"")));
-
-        mockMvc.perform(get("/api/shop/payments/{paymentNo}/checkout", "999999999999999999999999"))
                 .andExpect(status().isNotFound());
+
+        String submitCfgJson = """
+                {"gatewayBaseUrl":"https://zpayz.cn","pid":"%s","key":"%s","checkoutMode":"SUBMIT_POST","originalRefundEnabled":false}
+                """.formatted(zPayConfig.pid(), zPayConfig.key());
+        jdbcTemplate.update(
+                "UPDATE payment_method SET config_ciphertext = ? WHERE provider_code = 'ZPAY'",
+                submitCfgJson);
+        paymentGatewayRegistry.refreshZPayFromDb();
+        try {
+            mockMvc.perform(get("/api/shop/payments/{paymentNo}/checkout", unpaid.payment().paymentNo()))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", containsString("no-store")))
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                    .andExpect(content().string(containsString("action=\"https://zpayz.cn/submit.php\"")))
+                    .andExpect(content().string(containsString("name=\"out_trade_no\" value=\"" + unpaid.payment().paymentNo() + "\"")))
+                    .andExpect(content().string(containsString("name=\"sign_type\" value=\"MD5\"")));
+
+            mockMvc.perform(get("/api/shop/payments/{paymentNo}/checkout", "999999999999999999999999"))
+                    .andExpect(status().isNotFound());
+        } finally {
+            jdbcTemplate.update("UPDATE payment_method SET config_ciphertext = '{}' WHERE provider_code = 'ZPAY'");
+            paymentGatewayRegistry.refreshZPayFromDb();
+        }
 
         // 7. 合法签名但金额不符回调：拒绝放行返回 fail 并打标待处理中心 AMOUNT_MISMATCH
         Map<String, String> wrongAmountParams = new LinkedHashMap<>();

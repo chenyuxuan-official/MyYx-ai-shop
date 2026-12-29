@@ -79,6 +79,9 @@ public class OrderExpirationService {
                 confirm.confirm(attempt.number(), query.paidAmount(), query.channelTradeNo(), "SYNC");
                 return;
             }
+            if (query.querySucceeded() && query.refunded()) {
+                return;
+            }
             if (!query.querySucceeded() && !query.orderNotFound()) return;
         }
 

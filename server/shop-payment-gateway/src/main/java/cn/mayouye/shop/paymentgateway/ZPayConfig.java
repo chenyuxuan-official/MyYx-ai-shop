@@ -22,7 +22,7 @@ public record ZPayConfig(
             throw new IllegalArgumentException("ZPay key must not be blank");
         }
         if (checkoutMode == null || checkoutMode.isBlank()) {
-            checkoutMode = "SUBMIT_POST";
+            checkoutMode = "MAPI";
         }
         gatewayBaseUrl = gatewayBaseUrl.endsWith("/")
                 ? gatewayBaseUrl.substring(0, gatewayBaseUrl.length() - 1)

@@ -143,6 +143,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new IllegalStateException("ZPay mapi.php HTTP " + response.statusCode());
             }
+            // P0 实测约束（T-27）：ZPay 4 个端点均返回 Content-Type: text/html; charset=utf-8，必须按 String 读取后手动 readTree 解析
             JsonNode root = OBJECT_MAPPER.readTree(response.body());
             String codeText = root.path("code").asText("");
             if (!"1".equals(codeText)) {
@@ -158,13 +159,17 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                 throw new IllegalStateException("ZPay mapi.php response missing payurl/qrcode");
             }
             Map<String, String> meta = new LinkedHashMap<>();
-            String tradeNo = root.path("trade_no").asText("");
+            String tradeNo = root.path("trade_no").isNull() ? "" : root.path("trade_no").asText("");
             if (!tradeNo.isBlank()) {
                 meta.put("trade_no", tradeNo);
             }
-            String qrcode = root.path("qrcode").asText("");
+            String qrcode = root.path("qrcode").isNull() ? "" : root.path("qrcode").asText("");
             if (!qrcode.isBlank()) {
                 meta.put("qrcode", qrcode);
+            }
+            String img = root.path("img").isNull() ? "" : root.path("img").asText("");
+            if (!img.isBlank()) {
+                meta.put("img", img);
             }
             return new PaymentCreateResult(
                     request.paymentNo(),
@@ -245,11 +250,11 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
     }
 
     /**
-     * 解析 ZPay api.php?act=order 响应：
-     * 1. code 兼容整数 1 与字符串 "1" / "error"；
-     * 2. status 兼容整数/字符串 1（已支付）与 0（未支付）；
-     * 3. endtime 按 Asia/Shanghai 解析并转为 UTC Instant；
-     * 4. 仅当合法网关响应明确指示订单不存在时标记 orderNotFound=true。
+     * 解析 ZPay api.php?act=order 响应（T-27 真单实测校准）：
+     * 1. 响应头实测为 text/html; charset=utf-8，统一由 String 响应体经 ObjectMapper.readTree 解析；
+     * 2. code 异构兼容：成功为 1/"1"，失败可能为整数 0（如 {"code":0,"msg":"订单编号不存在"}）或字符串 "error"；
+     * 3. status 真实三态：0 = 未支付（trade_no 为 null）、1 = 已支付（28 位流水号）、2 = 已退款（REFUNDED，严禁再判为已支付）；
+     * 4. endtime 全周期停留在 addtime（Asia/Shanghai），严禁以 endtime 判付，仅当 status=1 时转 UTC Instant 记录。
      */
     public PaymentQuery parseQueryResponse(String expectedPaymentNo, String responseJson) {
         try {
@@ -258,36 +263,41 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             String msg = redact(root.path("msg").asText(""));
             if (!"1".equals(codeText)) {
                 boolean missing = ORDER_NOT_FOUND_PATTERN.matcher(msg).matches();
-                return new PaymentQuery(expectedPaymentNo, null, false, false, null, null, msg, missing);
+                return new PaymentQuery(expectedPaymentNo, null, false, false, null, null, msg, missing, false);
             }
 
             String respPid = root.path("pid").asText("");
             if (!config.pid().equals(respPid)) {
                 return new PaymentQuery(
-                        expectedPaymentNo, null, false, false, null, null, "PID_MISMATCH", false);
+                        expectedPaymentNo, null, false, false, null, null, "PID_MISMATCH", false, false);
             }
 
             String outTradeNo = root.path("out_trade_no").asText("");
             if (!expectedPaymentNo.equals(outTradeNo)) {
                 return new PaymentQuery(
-                        expectedPaymentNo, null, false, false, null, null, "OUT_TRADE_NO_MISMATCH", false);
+                        expectedPaymentNo, null, false, false, null, null, "OUT_TRADE_NO_MISMATCH", false, false);
             }
 
-            String statusText = root.path("status").asText("0");
+            String statusText = root.path("status").asText("0").trim();
             boolean paid = "1".equals(statusText);
-            String tradeNo = root.path("trade_no").asText(null);
-            String moneyText = root.path("money").asText("");
+            boolean refunded = "2".equals(statusText);
+            JsonNode tradeNoNode = root.path("trade_no");
+            String tradeNo = (tradeNoNode.isMissingNode() || tradeNoNode.isNull())
+                    ? null
+                    : tradeNoNode.asText(null);
+            String moneyText = root.path("money").isNull() ? "" : root.path("money").asText("");
             BigDecimal paidAmount = moneyText.isBlank() ? null : new BigDecimal(moneyText);
 
+            // 严禁以 endtime 是否存在判付（实测未支付单 endtime 亦等于 addtime）
             Instant paidAtUtc = null;
-            String endTimeText = root.path("endtime").asText("");
+            String endTimeText = root.path("endtime").isNull() ? "" : root.path("endtime").asText("");
             if (paid && !endTimeText.isBlank()) {
                 LocalDateTime local = LocalDateTime.parse(endTimeText.trim(), ZPAY_ENDTIME_FORMAT);
                 paidAtUtc = local.atZone(SHANGHAI_ZONE).toInstant();
             }
 
             return new PaymentQuery(
-                    outTradeNo, tradeNo, true, paid, paidAmount, paidAtUtc, msg, false);
+                    outTradeNo, tradeNo, true, paid, paidAmount, paidAtUtc, msg, false, refunded);
         } catch (Exception e) {
             throw new IllegalStateException(
                     "Failed to parse ZPay query response: " + redact(e.getMessage()), e);

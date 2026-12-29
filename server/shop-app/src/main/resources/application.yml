@@ -67,7 +67,7 @@ shop:
       pid: ${SHOP_ZPAY_PID:}
       key: ${SHOP_ZPAY_KEY:}
       cid: ${SHOP_ZPAY_CID:}
-      checkout-mode: ${SHOP_ZPAY_CHECKOUT_MODE:SUBMIT_POST}
+      checkout-mode: ${SHOP_ZPAY_CHECKOUT_MODE:MAPI}
       original-refund-enabled: ${SHOP_ZPAY_ORIGINAL_REFUND_ENABLED:false}
   demo-seed:
     enabled: ${SHOP_DEMO_SEED_ENABLED:false}

@@ -42,10 +42,12 @@ class ZPayGatewayAdapterTest {
     }
 
     @Test
-    void configRejectsNonHttpsGatewayUrl() {
+    void configRejectsNonHttpsGatewayUrlAndDefaultsCheckoutModeToMapi() {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new ZPayConfig("http://zpayz.cn", "1001", "secret", "", "SUBMIT_POST", false));
+        ZPayConfig defaulted = new ZPayConfig("https://zpayz.cn", "1001", "secret", "", "", false);
+        assertEquals("MAPI", defaulted.checkoutMode());
     }
 
     @Test
@@ -79,7 +81,7 @@ class ZPayGatewayAdapterTest {
         AtomicReference<String> capturedMethod = new AtomicReference<>();
         AtomicReference<String> capturedBody = new AtomicReference<>();
         server = startServer("/mapi.php", 200, 0,
-                "{\"code\":1,\"trade_no\":\"ZP202612290001\",\"payurl\":\"https://zpayz.cn/pay/alipay/abc123\"}",
+                "{\"code\":1,\"trade_no\":\"ZP202612290001\",\"payurl\":\"https://zpayz.cn/pay/alipay/abc123\",\"qrcode\":\"https://qr.alipay.com/bax00001\",\"img\":\"https://zpayz.cn/qrcode.png\"}",
                 capturedMethod, new AtomicReference<>(), capturedBody, new AtomicInteger());
 
         ZPayConfig mapiConfig = new ZPayConfig(
@@ -105,6 +107,8 @@ class ZPayGatewayAdapterTest {
         assertEquals("MAPI", result.checkoutMode());
         assertEquals("https://zpayz.cn/pay/alipay/abc123", result.actionUrl());
         assertEquals("ZP202612290001", result.formFields().get("trade_no"));
+        assertEquals("https://qr.alipay.com/bax00001", result.formFields().get("qrcode"));
+        assertEquals("https://zpayz.cn/qrcode.png", result.formFields().get("img"));
 
         Map<String, String> posted = parseForm(capturedBody.get());
         assertEquals("20220715225121", posted.get("pid"));
@@ -219,7 +223,7 @@ class ZPayGatewayAdapterTest {
                 {
                   "code": 1,
                   "msg": "查询订单号成功！",
-                  "trade_no": "202612280001",
+                  "trade_no": "2026122922001412345678901234",
                   "out_trade_no": "202612280800001234567890",
                   "pid": "20220715225121",
                   "money": "89.00",
@@ -230,9 +234,61 @@ class ZPayGatewayAdapterTest {
         PaymentQuery ok = adapter.parseQueryResponse("202612280800001234567890", okJson);
         assertTrue(ok.querySucceeded());
         assertTrue(ok.paid());
+        assertFalse(ok.refunded());
         assertFalse(ok.orderNotFound());
+        assertEquals("2026122922001412345678901234", ok.channelTradeNo());
         assertEquals(0, new BigDecimal("89.00").compareTo(ok.paidAmount()));
         assertEquals(Instant.parse("2026-12-28T08:00:00Z"), ok.paidAtUtc());
+
+        // T-27 实测未支付态：status=0, trade_no=null，且 endtime 等于 addtime（严禁以 endtime 判付）
+        String unpaidJson = """
+                {
+                  "code": 1,
+                  "msg": "查询订单号成功！",
+                  "trade_no": null,
+                  "out_trade_no": "202612280800001234567890",
+                  "pid": "20220715225121",
+                  "money": "0.01",
+                  "status": 0,
+                  "addtime": "2026-12-28 16:00:00",
+                  "endtime": "2026-12-28 16:00:00"
+                }
+                """;
+        PaymentQuery unpaid = adapter.parseQueryResponse("202612280800001234567890", unpaidJson);
+        assertTrue(unpaid.querySucceeded());
+        assertFalse(unpaid.paid());
+        assertFalse(unpaid.refunded());
+        assertFalse(unpaid.orderNotFound());
+        assertNull(unpaid.channelTradeNo());
+        assertNull(unpaid.paidAtUtc(), "Must never infer payment from endtime when status=0");
+
+        // T-27 实测三态之已退款：status=2 -> refunded=true, paid=false
+        String refundedJson = """
+                {
+                  "code": 1,
+                  "msg": "查询订单号成功！",
+                  "trade_no": "2026122922001412345678901234",
+                  "out_trade_no": "202612280800001234567890",
+                  "pid": "20220715225121",
+                  "money": "0.01",
+                  "status": 2,
+                  "endtime": "2026-12-28 16:00:00"
+                }
+                """;
+        PaymentQuery refunded = adapter.parseQueryResponse("202612280800001234567890", refundedJson);
+        assertTrue(refunded.querySucceeded());
+        assertFalse(refunded.paid());
+        assertTrue(refunded.refunded());
+        assertFalse(refunded.orderNotFound());
+
+        // T-27 实测不存在订单返回 code=0 整数 + "订单编号不存在"，同时兼容字符串 "error"
+        PaymentQuery errInt = adapter.parseQueryResponse(
+                "202612280800001234567890", "{\"code\":0,\"msg\":\"订单编号不存在\"}");
+        assertFalse(errInt.querySucceeded());
+        assertFalse(errInt.paid());
+        assertFalse(errInt.refunded());
+        assertTrue(errInt.orderNotFound());
+        assertEquals("订单编号不存在", errInt.rawMessage());
 
         String errJson = """
                 {"code":"error","msg":"订单不存在"}
@@ -273,9 +329,9 @@ class ZPayGatewayAdapterTest {
         assertEquals(paymentNo, parsedQuery.get("out_trade_no"));
         server.stop(0);
 
-        // 2. 订单不存在 -> orderNotFound=true（允许超时关单）
+        // 2. 订单不存在（T-27 实测 code=0 + 订单编号不存在）-> orderNotFound=true（允许超时关单）
         server = startServer("/api.php", 200, 0,
-                "{\"code\":\"error\",\"msg\":\"订单不存在 key=" + secretKey + "\"}",
+                "{\"code\":0,\"msg\":\"订单编号不存在 key=" + secretKey + "\"}",
                 new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
         adapter = new ZPayGatewayAdapter(
                 liveCfg,
@@ -285,8 +341,25 @@ class ZPayGatewayAdapterTest {
         PaymentQuery missing = adapter.query(paymentNo);
         assertFalse(missing.querySucceeded());
         assertFalse(missing.paid());
+        assertFalse(missing.refunded());
         assertTrue(missing.orderNotFound());
         assertFalse(missing.rawMessage().contains(secretKey));
+        server.stop(0);
+
+        // 2.1 T-27 实测已退款三态（status=2）-> querySucceeded=true, refunded=true, paid=false
+        server = startServer("/api.php", 200, 0, """
+                {"code":1,"msg":"ok","trade_no":"2026122922001412345678901234","out_trade_no":"202612290800001234567890","pid":"20220715225121","money":"0.01","status":2,"endtime":"2026-12-29 18:00:00"}
+                """, new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
+        adapter = new ZPayGatewayAdapter(
+                liveCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentQuery refunded = adapter.query(paymentNo);
+        assertTrue(refunded.querySucceeded());
+        assertFalse(refunded.paid());
+        assertTrue(refunded.refunded());
+        assertFalse(refunded.orderNotFound());
         server.stop(0);
 
         // 3. HTTP 500 -> querySucceeded=false, orderNotFound=false（不可关单）
@@ -345,10 +418,10 @@ class ZPayGatewayAdapterTest {
         ZPayConfig refundCfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "SUBMIT_POST", true);
         String paymentNo = "202612290800001234567890";
 
-        // 1. 成功返回 code=1 -> SUCCEEDED
+        // 1. 成功返回 T-27 实测原文 {"code":1,"msg":"已退款"} -> SUCCEEDED
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<String> body = new AtomicReference<>();
-        server = startServer("/api.php", 200, 0, "{\"code\":1,\"msg\":\"退款成功\"}",
+        server = startServer("/api.php", 200, 0, "{\"code\":1,\"msg\":\"已退款\"}",
                 new AtomicReference<>(), new AtomicReference<>(), body, calls);
         ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
                 refundCfg,
@@ -424,7 +497,8 @@ class ZPayGatewayAdapterTest {
                 }
             }
             byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
+            // T-27 实测锁死：ZPay 4 个端点全部返回 text/html; charset=utf-8（而非 application/json）
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
             exchange.sendResponseHeaders(statusCode, bytes.length);
             exchange.getResponseBody().write(bytes);
             exchange.close();

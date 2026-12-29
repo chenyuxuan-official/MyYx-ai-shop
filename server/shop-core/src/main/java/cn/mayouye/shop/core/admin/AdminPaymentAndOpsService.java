@@ -525,7 +525,16 @@ public class AdminPaymentAndOpsService {
         PaymentGatewayAdapter adapter = paymentGatewayRegistry.find(payment.getProviderCode())
                 .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE, "未注册的支付渠道: " + payment.getProviderCode()));
         PaymentQuery query = adapter.query(payment.getPaymentNo());
-        String gatewayState = !query.querySucceeded() ? "UNKNOWN" : (query.paid() ? "PAID" : "UNPAID");
+        String gatewayState;
+        if (!query.querySucceeded()) {
+            gatewayState = query.orderNotFound() ? "NOT_FOUND" : "UNKNOWN";
+        } else if (query.refunded()) {
+            gatewayState = "REFUNDED";
+        } else if (query.paid()) {
+            gatewayState = "PAID";
+        } else {
+            gatewayState = "UNPAID";
+        }
         String outcome = "NO_CHANGE";
         if (query.querySucceeded() && query.paid()) {
             BigDecimal paidAmount = query.paidAmount() == null ? payment.getAmount() : query.paidAmount();
