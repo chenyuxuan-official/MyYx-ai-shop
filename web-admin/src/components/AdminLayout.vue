@@ -205,16 +205,23 @@ async function handleLogoutAll(): Promise<void> {
 }
 
 .admin-aside {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  flex-shrink: 0;
   background: #141923;
   color: #e5eaf3;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   transition: width 0.2s ease;
   border-right: 1px solid #1f2735;
 }
 
 .aside-brand {
   height: 58px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -310,6 +317,7 @@ async function handleLogoutAll(): Promise<void> {
 }
 
 .aside-footer {
+  flex-shrink: 0;
   padding: 10px;
   border-top: 1px solid #222b3a;
   text-align: center;
@@ -327,6 +335,10 @@ async function handleLogoutAll(): Promise<void> {
 }
 
 .admin-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex-shrink: 0;
   height: 58px;
   background: #ffffff;
   border-bottom: 1px solid #e5e7eb;

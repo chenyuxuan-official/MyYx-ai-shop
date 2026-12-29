@@ -364,7 +364,7 @@ async function submitRefundConfirm(): Promise<void> {
             type="danger"
             @click="openRefundApplyDialog"
           >
-            申请退款
+            售后退款
           </el-button>
         </div>
       </div>
@@ -551,7 +551,7 @@ async function submitRefundConfirm(): Promise<void> {
             plain
             @click="openRefundApplyDialog"
           >
-            发起退款申请
+            售后退款
           </el-button>
         </div>
       </template>
@@ -686,8 +686,8 @@ async function submitRefundConfirm(): Promise<void> {
       </template>
     </el-dialog>
 
-    <!-- 退款阶段一：申请退款 Dialog -->
-    <el-dialog v-model="refundApplyVisible" title="申请退款（阶段一）" width="540px">
+    <!-- 退款阶段一：售后退款登记 Dialog -->
+    <el-dialog v-model="refundApplyVisible" title="售后退款（阶段一）" width="540px">
       <div v-if="hasHighRiskExposure" class="high-risk-banner">
         <div class="high-risk-banner-title">高危警示：该订单已向买家明文显密或发送交付邮件！</div>
         <div v-if="order?.voucherViewedAt">
@@ -728,7 +728,7 @@ async function submitRefundConfirm(): Promise<void> {
       <template #footer>
         <el-button @click="refundApplyVisible = false">取消</el-button>
         <el-button type="danger" :loading="actionLoading" @click="submitRefundApply">
-          提交退款申请（进入待二次确认）
+          登记售后退款（进入待二次确认）
         </el-button>
       </template>
     </el-dialog>

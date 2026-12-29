@@ -6,13 +6,15 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * M1 本地脱敏 Mock 邮件发送器（M3 切换真实 Resend API）。
+ * M1 本地脱敏 Mock 邮件发送器（默认启用；当 shop.mail.provider=resend 时切换 ResendMailSender）。
  * 严禁在日志或内存审计记录中输出邮件正文、明文卡密或邮箱验证码。
  */
 @Component
+@ConditionalOnProperty(name = "shop.mail.provider", havingValue = "mock", matchIfMissing = true)
 public class LogMockMailSender implements MailSender {
 
     private static final Logger log = LoggerFactory.getLogger(LogMockMailSender.class);
