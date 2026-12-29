@@ -1,182 +1,91 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import type { AdminHealthVO, ApiResultAdminHealthVO } from '@shop/api-types';
+import { onMounted, watch } from 'vue';
+import { registerAuthHandlers } from './api/client';
+import AdminLayout from './components/AdminLayout.vue';
+import { currentRoute, navigateTo } from './router';
+import {
+  authState,
+  clearAdminSession,
+  initAdminSession,
+  markTotpRequired,
+} from './stores/auth';
+import CatalogView from './views/CatalogView.vue';
+import DashboardView from './views/DashboardView.vue';
+import FulfillmentSettingsView from './views/FulfillmentSettingsView.vue';
+import LoginView from './views/LoginView.vue';
+import ManualOrdersView from './views/ManualOrdersView.vue';
+import OpsRefundsView from './views/OpsRefundsView.vue';
+import OrderDetailView from './views/OrderDetailView.vue';
+import OrdersView from './views/OrdersView.vue';
+import PaymentSettingsView from './views/PaymentSettingsView.vue';
+import SiteSettingsView from './views/SiteSettingsView.vue';
+import VouchersView from './views/VouchersView.vue';
 
-const health = ref<AdminHealthVO>({
-  status: 'UNKNOWN',
-  database: 'UNKNOWN',
-  redis: 'UNKNOWN',
-  mail: 'UNKNOWN',
-  outboxBacklog: 0,
+registerAuthHandlers({
+  onUnauthorized: () => {
+    clearAdminSession(true);
+  },
+  onTotpRequired: () => {
+    markTotpRequired();
+  },
 });
-const loading = ref<boolean>(false);
-const fetchError = ref<string>('');
 
-const statusTagType = computed<'success' | 'warning' | 'danger' | 'info'>(() => {
-  switch (health.value.status) {
-    case 'UP':
-    case 'OK':
-      return 'success';
-    case 'DEGRADED':
-      return 'warning';
-    case 'DOWN':
-      return 'danger';
-    default:
-      return 'info';
-  }
-});
-
-async function loadHealth(): Promise<void> {
-  loading.value = true;
-  fetchError.value = '';
-  try {
-    const response = await fetch('/api/admin/health', {
-      credentials: 'include',
-    });
-    if (!response.ok) {
-      fetchError.value = `健康检查请求返回状态 ${response.status}`;
-      return;
+watch(
+  () => currentRoute.value.name,
+  (name) => {
+    if (!authState.bootstrapped) return;
+    if (name !== 'login' && !authState.authenticated) {
+      navigateTo('/login', { replace: true });
+    } else if (name === 'login' && authState.authenticated) {
+      navigateTo('/dashboard', { replace: true });
     }
-    const payload = (await response.json()) as ApiResultAdminHealthVO;
-    if (payload.code === 0 && payload.data) {
-      health.value = payload.data;
-    } else {
-      fetchError.value = payload.message ?? '未能获取健康检查数据';
-    }
-  } catch {
-    fetchError.value = '暂未连接到本地后端服务，当前展示离线占位状态';
-  } finally {
-    loading.value = false;
-  }
-}
+  },
+);
 
 onMounted(() => {
-  void loadHealth();
+  void initAdminSession();
 });
 </script>
 
 <template>
-  <el-container class="admin-layout">
-    <el-aside width="220px" class="admin-aside">
-      <div class="admin-logo">麻油夜宵 · 管理端</div>
-      <el-menu default-active="dashboard" class="admin-menu">
-        <el-menu-item index="dashboard">待处理中心</el-menu-item>
-        <el-menu-item index="orders" disabled>订单管理</el-menu-item>
-        <el-menu-item index="vouchers" disabled>卡密库存池</el-menu-item>
-        <el-menu-item index="catalog" disabled>商品目录</el-menu-item>
-        <el-menu-item index="ops" disabled>运维与健康</el-menu-item>
-      </el-menu>
-    </el-aside>
+  <div v-if="!authState.bootstrapped" class="boot-screen">
+    <div class="boot-card">正在校验管理员会话...</div>
+  </div>
 
-    <el-container>
-      <el-header class="admin-header">
-        <span class="admin-header-title">运行概览与健康检查</span>
-        <div class="admin-header-actions">
-          <el-tag :type="statusTagType">系统状态：{{ health.status ?? 'UNKNOWN' }}</el-tag>
-          <el-button size="small" :loading="loading" @click="loadHealth">刷新状态</el-button>
-        </div>
-      </el-header>
+  <LoginView v-else-if="currentRoute.name === 'login' || !authState.authenticated" />
 
-      <el-main class="admin-main">
-        <el-alert
-          v-if="fetchError"
-          :title="fetchError"
-          type="info"
-          show-icon
-          :closable="false"
-          class="admin-alert"
-        />
-
-        <el-card shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span>服务健康检查</span>
-              <el-tag :type="statusTagType" effect="light">{{ health.status ?? 'UNKNOWN' }}</el-tag>
-            </div>
-          </template>
-
-          <el-descriptions :column="2" border>
-            <el-descriptions-item label="总体状态">
-              {{ health.status ?? '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="数据库">
-              {{ health.database ?? '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="Redis">
-              {{ health.redis ?? '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="邮件服务">
-              {{ health.mail ?? '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="Outbox 积压数">
-              {{ health.outboxBacklog ?? 0 }}
-            </el-descriptions-item>
-          </el-descriptions>
-        </el-card>
-      </el-main>
-    </el-container>
-  </el-container>
+  <AdminLayout v-else>
+    <DashboardView v-if="currentRoute.name === 'dashboard'" />
+    <OrdersView v-else-if="currentRoute.name === 'orders'" />
+    <OrderDetailView
+      v-else-if="currentRoute.name === 'order-detail'"
+      :order-no="currentRoute.params.orderNo ?? ''"
+    />
+    <ManualOrdersView v-else-if="currentRoute.name === 'manual-orders'" />
+    <VouchersView v-else-if="currentRoute.name === 'vouchers'" />
+    <CatalogView v-else-if="currentRoute.name === 'catalog'" />
+    <FulfillmentSettingsView v-else-if="currentRoute.name === 'settings-fulfillment'" />
+    <PaymentSettingsView v-else-if="currentRoute.name === 'settings-payments'" />
+    <SiteSettingsView v-else-if="currentRoute.name === 'settings-site'" />
+    <OpsRefundsView v-else-if="currentRoute.name === 'ops-refunds'" />
+  </AdminLayout>
 </template>
 
 <style scoped>
-.admin-layout {
+.boot-screen {
   min-height: 100vh;
-  background-color: #f5f7fa;
-}
-
-.admin-aside {
-  background-color: #ffffff;
-  border-right: 1px solid #e4e7ed;
-}
-
-.admin-logo {
-  height: 56px;
   display: flex;
   align-items: center;
-  padding: 0 20px;
-  font-size: 16px;
-  font-weight: 700;
-  color: #303133;
-  border-bottom: 1px solid #ebeef5;
+  justify-content: center;
+  background: #f3f5f8;
 }
 
-.admin-menu {
-  border-right: none;
-}
-
-.admin-header {
-  height: 56px;
-  background-color: #ffffff;
-  border-bottom: 1px solid #e4e7ed;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 24px;
-}
-
-.admin-header-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #303133;
-}
-
-.admin-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.admin-main {
-  padding: 24px;
-}
-
-.admin-alert {
-  margin-bottom: 16px;
-}
-
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.boot-card {
+  padding: 18px 28px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  font-size: 14px;
+  color: #475569;
 }
 </style>

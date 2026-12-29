@@ -1,0 +1,553 @@
+import type {
+  AdminCategoryVO,
+  AdminHealthVO,
+  AdminOrderDetailVO,
+  AdminProfileVO,
+  AdminRefundVO,
+  BrandBody,
+  BrandVO,
+  CancelOrderBody,
+  CategoryBody,
+  CompleteManualBody,
+  ConfirmPaymentBody,
+  ConfirmPaymentResultVO,
+  ConfirmRefundBody,
+  CreateRefundBody,
+  DashboardSummaryVO,
+  FailManualBody,
+  FulfillmentMethodBody,
+  FulfillmentMethodVO,
+  GatewayConfigBody,
+  ImportCodesBody,
+  InvalidateCodeBody,
+  LoginBody,
+  LoginResponseVO,
+  LogoutAllVO,
+  ManualQrConfigBody,
+  ManualSecretRevealVO,
+  ManualWorkOrderVO,
+  PageDataAdminOrderSummaryVO,
+  PageDataAdminPaymentRecordVO,
+  PageDataAdminRefundVO,
+  PageDataAuditLogVO,
+  PageDataInventoryLogVO,
+  PageDataManualWorkOrderVO,
+  PageDataOutboxTaskVO,
+  PageDataVoucherCodeItemVO,
+  PaymentMethodAdminVO,
+  PaymentMethodUpdateBody,
+  PaymentSyncResultVO,
+  ReasonBody,
+  ResendEmailVO,
+  SiteConfigVO,
+  SpecBody,
+  SpecDetailVO,
+  SpecFulfillmentBindBody,
+  SpecPaymentBindBody,
+  SpecSummaryVO,
+  TodoCenterVO,
+  TotpVerifyBody,
+  UpdateSiteConfigBody,
+  UploadedFileVO,
+  VoucherImportResultVO,
+  VoucherPoolBody,
+  VoucherPoolVO,
+  VoucherRevealVO,
+} from '@shop/api-types';
+import { apiRequest } from './client';
+
+// ==================== Auth ====================
+export function loginAdmin(body: LoginBody): Promise<LoginResponseVO> {
+  return apiRequest<LoginResponseVO>('/api/admin/auth/login', {
+    method: 'POST',
+    body,
+    skipAuthRedirect: true,
+  });
+}
+
+export function verifyAdminTotp(body: TotpVerifyBody): Promise<AdminProfileVO> {
+  return apiRequest<AdminProfileVO>('/api/admin/auth/totp/verify', {
+    method: 'POST',
+    body,
+    skipAuthRedirect: true,
+  });
+}
+
+export function getAdminMe(skipAuthRedirect = false): Promise<AdminProfileVO> {
+  return apiRequest<AdminProfileVO>('/api/admin/auth/me', {
+    skipAuthRedirect,
+  });
+}
+
+export function logoutAdmin(): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>('/api/admin/auth/logout', {
+    method: 'POST',
+    skipAuthRedirect: true,
+  });
+}
+
+export function logoutAllAdmin(): Promise<LogoutAllVO> {
+  return apiRequest<LogoutAllVO>('/api/admin/auth/logout-all', {
+    method: 'POST',
+    skipAuthRedirect: true,
+  });
+}
+
+// ==================== Dashboard & Health ====================
+export function getDashboardSummary(): Promise<DashboardSummaryVO> {
+  return apiRequest<DashboardSummaryVO>('/api/admin/dashboard/summary');
+}
+
+export function getAdminHealth(): Promise<AdminHealthVO> {
+  return apiRequest<AdminHealthVO>('/api/admin/health');
+}
+
+export function getOrderTodos(query?: {
+  attentionReason?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<TodoCenterVO> {
+  return apiRequest<TodoCenterVO>('/api/admin/orders/todos', { query });
+}
+
+// ==================== Orders ====================
+export function listOrders(query?: {
+  orderNo?: string;
+  email?: string;
+  orderStatus?: string;
+  paymentStatus?: string;
+  fulfillmentStatus?: string;
+  needsAttention?: boolean;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataAdminOrderSummaryVO> {
+  return apiRequest<PageDataAdminOrderSummaryVO>('/api/admin/orders', { query });
+}
+
+export function getOrderDetail(orderNo: string): Promise<AdminOrderDetailVO> {
+  return apiRequest<AdminOrderDetailVO>(`/api/admin/orders/${encodeURIComponent(orderNo)}`);
+}
+
+export function confirmOrderPayment(
+  orderNo: string,
+  body: ConfirmPaymentBody,
+  idempotencyKey: string,
+): Promise<ConfirmPaymentResultVO> {
+  return apiRequest<ConfirmPaymentResultVO>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/confirm-payment`,
+    {
+      method: 'POST',
+      body,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
+  );
+}
+
+export function rejectOrderProof(orderNo: string, body: ReasonBody): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/reject-proof`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function resendOrderEmail(orderNo: string): Promise<ResendEmailVO> {
+  return apiRequest<ResendEmailVO>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/resend-email`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export function retryOrderFulfillment(orderNo: string): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/retry-fulfillment`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export function cancelOrder(orderNo: string, body: CancelOrderBody): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/cancel`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function createOrderRefund(
+  orderNo: string,
+  body: CreateRefundBody,
+  idempotencyKey: string,
+): Promise<AdminRefundVO> {
+  return apiRequest<AdminRefundVO>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/refund`,
+    {
+      method: 'POST',
+      body,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    },
+  );
+}
+
+// ==================== Manual Work Orders ====================
+export function listManualWorkOrders(query?: {
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataManualWorkOrderVO> {
+  return apiRequest<PageDataManualWorkOrderVO>('/api/admin/manual-work-orders', { query });
+}
+
+export function getManualWorkOrder(id: string): Promise<ManualWorkOrderVO> {
+  return apiRequest<ManualWorkOrderVO>(`/api/admin/manual-work-orders/${encodeURIComponent(id)}`);
+}
+
+export function revealManualSecret(id: string): Promise<ManualSecretRevealVO> {
+  return apiRequest<ManualSecretRevealVO>(
+    `/api/admin/manual-work-orders/${encodeURIComponent(id)}/reveal-secret`,
+    { method: 'POST' },
+  );
+}
+
+export function startManualWorkOrder(id: string): Promise<ManualWorkOrderVO> {
+  return apiRequest<ManualWorkOrderVO>(
+    `/api/admin/manual-work-orders/${encodeURIComponent(id)}/start`,
+    { method: 'POST' },
+  );
+}
+
+export function completeManualWorkOrder(
+  id: string,
+  body: CompleteManualBody,
+): Promise<ManualWorkOrderVO> {
+  return apiRequest<ManualWorkOrderVO>(
+    `/api/admin/manual-work-orders/${encodeURIComponent(id)}/complete`,
+    { method: 'POST', body },
+  );
+}
+
+export function failManualWorkOrder(id: string, body: FailManualBody): Promise<ManualWorkOrderVO> {
+  return apiRequest<ManualWorkOrderVO>(
+    `/api/admin/manual-work-orders/${encodeURIComponent(id)}/fail`,
+    { method: 'POST', body },
+  );
+}
+
+export function wipeManualSecret(id: string): Promise<ManualWorkOrderVO> {
+  return apiRequest<ManualWorkOrderVO>(
+    `/api/admin/manual-work-orders/${encodeURIComponent(id)}/wipe-secret`,
+    { method: 'POST' },
+  );
+}
+
+// ==================== Vouchers ====================
+export function listVoucherPools(): Promise<VoucherPoolVO[]> {
+  return apiRequest<VoucherPoolVO[]>('/api/admin/voucher-pools');
+}
+
+export function createVoucherPool(body: VoucherPoolBody): Promise<VoucherPoolVO> {
+  return apiRequest<VoucherPoolVO>('/api/admin/voucher-pools', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function updateVoucherPool(id: string, body: VoucherPoolBody): Promise<VoucherPoolVO> {
+  return apiRequest<VoucherPoolVO>(`/api/admin/voucher-pools/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function importVoucherCodes(
+  poolId: string,
+  body: ImportCodesBody,
+): Promise<VoucherImportResultVO> {
+  return apiRequest<VoucherImportResultVO>(
+    `/api/admin/voucher-pools/${encodeURIComponent(poolId)}/codes/import`,
+    { method: 'POST', body },
+  );
+}
+
+export function listVoucherCodes(
+  poolId: string,
+  query?: { status?: string; page?: number; pageSize?: number },
+): Promise<PageDataVoucherCodeItemVO> {
+  return apiRequest<PageDataVoucherCodeItemVO>(
+    `/api/admin/voucher-pools/${encodeURIComponent(poolId)}/codes`,
+    { query },
+  );
+}
+
+export function revealVoucherCode(codeId: string): Promise<VoucherRevealVO> {
+  return apiRequest<VoucherRevealVO>(
+    `/api/admin/voucher-codes/${encodeURIComponent(codeId)}/reveal`,
+    { method: 'POST' },
+  );
+}
+
+export function invalidateVoucherCode(
+  codeId: string,
+  body: InvalidateCodeBody,
+): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(
+    `/api/admin/voucher-codes/${encodeURIComponent(codeId)}/invalidate`,
+    { method: 'POST', body },
+  );
+}
+
+export function listInventoryLogs(query?: {
+  poolId?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataInventoryLogVO> {
+  return apiRequest<PageDataInventoryLogVO>('/api/admin/inventory/logs', { query });
+}
+
+// ==================== Catalog ====================
+export function listCategories(): Promise<AdminCategoryVO[]> {
+  return apiRequest<AdminCategoryVO[]>('/api/admin/categories');
+}
+
+export function createCategory(body: CategoryBody): Promise<AdminCategoryVO> {
+  return apiRequest<AdminCategoryVO>('/api/admin/categories', { method: 'POST', body });
+}
+
+export function updateCategory(id: string, body: CategoryBody): Promise<AdminCategoryVO> {
+  return apiRequest<AdminCategoryVO>(`/api/admin/categories/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function deleteCategory(id: string): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(`/api/admin/categories/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function listBrands(categoryId?: string): Promise<BrandVO[]> {
+  return apiRequest<BrandVO[]>('/api/admin/brands', { query: { categoryId } });
+}
+
+export function createBrand(body: BrandBody): Promise<BrandVO> {
+  return apiRequest<BrandVO>('/api/admin/brands', { method: 'POST', body });
+}
+
+export function updateBrand(id: string, body: BrandBody): Promise<BrandVO> {
+  return apiRequest<BrandVO>(`/api/admin/brands/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function deleteBrand(id: string): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(`/api/admin/brands/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function listSpecs(brandId?: string): Promise<SpecSummaryVO[]> {
+  return apiRequest<SpecSummaryVO[]>('/api/admin/specs', { query: { brandId } });
+}
+
+export function getSpecDetail(id: string): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>(`/api/admin/specs/${encodeURIComponent(id)}`);
+}
+
+export function createSpec(body: SpecBody): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>('/api/admin/specs', { method: 'POST', body });
+}
+
+export function updateSpec(id: string, body: SpecBody): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>(`/api/admin/specs/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function publishSpec(id: string): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>(`/api/admin/specs/${encodeURIComponent(id)}/publish`, {
+    method: 'POST',
+  });
+}
+
+export function offlineSpec(id: string): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>(`/api/admin/specs/${encodeURIComponent(id)}/offline`, {
+    method: 'POST',
+  });
+}
+
+export function bindSpecFulfillmentMethods(
+  id: string,
+  body: SpecFulfillmentBindBody,
+): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>(
+    `/api/admin/specs/${encodeURIComponent(id)}/fulfillment-methods`,
+    { method: 'PUT', body },
+  );
+}
+
+export function bindSpecPaymentMethods(
+  id: string,
+  body: SpecPaymentBindBody,
+): Promise<SpecDetailVO> {
+  return apiRequest<SpecDetailVO>(
+    `/api/admin/specs/${encodeURIComponent(id)}/payment-methods`,
+    { method: 'PUT', body },
+  );
+}
+
+// ==================== Fulfillment Methods ====================
+export function listFulfillmentMethods(): Promise<FulfillmentMethodVO[]> {
+  return apiRequest<FulfillmentMethodVO[]>('/api/admin/fulfillment-methods');
+}
+
+export function createFulfillmentMethod(body: FulfillmentMethodBody): Promise<FulfillmentMethodVO> {
+  return apiRequest<FulfillmentMethodVO>('/api/admin/fulfillment-methods', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function updateFulfillmentMethod(
+  id: string,
+  body: FulfillmentMethodBody,
+): Promise<FulfillmentMethodVO> {
+  return apiRequest<FulfillmentMethodVO>(`/api/admin/fulfillment-methods/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+// ==================== Payments & Refunds ====================
+export function listPaymentMethods(): Promise<PaymentMethodAdminVO[]> {
+  return apiRequest<PaymentMethodAdminVO[]>('/api/admin/payment-methods');
+}
+
+export function updatePaymentMethod(
+  id: string,
+  body: PaymentMethodUpdateBody,
+): Promise<PaymentMethodAdminVO> {
+  return apiRequest<PaymentMethodAdminVO>(`/api/admin/payment-methods/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function updateGatewayConfig(
+  id: string,
+  body: GatewayConfigBody,
+): Promise<PaymentMethodAdminVO> {
+  return apiRequest<PaymentMethodAdminVO>(
+    `/api/admin/payment-methods/${encodeURIComponent(id)}/gateway-config`,
+    { method: 'PUT', body },
+  );
+}
+
+export function updateManualQrConfig(
+  id: string,
+  body: ManualQrConfigBody,
+): Promise<PaymentMethodAdminVO> {
+  return apiRequest<PaymentMethodAdminVO>(
+    `/api/admin/payment-methods/${encodeURIComponent(id)}/manual-qr-config`,
+    { method: 'PUT', body },
+  );
+}
+
+export function listPaymentRecords(query?: {
+  orderNo?: string;
+  paymentNo?: string;
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataAdminPaymentRecordVO> {
+  return apiRequest<PageDataAdminPaymentRecordVO>('/api/admin/payment-records', { query });
+}
+
+export function syncPayment(paymentNo: string): Promise<PaymentSyncResultVO> {
+  return apiRequest<PaymentSyncResultVO>(
+    `/api/admin/payments/${encodeURIComponent(paymentNo)}/sync`,
+    { method: 'POST' },
+  );
+}
+
+export function listRefunds(query?: {
+  orderNo?: string;
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataAdminRefundVO> {
+  return apiRequest<PageDataAdminRefundVO>('/api/admin/refunds', { query });
+}
+
+export function confirmRefund(id: string, body?: ConfirmRefundBody): Promise<AdminRefundVO> {
+  return apiRequest<AdminRefundVO>(`/api/admin/refunds/${encodeURIComponent(id)}/confirm`, {
+    method: 'POST',
+    body: body ?? {},
+  });
+}
+
+// ==================== Files, Site Config & Ops ====================
+export function uploadAdminFile(
+  file: File,
+  bizType = 'MANUAL_QR',
+  visibility = 'PUBLIC',
+): Promise<UploadedFileVO> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return apiRequest<UploadedFileVO>('/api/admin/files/upload', {
+    method: 'POST',
+    query: { bizType, visibility },
+    body: formData,
+  });
+}
+
+export function getAdminPrivateFileUrl(fileKey?: string): string {
+  if (!fileKey) return '';
+  return `/api/admin/files/${encodeURIComponent(fileKey)}`;
+}
+
+export function getSiteConfig(): Promise<SiteConfigVO> {
+  return apiRequest<SiteConfigVO>('/api/admin/site-config');
+}
+
+export function updateSiteConfig(body: UpdateSiteConfigBody): Promise<SiteConfigVO> {
+  return apiRequest<SiteConfigVO>('/api/admin/site-config', {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function listOutboxTasks(query?: {
+  status?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataOutboxTaskVO> {
+  return apiRequest<PageDataOutboxTaskVO>('/api/admin/outbox-tasks', { query });
+}
+
+export function retryOutboxTask(id: string): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(
+    `/api/admin/outbox-tasks/${encodeURIComponent(id)}/retry`,
+    { method: 'POST' },
+  );
+}
+
+export function listAuditLogs(query?: {
+  action?: string;
+  targetType?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PageDataAuditLogVO> {
+  return apiRequest<PageDataAuditLogVO>('/api/admin/audit-logs', { query });
+}
