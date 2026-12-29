@@ -1164,28 +1164,39 @@ public class AdminPaymentAndOpsService {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "网关域名主机非法或禁止包含认证信息");
         }
         String lowerHost = host.toLowerCase();
-        if ("localhost".equals(lowerHost)
-                || lowerHost.endsWith(".localhost")
-                || lowerHost.endsWith(".local")
-                || lowerHost.endsWith(".internal")
-                || "0.0.0.0".equals(lowerHost)
-                || "::1".equals(lowerHost)
-                || lowerHost.startsWith("127.")
-                || lowerHost.startsWith("10.")
-                || lowerHost.startsWith("192.168.")
-                || lowerHost.startsWith("169.254.")
-                || lowerHost.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*")
-                || lowerHost.matches("^100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\..*")) {
+        String bareHost = lowerHost.startsWith("[") && lowerHost.endsWith("]")
+                ? lowerHost.substring(1, lowerHost.length() - 1)
+                : lowerHost;
+        if ("localhost".equals(bareHost)
+                || bareHost.endsWith(".localhost")
+                || bareHost.endsWith(".local")
+                || bareHost.endsWith(".internal")
+                || "0.0.0.0".equals(bareHost)
+                || "::1".equals(bareHost)
+                || "::".equals(bareHost)
+                || bareHost.startsWith("127.")
+                || bareHost.startsWith("10.")
+                || bareHost.startsWith("192.168.")
+                || bareHost.startsWith("169.254.")
+                || bareHost.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*")
+                || bareHost.matches("^100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\..*")) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "禁止配置本机、回环、内网或链路本地网关地址");
         }
-        if (lowerHost.matches("^[0-9.]+$") || lowerHost.contains(":")) {
+        if (bareHost.matches("^[0-9.]+$") || bareHost.contains(":")) {
             try {
-                InetAddress addr = InetAddress.getByName(lowerHost);
+                InetAddress addr = InetAddress.getByName(bareHost);
+                byte[] bytes = addr.getAddress();
+                boolean isIpv6Ula = bytes.length == 16 && ((bytes[0] & 0xFE) == 0xFC);
+                boolean isIpv4CgnatOrZero = bytes.length == 4
+                        && ((bytes[0] & 0xFF) == 0
+                                || ((bytes[0] & 0xFF) == 100 && (bytes[1] & 0xC0) == 64));
                 if (addr.isAnyLocalAddress()
                         || addr.isLoopbackAddress()
                         || addr.isLinkLocalAddress()
                         || addr.isSiteLocalAddress()
-                        || addr.isMulticastAddress()) {
+                        || addr.isMulticastAddress()
+                        || isIpv6Ula
+                        || isIpv4CgnatOrZero) {
                     throw new BusinessException(ErrorCode.INVALID_PARAM, "禁止配置内网或受限 IP 网关地址");
                 }
             } catch (BusinessException be) {

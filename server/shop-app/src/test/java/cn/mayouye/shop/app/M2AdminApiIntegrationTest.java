@@ -417,6 +417,21 @@ class M2AdminApiIntegrationTest {
                         .content("{\"gatewayBaseUrl\":\"https://169.254.169.254/latest\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10001));
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"https://[fc00::1]/pay\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"https://[fd12:3456:789a::1]/pay\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"https://[::1]/pay\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
 
         // 2. 自动发卡订单 -> 发卡显密 -> 退款高危拦截 (70004) -> 确认高危后二次确认完成退款
         var voucherOrder = orderService.create(
