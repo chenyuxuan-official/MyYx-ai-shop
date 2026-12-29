@@ -215,7 +215,8 @@ public class OrderService {
     public record DeliveryGuideVO(
             String redeemUrl,
             String redeemBtnText,
-            String redeemGuide) {}
+            String redeemGuide,
+            String demoVideoUrl) {}
 
     public record CreateResponse(
             String orderNo,
@@ -436,6 +437,7 @@ public class OrderService {
                 order.setRedeemUrlSnapshot(spec.getRedeemUrl() == null ? "" : spec.getRedeemUrl());
                 order.setRedeemBtnTextSnapshot(spec.getRedeemBtnText() == null ? "" : spec.getRedeemBtnText());
                 order.setRedeemGuideSnapshot(spec.getRedeemGuide() == null ? "" : spec.getRedeemGuide());
+                order.setDemoVideoUrlSnapshot(spec.getDemoVideoUrl() == null ? "" : spec.getDemoVideoUrl());
                 order.setUnitPrice(unitPrice);
                 order.setQuantity(1);
                 order.setTotalAmount(unitPrice);
@@ -634,7 +636,8 @@ public class OrderService {
         DeliveryGuideVO deliveryGuide = new DeliveryGuideVO(
                 order.getRedeemUrlSnapshot() == null ? "" : order.getRedeemUrlSnapshot(),
                 order.getRedeemBtnTextSnapshot() == null ? "" : order.getRedeemBtnTextSnapshot(),
-                order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot());
+                order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot(),
+                order.getDemoVideoUrlSnapshot() == null ? "" : order.getDemoVideoUrlSnapshot());
         return new Detail(
                 order.getOrderNo(),
                 LogMockMailSender.maskEmail(order.getEmail()),
@@ -736,7 +739,8 @@ public class OrderService {
                 new DeliveryGuideVO(
                         order.getRedeemUrlSnapshot() == null ? "" : order.getRedeemUrlSnapshot(),
                         order.getRedeemBtnTextSnapshot() == null ? "" : order.getRedeemBtnTextSnapshot(),
-                        order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot()));
+                        order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot(),
+                        order.getDemoVideoUrlSnapshot() == null ? "" : order.getDemoVideoUrlSnapshot()));
     }
 
     public List<Summary> recentByOrderNos(List<String> orderNos) {

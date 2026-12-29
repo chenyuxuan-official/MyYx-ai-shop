@@ -226,10 +226,32 @@ class M2AdminApiIntegrationTest {
                         .content("{\"categoryId\":\"" + catId + "\",\"name\":\"ChatGPT\",\"subtitle\":\"Plus\",\"status\":\"ON_SALE\",\"featured\":true}"))
                 .andExpect(status().isCreated()).andReturn());
 
+        // 非法协议演示视频链接必须被拦截（防 javascript: XSS）
+        mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"非法视频规格\",\"price\":89.00,\"demoVideoUrl\":\"javascript:alert(1)\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+
         String specId = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Plus 月卡\",\"price\":89.00,\"costPrice\":60.00,\"mustRead\":\"须知\",\"mustReadAck\":true,\"redeemUrl\":\"https://redeem.example.com\",\"redeemBtnText\":\"去兑换\",\"redeemGuide\":\"步骤1\"}"))
-                .andExpect(status().isCreated()).andReturn());
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Plus 月卡\",\"price\":89.00,\"costPrice\":60.00,\"mustRead\":\"须知\",\"mustReadAck\":true,\"redeemUrl\":\"https://redeem.example.com\",\"redeemBtnText\":\"去兑换\",\"redeemGuide\":\"步骤1\",\"demoVideoUrl\":\"https://video.example.com/v1\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.demoVideoUrl").value("https://video.example.com/v1"))
+                .andReturn());
+
+        // 修改商品规格时可更新演示视频链接，非法协议同样拦截
+        mockMvc.perform(put("/api/admin/specs/" + specId).cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"demoVideoUrl\":\"javascript:void(0)\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+
+        mockMvc.perform(put("/api/admin/specs/" + specId).cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"demoVideoUrl\":\"https://video.example.com/v2\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.demoVideoUrl").value("https://video.example.com/v2"));
 
         String voucherMethodId = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(adminCookie)
                         .contentType(MediaType.APPLICATION_JSON)

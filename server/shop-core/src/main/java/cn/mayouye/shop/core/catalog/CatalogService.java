@@ -210,6 +210,12 @@ public class CatalogService {
 
         return new SpecOptionsVO(
                 String.valueOf(spec.getId()),
+                String.valueOf(brand.getId()),
+                brand.getName() == null ? "" : brand.getName(),
+                spec.getName() == null ? "" : spec.getName(),
+                spec.getDescription() == null ? "" : spec.getDescription(),
+                spec.getIntro() == null ? "" : spec.getIntro(),
+                spec.getDemoVideoUrl() == null ? "" : spec.getDemoVideoUrl(),
                 formatMoney(spec.getPrice()),
                 Integer.valueOf(1).equals(spec.getMustReadAck()),
                 spec.getMustRead() == null ? "" : spec.getMustRead(),
@@ -239,9 +245,12 @@ public class CatalogService {
                         String.valueOf(s.getId()),
                         s.getName(),
                         s.getDescription() == null ? "" : s.getDescription(),
+                        s.getIntro() == null ? "" : s.getIntro(),
                         formatMoney(s.getPrice()),
-                        resolveVoucherStockStatus(s.getId()),
-                        s.getStatus()))
+                        resolveSpecStockStatus(s.getId()),
+                        s.getStatus(),
+                        s.getDemoVideoUrl() == null ? "" : s.getDemoVideoUrl(),
+                        resolveActiveFulfillmentTypes(s.getId())))
                 .toList();
 
         return new ProductBrandVO(
@@ -256,6 +265,49 @@ public class CatalogService {
                 formatMoney(minPrice),
                 "CNY",
                 specVos);
+    }
+
+    private List<String> resolveActiveFulfillmentTypes(Long specId) {
+        List<SpecFulfillmentMethodEntity> bindings = specFulfillmentMethodMapper.selectList(
+                new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                        .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
+                        .eq(SpecFulfillmentMethodEntity::getIsActive, 1)
+                        .orderByAsc(SpecFulfillmentMethodEntity::getSortOrder));
+        List<String> types = new ArrayList<>();
+        for (SpecFulfillmentMethodEntity b : bindings) {
+            FulfillmentMethodEntity fm = fulfillmentMethodMapper.selectById(b.getMethodId());
+            if (fm != null && Integer.valueOf(1).equals(fm.getIsActive()) && fm.getType() != null) {
+                if (!types.contains(fm.getType())) {
+                    types.add(fm.getType());
+                }
+            }
+        }
+        return types;
+    }
+
+    private String resolveSpecStockStatus(Long specId) {
+        String voucherStatus = resolveVoucherStockStatus(specId);
+        if (!"OUT_OF_STOCK".equals(voucherStatus)) {
+            return voucherStatus;
+        }
+        // 若自动发卡暂无库存但规格启用了可用的人工代充，仍展示现货/接单可用状态
+        List<SpecFulfillmentMethodEntity> bindings = specFulfillmentMethodMapper.selectList(
+                new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                        .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
+                        .eq(SpecFulfillmentMethodEntity::getIsActive, 1));
+        for (SpecFulfillmentMethodEntity b : bindings) {
+            FulfillmentMethodEntity fm = fulfillmentMethodMapper.selectById(b.getMethodId());
+            if (fm != null && Integer.valueOf(1).equals(fm.getIsActive()) && "MANUAL".equals(fm.getType())) {
+                if (!"LIMITED".equals(b.getManualStockMode())) {
+                    return "IN_STOCK";
+                }
+                int qty = b.getManualStockQty() == null ? 0 : b.getManualStockQty();
+                if (qty > 0) {
+                    return qty <= 5 ? "LOW_STOCK" : "IN_STOCK";
+                }
+            }
+        }
+        return "OUT_OF_STOCK";
     }
 
     private String resolveVoucherStockStatus(Long specId) {

@@ -308,6 +308,7 @@ const specForm = reactive({
   redeemUrl: '',
   redeemBtnText: '',
   redeemGuide: '',
+  demoVideoUrl: '',
   sortOrder: 0,
 });
 
@@ -380,6 +381,7 @@ function openCreateSpec(): void {
   specForm.redeemUrl = '';
   specForm.redeemBtnText = '';
   specForm.redeemGuide = '';
+  specForm.demoVideoUrl = '';
   specForm.sortOrder = 0;
   fulfillmentRows.value = buildFulfillmentRows();
   selectedPaymentIds.value = allPayments.value
@@ -412,6 +414,7 @@ async function openEditSpec(
     specForm.redeemUrl = detail.redeemUrl ?? '';
     specForm.redeemBtnText = detail.redeemBtnText ?? '';
     specForm.redeemGuide = detail.redeemGuide ?? '';
+    specForm.demoVideoUrl = detail.demoVideoUrl ?? '';
     specForm.sortOrder = detail.sortOrder ?? 0;
     fulfillmentRows.value = buildFulfillmentRows(detail);
     selectedPaymentIds.value = [...(detail.paymentMethodIds ?? [])];
@@ -426,6 +429,12 @@ async function openEditSpec(
 async function submitSpecAll(): Promise<void> {
   if (!specForm.brandId || !specForm.name.trim()) {
     ElMessage.warning('请选择所属品牌并填写规格名称');
+    return;
+  }
+
+  const trimmedDemoVideoUrl = specForm.demoVideoUrl.trim();
+  if (trimmedDemoVideoUrl !== '' && !/^https?:\/\//i.test(trimmedDemoVideoUrl)) {
+    ElMessage.warning('演示视频跳转链接须以 http:// 或 https:// 开头');
     return;
   }
 
@@ -478,6 +487,7 @@ async function submitSpecAll(): Promise<void> {
       redeemUrl: specForm.redeemUrl.trim() || undefined,
       redeemBtnText: specForm.redeemBtnText.trim() || undefined,
       redeemGuide: specForm.redeemGuide.trim() || undefined,
+      demoVideoUrl: trimmedDemoVideoUrl,
       sortOrder: specForm.sortOrder,
     };
 
@@ -582,7 +592,16 @@ onMounted(() => {
           </div>
 
           <el-table v-loading="loading" :data="specs" stripe border style="width: 100%">
-            <el-table-column prop="name" label="规格名称" min-width="180" />
+            <el-table-column prop="name" label="规格名称" min-width="200">
+              <template #default="{ row }">
+                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+                  <span>{{ row.name }}</span>
+                  <el-tag v-if="row.demoVideoUrl" size="small" type="warning" effect="plain">
+                    演示视频
+                  </el-tag>
+                </div>
+              </template>
+            </el-table-column>
             <el-table-column label="所属品牌" width="140">
               <template #default="{ row }">{{ getBrandName(row.brandId) }}</template>
             </el-table-column>
@@ -775,6 +794,14 @@ onMounted(() => {
 
             <el-form-item label="卖点描述">
               <el-input v-model="specForm.description" placeholder="展示在规格卡片上的简短卖点" />
+            </el-form-item>
+
+            <el-form-item label="演示视频跳转链接（选填）">
+              <el-input
+                v-model="specForm.demoVideoUrl"
+                clearable
+                placeholder="https://...（支持 B站 / 抖音 / YouTube 或 mp4/webm 直链，留空则隐藏）"
+              />
             </el-form-item>
 
             <el-form-item label="购买须知">

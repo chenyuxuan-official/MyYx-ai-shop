@@ -88,6 +88,23 @@ export function isInternalPath(url?: string): boolean {
   return url.startsWith('/') && !url.startsWith('//');
 }
 
+export function getSafeHttpUrl(raw?: string): string | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function isDirectVideoUrl(url: string): boolean {
+  const withoutHash = url.split('#')[0] ?? url;
+  const withoutQuery = withoutHash.split('?')[0] ?? withoutHash;
+  return /\.(mp4|webm)$/i.test(withoutQuery);
+}
+
 export function getStockMeta(
   stockStatus?: string,
   fulfillmentType?: string,

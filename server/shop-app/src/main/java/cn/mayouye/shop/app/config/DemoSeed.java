@@ -54,9 +54,29 @@ public class DemoSeed implements ApplicationRunner {
             adminAuthService.createAdminUser(devAdminUsername, devAdminPassword, null);
         }
         if (db.queryForObject("SELECT COUNT(*) FROM product_brand WHERE subtitle='GPT · M1 DEMO'", Integer.class) > 0) {
+            // 幂等清理早期演示文案「人工代充演示」并补齐双商品默认发货方式与演示视频链接占位
+            db.update("UPDATE fulfillment_method SET name='人工代充', updated_at=NOW(3) WHERE name='人工代充演示' AND type='MANUAL'");
+            db.update("""
+                    UPDATE product_spec s
+                    JOIN product_brand b ON b.id = s.brand_id
+                    SET s.demo_video_url = 'https://example.invalid/demo-video', s.updated_at = NOW(3)
+                    WHERE b.subtitle = 'GPT · M1 DEMO' AND (s.demo_video_url IS NULL OR s.demo_video_url = '')
+                    """);
+            db.update("""
+                    INSERT INTO spec_fulfillment_method(spec_id, method_id, sort_order)
+                    SELECT s.id, m.id, 2
+                    FROM product_spec s
+                    JOIN product_brand b ON b.id = s.brand_id
+                    JOIN fulfillment_method m ON m.type = 'MANUAL' AND m.name = '人工代充'
+                    WHERE b.subtitle = 'GPT · M1 DEMO'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM spec_fulfillment_method sf
+                          WHERE sf.spec_id = s.id AND sf.method_id = m.id
+                      )
+                    """);
             return;
         }
-        long category = insert("INSERT INTO category(name,created_at,updated_at) VALUES ('AI 会员演示',NOW(3),NOW(3))");
+        long category = insert("INSERT INTO category(name,created_at,updated_at) VALUES ('GPT 系列',NOW(3),NOW(3))");
         long brand = insert("""
                 INSERT INTO product_brand(category_id,name,subtitle,description,is_featured,status,created_at,updated_at)
                 VALUES (?,'ChatGPT','GPT · M1 DEMO','仅供本地演示，无真实支付或兑换',1,'ON_SALE',NOW(3),NOW(3))
@@ -66,8 +86,8 @@ public class DemoSeed implements ApplicationRunner {
                 VALUES ('模拟支付宝','AGGREGATE_PAY','MOCK','ALIPAY','站内模拟支付，不扣款','{}',NOW(3),NOW(3))
                 """);
         long voucher = method("自动发卡", "VOUCHER");
-        long manual = method("人工代充演示", "MANUAL");
-        spec(brand, "Plus", 89, payment, voucher, null);
+        long manual = method("人工代充", "MANUAL");
+        spec(brand, "Plus", 89, payment, voucher, manual);
         spec(brand, "Pro", 199, payment, voucher, manual);
     }
 
@@ -81,9 +101,10 @@ public class DemoSeed implements ApplicationRunner {
     private void spec(long brand, String tier, int price, long payment, long voucher, Long manual) {
         long spec = insert("""
                 INSERT INTO product_spec(brand_id,name,description,intro,price,must_read,must_read_ack,
-                    redeem_url,redeem_btn_text,redeem_guide,status,created_at,updated_at)
+                    redeem_url,redeem_btn_text,redeem_guide,demo_video_url,status,created_at,updated_at)
                 VALUES (?,?,'一个月 · 演示商品','本地模拟体验',?,'仅供演示，请勿填写真实账号或密码',1,
                     'https://example.invalid/redeem','演示兑换页','复制示例卡密。演示链接不可实际兑换。',
+                    'https://example.invalid/demo-video',
                     'ON_SALE',NOW(3),NOW(3))
                 """, brand, "ChatGPT " + tier + " 月卡", price);
         db.update("INSERT INTO spec_payment_method(spec_id,payment_method_id) VALUES (?,?)", spec, payment);

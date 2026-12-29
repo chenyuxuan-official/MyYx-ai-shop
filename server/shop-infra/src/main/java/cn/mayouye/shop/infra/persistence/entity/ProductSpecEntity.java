@@ -22,6 +22,7 @@ public class ProductSpecEntity {
     private String redeemUrl;
     private String redeemBtnText;
     private String redeemGuide;
+    private String demoVideoUrl;
     private String status;
     private Integer sortOrder;
     private Instant createdAt;
@@ -53,6 +54,8 @@ public class ProductSpecEntity {
     public void setRedeemBtnText(String redeemBtnText) { this.redeemBtnText = redeemBtnText; }
     public String getRedeemGuide() { return redeemGuide; }
     public void setRedeemGuide(String redeemGuide) { this.redeemGuide = redeemGuide; }
+    public String getDemoVideoUrl() { return demoVideoUrl; }
+    public void setDemoVideoUrl(String demoVideoUrl) { this.demoVideoUrl = demoVideoUrl; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Integer getSortOrder() { return sortOrder; }

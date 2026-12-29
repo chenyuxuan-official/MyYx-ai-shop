@@ -131,6 +131,7 @@ public class AdminCatalogService {
             String upstreamCode,
             boolean mustReadAck,
             String redeemUrl,
+            String demoVideoUrl,
             String status,
             int sortOrder,
             Instant createdAt,
@@ -150,6 +151,7 @@ public class AdminCatalogService {
             String redeemUrl,
             String redeemBtnText,
             String redeemGuide,
+            String demoVideoUrl,
             String status,
             int sortOrder,
             List<SpecFulfillmentBindingVO> fulfillmentMethods,
@@ -170,6 +172,7 @@ public class AdminCatalogService {
             String redeemUrl,
             String redeemBtnText,
             String redeemGuide,
+            String demoVideoUrl,
             Integer sortOrder) {}
 
     private final CategoryMapper categoryMapper;
@@ -426,6 +429,7 @@ public class AdminCatalogService {
                 spec.getRedeemUrl(),
                 spec.getRedeemBtnText(),
                 spec.getRedeemGuide(),
+                nullToEmpty(spec.getDemoVideoUrl()),
                 spec.getStatus(),
                 spec.getSortOrder() == null ? 0 : spec.getSortOrder(),
                 fmList,
@@ -446,7 +450,8 @@ public class AdminCatalogService {
         if (productBrandMapper.selectById(brandId) == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "关联品牌不存在");
         }
-        validateRedeemUrl(cmd.redeemUrl());
+        validateExternalHttpUrl(cmd.redeemUrl(), "外部兑换链接");
+        validateExternalHttpUrl(cmd.demoVideoUrl(), "演示视频链接");
         Instant now = Instant.now();
         ProductSpecEntity e = new ProductSpecEntity();
         e.setBrandId(brandId);
@@ -463,6 +468,7 @@ public class AdminCatalogService {
         e.setRedeemUrl(nullToEmpty(cmd.redeemUrl()));
         e.setRedeemBtnText(nullToEmpty(cmd.redeemBtnText()));
         e.setRedeemGuide(nullToEmpty(cmd.redeemGuide()));
+        e.setDemoVideoUrl(nullToEmpty(cmd.demoVideoUrl()));
         e.setStatus("DRAFT");
         e.setSortOrder(cmd.sortOrder() == null ? 0 : cmd.sortOrder());
         e.setCreatedAt(now);
@@ -513,7 +519,7 @@ public class AdminCatalogService {
             e.setMustReadAck(cmd.mustReadAck() ? 1 : 0);
         }
         if (cmd.redeemUrl() != null) {
-            validateRedeemUrl(cmd.redeemUrl());
+            validateExternalHttpUrl(cmd.redeemUrl(), "外部兑换链接");
             e.setRedeemUrl(cmd.redeemUrl().trim());
         }
         if (cmd.redeemBtnText() != null) {
@@ -521,6 +527,10 @@ public class AdminCatalogService {
         }
         if (cmd.redeemGuide() != null) {
             e.setRedeemGuide(cmd.redeemGuide());
+        }
+        if (cmd.demoVideoUrl() != null) {
+            validateExternalHttpUrl(cmd.demoVideoUrl(), "演示视频链接");
+            e.setDemoVideoUrl(cmd.demoVideoUrl().trim());
         }
         if (cmd.sortOrder() != null) {
             e.setSortOrder(cmd.sortOrder());
@@ -744,13 +754,13 @@ public class AdminCatalogService {
 
     // ==================== Helpers ====================
 
-    private void validateRedeemUrl(String url) {
+    private void validateExternalHttpUrl(String url, String fieldLabel) {
         if (url == null || url.isBlank()) {
             return;
         }
         String trimmed = url.trim();
         if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-            throw new BusinessException(ErrorCode.INVALID_PARAM, "外部兑换链接仅支持 http:// 或 https:// 协议");
+            throw new BusinessException(ErrorCode.INVALID_PARAM, fieldLabel + "仅支持 http:// 或 https:// 协议");
         }
     }
 
@@ -792,6 +802,7 @@ public class AdminCatalogService {
                 nullToEmpty(e.getUpstreamCode()),
                 e.getMustReadAck() != null && e.getMustReadAck() == 1,
                 nullToEmpty(e.getRedeemUrl()),
+                nullToEmpty(e.getDemoVideoUrl()),
                 e.getStatus(),
                 e.getSortOrder() == null ? 0 : e.getSortOrder(),
                 e.getCreatedAt(),

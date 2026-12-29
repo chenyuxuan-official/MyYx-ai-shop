@@ -1310,6 +1310,7 @@ export interface components {
             redeemUrl?: string;
             redeemBtnText?: string;
             redeemGuide?: string;
+            demoVideoUrl?: string;
             /** Format: int32 */
             sortOrder?: number;
         };
@@ -1336,6 +1337,7 @@ export interface components {
             redeemUrl?: string;
             redeemBtnText?: string;
             redeemGuide?: string;
+            demoVideoUrl?: string;
             status?: string;
             /** Format: int32 */
             sortOrder?: number;
@@ -1610,6 +1612,7 @@ export interface components {
             redeemUrl?: string;
             redeemBtnText?: string;
             redeemGuide?: string;
+            demoVideoUrl?: string;
         };
         Reveal: {
             orderNo?: string;
@@ -1986,6 +1989,12 @@ export interface components {
         };
         SpecOptionsVO: {
             specId?: string;
+            brandId?: string;
+            brandName?: string;
+            specName?: string;
+            description?: string;
+            intro?: string;
+            demoVideoUrl?: string;
             basePrice?: string;
             mustReadAck?: boolean;
             mustRead?: string;
@@ -2018,9 +2027,12 @@ export interface components {
             id?: string;
             name?: string;
             description?: string;
+            intro?: string;
             price?: string;
             stockStatus?: string;
             status?: string;
+            demoVideoUrl?: string;
+            fulfillmentTypes?: string[];
         };
         ApiResultProductBrandVO: {
             /** Format: int32 */
@@ -2187,6 +2199,7 @@ export interface components {
             upstreamCode?: string;
             mustReadAck?: boolean;
             redeemUrl?: string;
+            demoVideoUrl?: string;
             status?: string;
             /** Format: int32 */
             sortOrder?: number;
@@ -2381,6 +2394,7 @@ export interface components {
             redeemUrlSnapshot?: string;
             redeemBtnTextSnapshot?: string;
             redeemGuideSnapshot?: string;
+            demoVideoUrlSnapshot?: string;
             deliveredVoucherId?: string;
             deliveredVoucherMask?: string;
             payments?: components["schemas"]["OrderPaymentItemVO"][];

@@ -25,6 +25,7 @@ public class ShopOrderEntity {
     private String redeemUrlSnapshot;
     private String redeemBtnTextSnapshot;
     private String redeemGuideSnapshot;
+    private String demoVideoUrlSnapshot;
     private BigDecimal unitPrice;
     private Integer quantity;
     private BigDecimal totalAmount;
@@ -75,6 +76,8 @@ public class ShopOrderEntity {
     public void setRedeemBtnTextSnapshot(String redeemBtnTextSnapshot) { this.redeemBtnTextSnapshot = redeemBtnTextSnapshot; }
     public String getRedeemGuideSnapshot() { return redeemGuideSnapshot; }
     public void setRedeemGuideSnapshot(String redeemGuideSnapshot) { this.redeemGuideSnapshot = redeemGuideSnapshot; }
+    public String getDemoVideoUrlSnapshot() { return demoVideoUrlSnapshot; }
+    public void setDemoVideoUrlSnapshot(String demoVideoUrlSnapshot) { this.demoVideoUrlSnapshot = demoVideoUrlSnapshot; }
     public BigDecimal getUnitPrice() { return unitPrice; }
     public void setUnitPrice(BigDecimal unitPrice) { this.unitPrice = unitPrice; }
     public Integer getQuantity() { return quantity; }

@@ -26,6 +26,7 @@ interface CheckoutPanelProps {
   selectedFulfillment: FulfillmentOptionVO | null;
   selectedPayment: PaymentOptionVO | null;
   onSelectPayment: (paymentMethodId: string) => void;
+  embedded?: boolean;
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -38,6 +39,7 @@ export function CheckoutPanel({
   selectedFulfillment,
   selectedPayment,
   onSelectPayment,
+  embedded = false,
 }: CheckoutPanelProps) {
   const { navigate } = useRouter();
   const [email, setEmail] = useState<string>('');
@@ -191,37 +193,45 @@ export function CheckoutPanel({
   };
 
   return (
-    <section id="checkout-panel" className="store-card" aria-label="极速下单">
-      <div className="store-checkout-head">
-        <h3 className="store-checkout-title">确认下单</h3>
-        <span className="store-qty-pill" aria-label="固定购买数量 1 件">
-          数量 × 1
-        </span>
-      </div>
-
-      <div className="store-summary-box">
-        <div className="store-summary-row">
-          <span className="store-summary-label">商品规格</span>
-          <span className="store-summary-val">
-            {brand.name ?? '精选商品'} · {spec?.name ?? '请选择规格'}
+    <section
+      id="checkout-panel"
+      className={embedded ? 'store-checkout-embedded' : 'store-card'}
+      aria-label="极速下单"
+    >
+      {!embedded ? (
+        <div className="store-checkout-head">
+          <h3 className="store-checkout-title">确认下单</h3>
+          <span className="store-qty-pill" aria-label="固定购买数量 1 件">
+            数量 × 1
           </span>
         </div>
-        {selectedFulfillment ? (
+      ) : null}
+
+      {!embedded ? (
+        <div className="store-summary-box">
           <div className="store-summary-row">
-            <span className="store-summary-label">发货方式</span>
+            <span className="store-summary-label">商品规格</span>
             <span className="store-summary-val">
-              {selectedFulfillment.name ?? '标准发货'}
-              {deltaText ? ` (${deltaText})` : ''}
+              {brand.name ?? '精选商品'} · {spec?.name ?? '请选择规格'}
             </span>
           </div>
-        ) : null}
-        <div className="store-summary-row store-summary-total">
-          <span className="store-summary-label">应付总额</span>
-          <span className="store-price store-price--lg">
-            {formatPrice(payableAmount, currency)}
-          </span>
+          {selectedFulfillment ? (
+            <div className="store-summary-row">
+              <span className="store-summary-label">发货方式</span>
+              <span className="store-summary-val">
+                {selectedFulfillment.name ?? '标准发货'}
+                {deltaText ? ` (${deltaText})` : ''}
+              </span>
+            </div>
+          ) : null}
+          <div className="store-summary-row store-summary-total">
+            <span className="store-summary-label">应付总额</span>
+            <span className="store-price store-price--lg">
+              {formatPrice(payableAmount, currency)}
+            </span>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       <form onSubmit={handleSubmit} noValidate>
         {/* Payment Method Selector */}

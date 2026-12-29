@@ -8,6 +8,7 @@ import type { LegalDocType } from './pages/LegalPage';
 import { OrderDetailPage } from './pages/OrderDetailPage';
 import { OrdersCenterPage } from './pages/OrdersCenterPage';
 import { PayReturnPage } from './pages/PayReturnPage';
+import { ProductDetailPage } from './pages/ProductDetailPage';
 import { StorefrontPage } from './pages/StorefrontPage';
 
 const DEFAULT_SITE_CONFIG: SiteConfigVO = {
@@ -37,6 +38,15 @@ function StoreRoutes({ siteConfig }: { siteConfig: SiteConfigVO }) {
     return (
       <Layout siteConfig={siteConfig}>
         <StorefrontPage siteConfig={siteConfig} brandIdParam={decodeURIComponent(brandMatch[1])} />
+      </Layout>
+    );
+  }
+
+  const productMatch = /^\/product\/([^/]+)$/.exec(path);
+  if (productMatch) {
+    return (
+      <Layout siteConfig={siteConfig} hideAnnouncement>
+        <ProductDetailPage specId={decodeURIComponent(productMatch[1])} />
       </Layout>
     );
   }

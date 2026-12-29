@@ -62,6 +62,7 @@ public class AdminCatalogController {
             String redeemUrl,
             String redeemBtnText,
             String redeemGuide,
+            String demoVideoUrl,
             Integer sortOrder) {}
 
     public record FulfillmentMethodBody(
@@ -301,6 +302,6 @@ public class AdminCatalogController {
         return new AdminCatalogService.SpecCommand(
                 b.brandId(), b.name(), b.description(), b.intro(), b.price(), b.costPrice(),
                 b.upstreamCode(), b.mustRead(), b.mustReadAck(), b.redeemUrl(), b.redeemBtnText(),
-                b.redeemGuide(), b.sortOrder());
+                b.redeemGuide(), b.demoVideoUrl(), b.sortOrder());
     }
 }

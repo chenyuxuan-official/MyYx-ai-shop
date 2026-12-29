@@ -19,7 +19,10 @@ public record ProductBrandVO(
             String id,
             String name,
             String description,
+            String intro,
             String price,
             String stockStatus,
-            String status) {}
+            String status,
+            String demoVideoUrl,
+            List<String> fulfillmentTypes) {}
 }

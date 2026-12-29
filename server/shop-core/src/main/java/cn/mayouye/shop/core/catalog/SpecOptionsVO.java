@@ -8,6 +8,12 @@ import java.util.List;
  */
 public record SpecOptionsVO(
         String specId,
+        String brandId,
+        String brandName,
+        String specName,
+        String description,
+        String intro,
+        String demoVideoUrl,
         String basePrice,
         boolean mustReadAck,
         String mustRead,

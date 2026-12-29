@@ -566,7 +566,7 @@ class M1BApiContractIntegrationTest {
         seed.run(null);
         assertEquals(20, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM voucher_code WHERE batch_no='M1-DEMO' "
                 + "AND HEX(code_ciphertext) NOT LIKE CONCAT(HEX('DEMO-'),'%')", Integer.class));
-        assertEquals(java.util.List.of(1, 2), jdbcTemplate.queryForList("""
+        assertEquals(java.util.List.of(2, 2), jdbcTemplate.queryForList("""
                 SELECT COUNT(*) FROM spec_fulfillment_method f JOIN product_spec s ON s.id=f.spec_id
                 JOIN product_brand b ON b.id=s.brand_id WHERE b.name='ChatGPT' GROUP BY s.id ORDER BY s.id
                 """, Integer.class));

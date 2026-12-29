@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import type { DeliveryGuideVO, OrderDetailVO, OrderRevealVO } from '@shop/api-types';
 import { ApiError, revealOrderDelivery } from '../lib/api';
-import { copyToClipboard, formatShanghaiTime, parseDeliveryItems } from '../lib/format';
+import {
+  copyToClipboard,
+  formatShanghaiTime,
+  getSafeHttpUrl,
+  parseDeliveryItems,
+} from '../lib/format';
+import { DemoVideoCard } from './DemoVideoCard';
 
 interface DeliveryRevealSectionProps {
   detail: OrderDetailVO;
@@ -20,10 +26,8 @@ export function DeliveryRevealSection({ detail, onRevealed }: DeliveryRevealSect
   const hasViewedBefore = Boolean(detail.voucherViewedAt);
 
   const guide: DeliveryGuideVO | undefined = revealData?.deliveryGuide ?? detail.deliveryGuide;
-  const safeRedeemUrl =
-    guide?.redeemUrl && /^https?:\/\//i.test(guide.redeemUrl.trim())
-      ? guide.redeemUrl.trim()
-      : null;
+  const safeRedeemUrl = getSafeHttpUrl(guide?.redeemUrl);
+  const safeDemoVideoUrl = getSafeHttpUrl(guide?.demoVideoUrl);
 
   const executeReveal = async () => {
     if (!orderNo || revealing) {
@@ -156,31 +160,34 @@ export function DeliveryRevealSection({ detail, onRevealed }: DeliveryRevealSect
         </div>
       )}
 
-      {/* External Redemption Link & Step-by-Step Guide */}
-      {guide && (safeRedeemUrl || guide.redeemGuide) ? (
+      {/* External Redemption Link, Step-by-Step Guide & Demo Video */}
+      {guide && (safeRedeemUrl || guide.redeemGuide || safeDemoVideoUrl) ? (
         <div className="store-guide-box">
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-            }}
-          >
-            <strong style={{ fontSize: 14.5 }}>使用与兑换指引</strong>
+          <div className="store-guide-header">
+            <strong style={{ fontSize: 15 }}>使用与兑换指引</strong>
             {safeRedeemUrl ? (
               <a
                 href={safeRedeemUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="store-btn store-btn--dark store-btn--sm"
+                className="store-btn store-btn--accent"
               >
-                {guide.redeemBtnText || '前往兑换页使用'} ↗
+                {guide.redeemBtnText || '前往兑换页'} →
               </a>
             ) : null}
           </div>
           {guide.redeemGuide ? <p className="store-guide-text">{guide.redeemGuide}</p> : null}
+          {safeDemoVideoUrl ? (
+            <div style={{ marginTop: 14 }}>
+              <DemoVideoCard
+                demoVideoUrl={safeDemoVideoUrl}
+                heading="兑换指引 · 演示视频"
+                title="照着演示视频快速完成兑换"
+                subtitle="点击上方或右侧链接前往观看完整兑换操作演示"
+                linkLabel="观看兑换演示视频"
+              />
+            </div>
+          ) : null}
         </div>
       ) : null}
 

@@ -2883,6 +2883,9 @@
           "redeemGuide" : {
             "type" : "string"
           },
+          "demoVideoUrl" : {
+            "type" : "string"
+          },
           "sortOrder" : {
             "type" : "integer",
             "format" : "int32"
@@ -2951,6 +2954,9 @@
             "type" : "string"
           },
           "redeemGuide" : {
+            "type" : "string"
+          },
+          "demoVideoUrl" : {
             "type" : "string"
           },
           "status" : {
@@ -3693,6 +3699,9 @@
             "type" : "string"
           },
           "redeemGuide" : {
+            "type" : "string"
+          },
+          "demoVideoUrl" : {
             "type" : "string"
           }
         }
@@ -4683,6 +4692,24 @@
           "specId" : {
             "type" : "string"
           },
+          "brandId" : {
+            "type" : "string"
+          },
+          "brandName" : {
+            "type" : "string"
+          },
+          "specName" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "intro" : {
+            "type" : "string"
+          },
+          "demoVideoUrl" : {
+            "type" : "string"
+          },
           "basePrice" : {
             "type" : "string"
           },
@@ -4784,6 +4811,9 @@
           "description" : {
             "type" : "string"
           },
+          "intro" : {
+            "type" : "string"
+          },
           "price" : {
             "type" : "string"
           },
@@ -4792,6 +4822,15 @@
           },
           "status" : {
             "type" : "string"
+          },
+          "demoVideoUrl" : {
+            "type" : "string"
+          },
+          "fulfillmentTypes" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
           }
         }
       },
@@ -5220,6 +5259,9 @@
             "type" : "boolean"
           },
           "redeemUrl" : {
+            "type" : "string"
+          },
+          "demoVideoUrl" : {
             "type" : "string"
           },
           "status" : {
@@ -5711,6 +5753,9 @@
             "type" : "string"
           },
           "redeemGuideSnapshot" : {
+            "type" : "string"
+          },
+          "demoVideoUrlSnapshot" : {
             "type" : "string"
           },
           "deliveredVoucherId" : {
