@@ -14,16 +14,21 @@ jobs:
 
       - name: Provision Ephemeral MySQL 8 & Redis 7
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mysql-server redis-server
+          PKGS=""
+          command -v mysqld >/dev/null 2>&1 || PKGS="$PKGS mysql-server"
+          command -v redis-server >/dev/null 2>&1 || PKGS="$PKGS redis-server"
+          if [ -n "$PKGS" ]; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PKGS
+          fi
           sudo systemctl start mysql redis-server
           for i in $(seq 1 30); do
-            if sudo mysqladmin ping --silent; then
+            if mysqladmin ping -h 127.0.0.1 -u root -proot --silent 2>/dev/null || sudo mysqladmin ping --silent 2>/dev/null; then
               break
             fi
             sleep 1
           done
-          sudo mysql -e "
+          INIT_SQL="
             CREATE DATABASE IF NOT EXISTS mayou_shop_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
             CREATE USER IF NOT EXISTS 'shop_test'@'127.0.0.1' IDENTIFIED BY 'ci_dummy_mysql_pw';
             CREATE USER IF NOT EXISTS 'shop_test'@'localhost' IDENTIFIED BY 'ci_dummy_mysql_pw';
@@ -31,6 +36,9 @@ jobs:
             GRANT ALL PRIVILEGES ON mayou_shop_test.* TO 'shop_test'@'localhost';
             FLUSH PRIVILEGES;
           "
+          if ! sudo mysql -e "$INIT_SQL" 2>/dev/null; then
+            mysql -h 127.0.0.1 -u root -proot -e "$INIT_SQL"
+          fi
           mysql -h 127.0.0.1 -u shop_test -pci_dummy_mysql_pw -e "SELECT VERSION();" mayou_shop_test
           redis-cli -h 127.0.0.1 -p 6379 ping | grep -q PONG
 
