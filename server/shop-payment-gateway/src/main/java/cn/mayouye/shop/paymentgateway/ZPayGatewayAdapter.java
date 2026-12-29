@@ -4,9 +4,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -28,7 +34,9 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
 
     private static final Pattern PAYMENT_NO_PATTERN = Pattern.compile("^\\d{24}$");
     private static final Pattern FORBIDDEN_SUBJECT_CHARS = Pattern.compile("[&=<>\"]|'");
-    private static final Pattern KEY_QUERY_REDACT = Pattern.compile("(?i)(key=)[^&\\s]+");
+    private static final Pattern KEY_QUERY_REDACT = Pattern.compile("(?i)(key=)[^&\\s\"']+");
+    private static final Pattern ORDER_NOT_FOUND_PATTERN =
+            Pattern.compile("(?i).*?(不存在|not[ _-]?found|not[ _-]?exist).*");
     private static final DateTimeFormatter PAYMENT_NO_TS =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter ZPAY_ENDTIME_FORMAT =
@@ -36,19 +44,51 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
     private static final ZoneId SHANGHAI_ZONE = ZoneId.of("Asia/Shanghai");
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(10);
 
     private final ZPayConfig config;
+    private final HttpClient httpClient;
+    private final String endpointBaseUrl;
+    private final Duration requestTimeout;
 
     public ZPayGatewayAdapter(ZPayConfig config) {
+        this(
+                config,
+                HttpClient.newBuilder().connectTimeout(DEFAULT_CONNECT_TIMEOUT).build(),
+                config == null ? null : config.gatewayBaseUrl(),
+                DEFAULT_REQUEST_TIMEOUT);
+    }
+
+    ZPayGatewayAdapter(
+            ZPayConfig config,
+            HttpClient httpClient,
+            String endpointBaseUrlOverride,
+            Duration requestTimeout) {
         if (config == null) {
             throw new IllegalArgumentException("ZPayConfig must not be null");
         }
         this.config = config;
+        this.httpClient = httpClient == null
+                ? HttpClient.newBuilder().connectTimeout(DEFAULT_CONNECT_TIMEOUT).build()
+                : httpClient;
+        String base = (endpointBaseUrlOverride == null || endpointBaseUrlOverride.isBlank())
+                ? config.gatewayBaseUrl()
+                : endpointBaseUrlOverride.trim();
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        this.endpointBaseUrl = base;
+        this.requestTimeout = requestTimeout == null ? DEFAULT_REQUEST_TIMEOUT : requestTimeout;
     }
 
     @Override
     public String providerCode() {
         return "ZPAY";
+    }
+
+    public ZPayConfig config() {
+        return config;
     }
 
     /**
@@ -64,24 +104,14 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
     @Override
     public PaymentCreateResult createPayment(PaymentRequest request) {
         validateCreateRequest(request);
-        String sanitizedSubject = sanitizeSubject(request.subject());
-        String moneyStr = request.amount().setScale(2, RoundingMode.HALF_UP).toPlainString();
-
-        Map<String, String> params = new LinkedHashMap<>();
-        params.put("pid", config.pid());
-        params.put("type", resolvePayType(request.subChannel()));
-        params.put("out_trade_no", request.paymentNo());
-        params.put("notify_url", request.notifyUrl());
-        params.put("return_url", request.returnUrl());
-        params.put("name", sanitizedSubject);
-        params.put("money", moneyStr);
-        if (config.cid() != null && !config.cid().isBlank()) {
-            params.put("cid", config.cid().trim());
+        if ("MAPI".equalsIgnoreCase(config.checkoutMode())) {
+            return createMapiPayment(request);
         }
-        if (request.extraParam() != null && !request.extraParam().isBlank()) {
-            params.put("param", request.extraParam().trim());
-        }
+        return createSubmitPostPayment(request);
+    }
 
+    private PaymentCreateResult createSubmitPostPayment(PaymentRequest request) {
+        Map<String, String> params = buildBaseCheckoutParams(request, false);
         String sign = sign(params, config.key());
         params.put("sign", sign);
         params.put("sign_type", "MD5");
@@ -94,38 +124,153 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                 Collections.unmodifiableMap(params));
     }
 
+    private PaymentCreateResult createMapiPayment(PaymentRequest request) {
+        Map<String, String> params = buildBaseCheckoutParams(request, true);
+        String sign = sign(params, config.key());
+        params.put("sign", sign);
+        params.put("sign_type", "MD5");
+
+        String formBody = encodeForm(params);
+        try {
+            HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(endpointBaseUrl + "/mapi.php"))
+                    .timeout(requestTimeout)
+                    .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response =
+                    httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalStateException("ZPay mapi.php HTTP " + response.statusCode());
+            }
+            JsonNode root = OBJECT_MAPPER.readTree(response.body());
+            String codeText = root.path("code").asText("");
+            if (!"1".equals(codeText)) {
+                String msg = redact(root.path("msg").asText("ZPay mapi error"));
+                throw new IllegalStateException("ZPay mapi.php rejected: " + msg);
+            }
+            String payUrl = firstNonBlank(
+                    root.path("payurl").asText(""),
+                    root.path("qrcode").asText(""),
+                    root.path("urlscheme").asText(""),
+                    root.path("img").asText(""));
+            if (payUrl.isBlank()) {
+                throw new IllegalStateException("ZPay mapi.php response missing payurl/qrcode");
+            }
+            Map<String, String> meta = new LinkedHashMap<>();
+            String tradeNo = root.path("trade_no").asText("");
+            if (!tradeNo.isBlank()) {
+                meta.put("trade_no", tradeNo);
+            }
+            String qrcode = root.path("qrcode").asText("");
+            if (!qrcode.isBlank()) {
+                meta.put("qrcode", qrcode);
+            }
+            return new PaymentCreateResult(
+                    request.paymentNo(),
+                    providerCode(),
+                    "MAPI",
+                    payUrl,
+                    Collections.unmodifiableMap(meta));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("ZPay mapi.php request interrupted", ex);
+        } catch (IllegalStateException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("ZPay mapi.php request failed: " + redact(ex.getMessage()), ex);
+        }
+    }
+
+    private Map<String, String> buildBaseCheckoutParams(PaymentRequest request, boolean mapiMode) {
+        String sanitizedSubject = sanitizeSubject(request.subject());
+        String moneyStr = request.amount().setScale(2, RoundingMode.HALF_UP).toPlainString();
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("pid", config.pid());
+        params.put("type", resolvePayType(request.subChannel()));
+        params.put("out_trade_no", request.paymentNo());
+        params.put("notify_url", request.notifyUrl());
+        params.put("return_url", request.returnUrl());
+        params.put("name", sanitizedSubject);
+        params.put("money", moneyStr);
+        if (mapiMode) {
+            String clientIp = (request.clientIp() == null || request.clientIp().isBlank())
+                    ? "127.0.0.1"
+                    : request.clientIp().trim();
+            params.put("clientip", clientIp);
+            params.put("device", "pc");
+        }
+        if (config.cid() != null && !config.cid().isBlank()) {
+            params.put("cid", config.cid().trim());
+        }
+        if (request.extraParam() != null && !request.extraParam().isBlank()) {
+            params.put("param", request.extraParam().trim());
+        }
+        return params;
+    }
+
     @Override
     public PaymentQuery query(String paymentNo) {
-        // 真实外网 HTTP 查单将在 M3 真单联调阶段接入（事务外调用，且强脱敏 key=***）
-        return new PaymentQuery(
-                paymentNo, null, false, false, null, null, "LIVE_HTTP_QUERY_NOT_ENABLED_IN_DAY0");
+        if (paymentNo == null || !PAYMENT_NO_PATTERN.matcher(paymentNo).matches()) {
+            return new PaymentQuery(paymentNo, null, false, false, null, null, "INVALID_PAYMENT_NO", false);
+        }
+        String url = endpointBaseUrl
+                + "/api.php?act=order&pid=" + urlEncode(config.pid())
+                + "&key=" + urlEncode(config.key())
+                + "&out_trade_no=" + urlEncode(paymentNo);
+        try {
+            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(requestTimeout)
+                    .header("Accept", "application/json")
+                    .GET()
+                    .build();
+            HttpResponse<String> response =
+                    httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                return new PaymentQuery(
+                        paymentNo, null, false, false, null, null, "HTTP_" + response.statusCode(), false);
+            }
+            return parseQueryResponse(paymentNo, response.body());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return new PaymentQuery(paymentNo, null, false, false, null, null, "INTERRUPTED", false);
+        } catch (Exception ex) {
+            String safeErr = redact(ex.getMessage());
+            if (safeErr.isBlank()) {
+                safeErr = ex.getClass().getSimpleName();
+            }
+            return new PaymentQuery(paymentNo, null, false, false, null, null, safeErr, false);
+        }
     }
 
     /**
      * 解析 ZPay api.php?act=order 响应：
      * 1. code 兼容整数 1 与字符串 "1" / "error"；
      * 2. status 兼容整数/字符串 1（已支付）与 0（未支付）；
-     * 3. endtime 按 Asia/Shanghai 解析并转为 UTC Instant。
+     * 3. endtime 按 Asia/Shanghai 解析并转为 UTC Instant；
+     * 4. 仅当合法网关响应明确指示订单不存在时标记 orderNotFound=true。
      */
     public PaymentQuery parseQueryResponse(String expectedPaymentNo, String responseJson) {
         try {
             JsonNode root = OBJECT_MAPPER.readTree(responseJson);
             String codeText = root.path("code").asText("");
-            String msg = root.path("msg").asText("");
+            String msg = redact(root.path("msg").asText(""));
             if (!"1".equals(codeText)) {
-                return new PaymentQuery(expectedPaymentNo, null, false, false, null, null, msg);
+                boolean missing = ORDER_NOT_FOUND_PATTERN.matcher(msg).matches();
+                return new PaymentQuery(expectedPaymentNo, null, false, false, null, null, msg, missing);
             }
 
             String respPid = root.path("pid").asText("");
             if (!config.pid().equals(respPid)) {
                 return new PaymentQuery(
-                        expectedPaymentNo, null, false, false, null, null, "PID_MISMATCH");
+                        expectedPaymentNo, null, false, false, null, null, "PID_MISMATCH", false);
             }
 
             String outTradeNo = root.path("out_trade_no").asText("");
             if (!expectedPaymentNo.equals(outTradeNo)) {
                 return new PaymentQuery(
-                        expectedPaymentNo, null, false, false, null, null, "OUT_TRADE_NO_MISMATCH");
+                        expectedPaymentNo, null, false, false, null, null, "OUT_TRADE_NO_MISMATCH", false);
             }
 
             String statusText = root.path("status").asText("0");
@@ -142,10 +287,10 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             }
 
             return new PaymentQuery(
-                    outTradeNo, tradeNo, true, paid, paidAmount, paidAtUtc, msg);
+                    outTradeNo, tradeNo, true, paid, paidAmount, paidAtUtc, msg, false);
         } catch (Exception e) {
             throw new IllegalStateException(
-                    "Failed to parse ZPay query response: " + redactSensitiveText(e.getMessage()), e);
+                    "Failed to parse ZPay query response: " + redact(e.getMessage()), e);
         }
     }
 
@@ -153,10 +298,14 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
      * 原路退款护栏（遵循 ZPAY-INTEGRATION-SPEC.md 第 2.6 节）：
      * 1. 强制全额退款校验；
      * 2. originalRefundEnabled 默认 false 时自动降级 OFFLINE_RECORD 人工登记；
-     * 3. 开启原路退款时严禁自动 HTTP 重试。
+     * 3. 开启原路退款时仅单次 POST api.php?act=refund，严禁自动 HTTP 重试；
+     *    读超时或网络异常结果未知时严禁标 FAILED/SUCCEEDED，保持 PROCESSING 待人工核销。
      */
     @Override
     public RefundResult refund(String paymentNo, BigDecimal expectedPaidAmount, BigDecimal refundAmount) {
+        if (paymentNo == null || !PAYMENT_NO_PATTERN.matcher(paymentNo).matches()) {
+            throw new IllegalArgumentException("ZPay refund paymentNo must be 24 numeric digits");
+        }
         if (expectedPaidAmount == null || refundAmount == null
                 || expectedPaidAmount.compareTo(refundAmount) != 0) {
             throw new IllegalArgumentException("ZPay v1 refund requires full order amount match");
@@ -168,11 +317,59 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                     false,
                     "originalRefundEnabled=false, downgraded to OFFLINE_RECORD");
         }
-        return new RefundResult(
-                "GATEWAY_ORIGINAL",
-                "PROCESSING",
-                false,
-                "Gateway refund ready for M3 live integration (no automatic HTTP retry)");
+
+        Map<String, String> formParams = new LinkedHashMap<>();
+        formParams.put("pid", config.pid());
+        formParams.put("key", config.key());
+        formParams.put("out_trade_no", paymentNo);
+        formParams.put("money", refundAmount.setScale(2, RoundingMode.HALF_UP).toPlainString());
+
+        try {
+            HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(endpointBaseUrl + "/api.php?act=refund"))
+                    .timeout(requestTimeout)
+                    .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                    .header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(encodeForm(formParams), StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> response =
+                    httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                return new RefundResult(
+                        "GATEWAY_ORIGINAL",
+                        "PROCESSING",
+                        true,
+                        "ZPay refund HTTP " + response.statusCode() + " (result unknown, manual check required)");
+            }
+            JsonNode root = OBJECT_MAPPER.readTree(response.body());
+            String codeText = root.path("code").asText("");
+            String msg = redact(root.path("msg").asText(""));
+            if ("1".equals(codeText)) {
+                return new RefundResult(
+                        "GATEWAY_ORIGINAL",
+                        "SUCCEEDED",
+                        true,
+                        msg.isBlank() ? "ZPay refund succeeded" : msg);
+            }
+            return new RefundResult(
+                    "GATEWAY_ORIGINAL",
+                    "FAILED",
+                    true,
+                    msg.isBlank() ? "ZPay refund rejected (code=" + codeText + ")" : msg);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return new RefundResult(
+                    "GATEWAY_ORIGINAL",
+                    "PROCESSING",
+                    true,
+                    "ZPay refund interrupted (result unknown, manual check required)");
+        } catch (Exception ex) {
+            String safeErr = redact(ex.getMessage());
+            return new RefundResult(
+                    "GATEWAY_ORIGINAL",
+                    "PROCESSING",
+                    true,
+                    "ZPay refund outcome unknown (" + (safeErr.isBlank() ? ex.getClass().getSimpleName() : safeErr) + ")");
+        }
     }
 
     /**
@@ -262,10 +459,26 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
      * 强制脱敏 URL 或异常消息中的 key=... 参数，防止主动查单密钥泄露进日志。
      */
     public static String redactSensitiveText(String text) {
+        return redactSensitiveText(text, "");
+    }
+
+    public static String redactSensitiveText(String text, String secretKey) {
         if (text == null) {
             return "";
         }
-        return KEY_QUERY_REDACT.matcher(text).replaceAll("$1***");
+        String redacted = KEY_QUERY_REDACT.matcher(text).replaceAll("$1***");
+        if (secretKey != null && secretKey.length() >= 4) {
+            redacted = redacted.replace(secretKey, "***");
+            String encoded = urlEncode(secretKey);
+            if (!encoded.equals(secretKey)) {
+                redacted = redacted.replace(encoded, "***");
+            }
+        }
+        return redacted;
+    }
+
+    private String redact(String text) {
+        return redactSensitiveText(text, config.key());
     }
 
     public static String sanitizeSubject(String rawSubject) {
@@ -307,5 +520,29 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             return "wxpay";
         }
         throw new IllegalArgumentException("Unsupported ZPay subChannel: " + subChannel);
+    }
+
+    private static String encodeForm(Map<String, String> params) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> entry : params.entrySet()) {
+            if (!sb.isEmpty()) {
+                sb.append('&');
+            }
+            sb.append(urlEncode(entry.getKey())).append('=').append(urlEncode(entry.getValue()));
+        }
+        return sb.toString();
+    }
+
+    private static String urlEncode(String value) {
+        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
+    }
+
+    private static String firstNonBlank(String... candidates) {
+        for (String c : candidates) {
+            if (c != null && !c.isBlank()) {
+                return c.trim();
+            }
+        }
+        return "";
     }
 }

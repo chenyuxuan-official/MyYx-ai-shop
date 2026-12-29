@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import cn.mayouye.shop.core.admin.AdminAuthService;
 import cn.mayouye.shop.core.order.OrderService;
 import cn.mayouye.shop.core.payment.PaymentConfirmService;
+import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import cn.mayouye.shop.core.site.SiteConfigService;
 import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
 import cn.mayouye.shop.infra.outbox.OutboxDispatcher;
@@ -72,6 +73,7 @@ class M2AdminApiIntegrationTest {
     @Autowired private OutboxDispatcher outboxDispatcher;
     @Autowired private AesGcmCryptoService aesGcmCryptoService;
     @Autowired private SiteConfigService siteConfigService;
+    @Autowired private PaymentGatewayRegistry paymentGatewayRegistry;
 
     @BeforeEach
     void resetTables() {
@@ -121,6 +123,7 @@ class M2AdminApiIntegrationTest {
         jdbcTemplate.update("UPDATE payment_method SET is_active = 0, config_ciphertext = '{}' WHERE channel_type = 'MANUAL_QR'");
         jdbcTemplate.update("UPDATE payment_method SET is_active = 1, config_ciphertext = '{}' WHERE provider_code = 'ZPAY'");
         jdbcTemplate.update("UPDATE site_setting SET setting_value = '深夜自助秒发卡密，支付后自动发送至收货邮箱' WHERE setting_key = 'announcement'");
+        paymentGatewayRegistry.refreshZPayFromDb();
         siteConfigService.evictPublicSiteConfigCache();
     }
 

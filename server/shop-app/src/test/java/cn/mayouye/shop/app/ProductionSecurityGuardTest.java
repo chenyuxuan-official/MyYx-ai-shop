@@ -63,6 +63,19 @@ class ProductionSecurityGuardTest {
     }
 
     @Test
+    void productionMailProviderAndResendConfigAreEnforced() {
+        assertFails("shop.mail.provider=mock");
+        assertFails("shop.mail.provider=");
+        assertFails("shop.mail.resend.api-key=");
+        assertFails("shop.mail.resend.api-key=REPLACE_ME_RESEND_API_KEY");
+        assertFails("shop.mail.resend.from=");
+        assertFails("shop.mail.resend.from=not-an-email");
+        assertFails("shop.mail.resend.from=noreply@example.com");
+        assertFails("shop.mail.resend.from=Shop <noreply@example.org>");
+        assertPasses("shop.mail.resend.from=麻油夜宵AI小铺 <noreply@mayouye.cn>");
+    }
+
+    @Test
     void validProductionConfigurationPasses() {
         assertPasses();
     }
@@ -81,6 +94,7 @@ class ProductionSecurityGuardTest {
             assertThat(root).isInstanceOf(IllegalStateException.class);
             assertThat(root).hasMessageContaining("Production security validation failed");
             assertThat(ctx.getStartupFailure()).hasMessageNotContaining(MASTER);
+            assertThat(ctx.getStartupFailure()).hasMessageNotContaining("test_only_resend_cred_2026");
         });
     }
 
@@ -94,6 +108,9 @@ class ProductionSecurityGuardTest {
         values.put("shop.security.cookie.secure", "true");
         values.put("shop.payment.zpay.pid", PID);
         values.put("shop.payment.zpay.key", VALID_GATEWAY_CRED);
+        values.put("shop.mail.provider", "resend");
+        values.put("shop.mail.resend.api-key", "test_only_resend_cred_2026");
+        values.put("shop.mail.resend.from", "noreply@mayouye.cn");
         for (String property : extra) {
             int separator = property.indexOf('=');
             values.put(property.substring(0, separator), property.substring(separator + 1));

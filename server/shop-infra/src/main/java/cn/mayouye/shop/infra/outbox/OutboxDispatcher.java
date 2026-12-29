@@ -202,7 +202,11 @@ public class OutboxDispatcher {
             }
             log.warn("Outbox task failed id={} type={} attempts={}: {}",
                     task.getId(), task.getTaskType(), task.getAttempts(), sanitizedError);
-            markFailedOrDead(task.getId(), leaseOwner, task.getAttempts(), task.getMaxAttempts(), sanitizedError);
+            if (ex instanceof NonRetryableOutboxException) {
+                markFailedOrDead(task.getId(), leaseOwner, task.getMaxAttempts(), task.getMaxAttempts(), sanitizedError);
+            } else {
+                markFailedOrDead(task.getId(), leaseOwner, task.getAttempts(), task.getMaxAttempts(), sanitizedError);
+            }
         }
     }
 

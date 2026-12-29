@@ -3,6 +3,7 @@ package cn.mayouye.shop.core.fulfillment;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.infra.mail.MailSender;
 import cn.mayouye.shop.infra.outbox.OutboxTaskHandler;
+import cn.mayouye.shop.infra.outbox.NonRetryableOutboxException;
 import cn.mayouye.shop.infra.persistence.entity.NotificationRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
@@ -118,7 +119,7 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
 
             Instant now = Instant.now();
             MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
-                    order.getId(), order.getEmail(), templateCode, subject, body));
+                    order.getId(), order.getEmail(), templateCode, subject, body, task.getIdempotencyKey()));
 
             NotificationRecordEntity record = new NotificationRecordEntity();
             record.setOrderId(order.getId());
@@ -135,7 +136,10 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
             notificationRecordMapper.insert(record);
 
             if (!result.success()) {
-                throw new IllegalStateException("Mail send failed: " + result.errorMessage());
+                if (result.retryable()) {
+                    throw new IllegalStateException("Mail send failed: " + result.errorMessage());
+                }
+                throw new NonRetryableOutboxException("Mail send rejected: " + result.errorMessage());
             }
 
             if ("ORDER_DELIVERED".equals(templateCode)) {

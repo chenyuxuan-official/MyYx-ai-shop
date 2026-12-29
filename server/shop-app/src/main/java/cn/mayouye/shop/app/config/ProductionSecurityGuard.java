@@ -5,12 +5,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /** Prevents the application from starting with development credentials outside dev/test. */
 @Component
 public class ProductionSecurityGuard {
+    private static final Pattern EMAIL = Pattern.compile("(?i)^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final Set<String> WEAK_MARKERS =
             Set.of(
                     "dev-placeholder",
@@ -48,6 +50,21 @@ public class ProductionSecurityGuard {
         requireExactlyTrue("shop.security.cookie.secure");
         requiredNonWeak("shop.payment.zpay.pid");
         requiredNonWeak("shop.payment.zpay.key");
+        String provider = requiredNonWeak("shop.mail.provider");
+        if (!"resend".equalsIgnoreCase(provider)) {
+            fail("shop.mail.provider must be resend in production");
+        }
+        requiredNonWeak("shop.mail.resend.api-key");
+        String from = requiredNonWeak("shop.mail.resend.from");
+        String address = from.contains("<") && from.endsWith(">")
+                ? from.substring(from.lastIndexOf('<') + 1, from.length() - 1).trim() : from;
+        if (!EMAIL.matcher(address).matches()) {
+            fail("shop.mail.resend.from must be a valid email address");
+        }
+        String lower = address.toLowerCase(Locale.ROOT);
+        if (lower.endsWith("@example.com") || lower.endsWith("@example.org") || lower.endsWith("@example.net")) {
+            fail("shop.mail.resend.from must use a real domain");
+        }
     }
 
     private boolean isDevelopmentOrTestProfile() {

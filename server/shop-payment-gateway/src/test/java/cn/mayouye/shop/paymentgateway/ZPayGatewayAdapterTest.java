@@ -2,16 +2,36 @@ package cn.mayouye.shop.paymentgateway;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 class ZPayGatewayAdapterTest {
 
     private static final ZPayConfig TEST_CONFIG =
             new ZPayConfig("https://zpayz.cn/", "20220715225121", "test-secret-key", "", "SUBMIT_POST", false);
+
+    private HttpServer server;
+
+    @AfterEach
+    void tearDown() {
+        if (server != null) {
+            server.stop(0);
+        }
+    }
 
     @Test
     void generatePaymentNoIs24DigitsNumeric() {
@@ -49,6 +69,80 @@ class ZPayGatewayAdapterTest {
         assertFalse(result.formFields().get("name").contains("<"));
         assertFalse(result.formFields().get("name").contains("&"));
         assertEquals(32, result.formFields().get("sign").length());
+        assertEquals(
+                ZPayGatewayAdapter.sign(result.formFields(), TEST_CONFIG.key()),
+                result.formFields().get("sign"));
+    }
+
+    @Test
+    void createPaymentMapiPostsSignedFormAndParsesPayUrl() throws Exception {
+        AtomicReference<String> capturedMethod = new AtomicReference<>();
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        server = startServer("/mapi.php", 200, 0,
+                "{\"code\":1,\"trade_no\":\"ZP202612290001\",\"payurl\":\"https://zpayz.cn/pay/alipay/abc123\"}",
+                capturedMethod, new AtomicReference<>(), capturedBody, new AtomicInteger());
+
+        ZPayConfig mapiConfig = new ZPayConfig(
+                "https://zpayz.cn", "20220715225121", "mapi_secret_987654", "CID_ALI_01", "MAPI", false);
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                mapiConfig,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(3));
+
+        String paymentNo = ZPayGatewayAdapter.generatePaymentNo();
+        PaymentCreateResult result = adapter.createPayment(new PaymentRequest(
+                paymentNo,
+                new BigDecimal("0.01"),
+                "ChatGPT 0.01 测试单",
+                "ALIPAY",
+                "https://shop.example.com/api/callbacks/zpay",
+                "https://shop.example.com/api/callbacks/zpay/return",
+                "203.0.113.10",
+                "ORD_MAPI_01"));
+
+        assertEquals("POST", capturedMethod.get());
+        assertEquals("MAPI", result.checkoutMode());
+        assertEquals("https://zpayz.cn/pay/alipay/abc123", result.actionUrl());
+        assertEquals("ZP202612290001", result.formFields().get("trade_no"));
+
+        Map<String, String> posted = parseForm(capturedBody.get());
+        assertEquals("20220715225121", posted.get("pid"));
+        assertEquals("alipay", posted.get("type"));
+        assertEquals("0.01", posted.get("money"));
+        assertEquals("203.0.113.10", posted.get("clientip"));
+        assertEquals("pc", posted.get("device"));
+        assertEquals("CID_ALI_01", posted.get("cid"));
+        assertEquals("MD5", posted.get("sign_type"));
+        assertEquals(ZPayGatewayAdapter.sign(posted, mapiConfig.key()), posted.get("sign"));
+    }
+
+    @Test
+    void createPaymentMapiRejectsErrorWithoutLeakingKey() throws Exception {
+        String secretKey = "MAPI_ERR_SECRET_KEY_777";
+        server = startServer("/mapi.php", 200, 0,
+                "{\"code\":\"error\",\"msg\":\"签名校验失败 key=" + secretKey + "\"}",
+                new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
+
+        ZPayConfig mapiConfig = new ZPayConfig(
+                "https://zpayz.cn", "20220715225121", secretKey, "", "MAPI", false);
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                mapiConfig,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(3));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> adapter.createPayment(
+                new PaymentRequest(
+                        ZPayGatewayAdapter.generatePaymentNo(),
+                        new BigDecimal("0.01"),
+                        "测试单",
+                        "ALIPAY",
+                        "https://shop.example.com/api/callbacks/zpay",
+                        "https://shop.example.com/api/callbacks/zpay/return",
+                        "127.0.0.1",
+                        null)));
+        assertFalse(ex.getMessage().contains(secretKey));
     }
 
     @Test
@@ -136,6 +230,7 @@ class ZPayGatewayAdapterTest {
         PaymentQuery ok = adapter.parseQueryResponse("202612280800001234567890", okJson);
         assertTrue(ok.querySucceeded());
         assertTrue(ok.paid());
+        assertFalse(ok.orderNotFound());
         assertEquals(0, new BigDecimal("89.00").compareTo(ok.paidAmount()));
         assertEquals(Instant.parse("2026-12-28T08:00:00Z"), ok.paidAtUtc());
 
@@ -145,13 +240,87 @@ class ZPayGatewayAdapterTest {
         PaymentQuery err = adapter.parseQueryResponse("202612280800001234567890", errJson);
         assertFalse(err.querySucceeded());
         assertFalse(err.paid());
+        assertTrue(err.orderNotFound());
         assertEquals("订单不存在", err.rawMessage());
+    }
+
+    @Test
+    void activeHttpQueryHandlesPaidUnpaidNotFoundServerErrorTimeoutAndRedactsKey() throws Exception {
+        String secretKey = "ZPAY+SECRET&KEY#2026";
+        ZPayConfig liveCfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "SUBMIT_POST", false);
+        String paymentNo = "202612290800001234567890";
+
+        // 1. 已支付 + 校验 URL 编码后的 pid/key/out_trade_no
+        AtomicReference<String> capturedQuery = new AtomicReference<>();
+        server = startServer("/api.php", 200, 0, """
+                {"code":1,"msg":"ok","trade_no":"ZP_HTTP_1","out_trade_no":"202612290800001234567890","pid":"20220715225121","money":"0.01","status":1,"endtime":"2026-12-29 18:00:00"}
+                """, new AtomicReference<>(), capturedQuery, new AtomicReference<>(), new AtomicInteger());
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                liveCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+
+        PaymentQuery paid = adapter.query(paymentNo);
+        assertTrue(paid.querySucceeded());
+        assertTrue(paid.paid());
+        assertFalse(paid.orderNotFound());
+        assertEquals("ZP_HTTP_1", paid.channelTradeNo());
+        assertEquals(Instant.parse("2026-12-29T10:00:00Z"), paid.paidAtUtc());
+        Map<String, String> parsedQuery = parseForm(capturedQuery.get());
+        assertEquals("order", parsedQuery.get("act"));
+        assertEquals(secretKey, parsedQuery.get("key"));
+        assertEquals(paymentNo, parsedQuery.get("out_trade_no"));
+        server.stop(0);
+
+        // 2. 订单不存在 -> orderNotFound=true（允许超时关单）
+        server = startServer("/api.php", 200, 0,
+                "{\"code\":\"error\",\"msg\":\"订单不存在 key=" + secretKey + "\"}",
+                new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
+        adapter = new ZPayGatewayAdapter(
+                liveCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentQuery missing = adapter.query(paymentNo);
+        assertFalse(missing.querySucceeded());
+        assertFalse(missing.paid());
+        assertTrue(missing.orderNotFound());
+        assertFalse(missing.rawMessage().contains(secretKey));
+        server.stop(0);
+
+        // 3. HTTP 500 -> querySucceeded=false, orderNotFound=false（不可关单）
+        server = startServer("/api.php", 500, 0, "Internal Server Error",
+                new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
+        adapter = new ZPayGatewayAdapter(
+                liveCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentQuery err500 = adapter.query(paymentNo);
+        assertFalse(err500.querySucceeded());
+        assertFalse(err500.orderNotFound());
+        assertEquals("HTTP_500", err500.rawMessage());
+        server.stop(0);
+
+        // 4. 读超时 -> querySucceeded=false, orderNotFound=false 且绝不泄露 key
+        server = startServer("/api.php", 200, 300, "{\"code\":1,\"status\":0}",
+                new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), new AtomicInteger());
+        adapter = new ZPayGatewayAdapter(
+                liveCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofMillis(80));
+        PaymentQuery timedOut = adapter.query(paymentNo);
+        assertFalse(timedOut.querySucceeded());
+        assertFalse(timedOut.orderNotFound());
+        assertFalse(timedOut.rawMessage().contains(secretKey));
     }
 
     @Test
     void redactSensitiveTextMasksKeyInUrlAndErrorMessage() {
         String raw = "GET https://zpayz.cn/api.php?act=order&pid=1001&key=SECRET_ABC_123&out_trade_no=1 failed";
-        String redacted = ZPayGatewayAdapter.redactSensitiveText(raw);
+        String redacted = ZPayGatewayAdapter.redactSensitiveText(raw, "SECRET_ABC_123");
         assertFalse(redacted.contains("SECRET_ABC_123"));
         assertTrue(redacted.contains("key=***&out_trade_no=1"));
     }
@@ -171,6 +340,49 @@ class ZPayGatewayAdapterTest {
     }
 
     @Test
+    void refundOriginalRouteMakesSingleRequestAndKeepsProcessingOnTimeoutWithoutRetry() throws Exception {
+        String secretKey = "REFUND_SECRET_KEY_2026";
+        ZPayConfig refundCfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "SUBMIT_POST", true);
+        String paymentNo = "202612290800001234567890";
+
+        // 1. 成功返回 code=1 -> SUCCEEDED
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> body = new AtomicReference<>();
+        server = startServer("/api.php", 200, 0, "{\"code\":1,\"msg\":\"退款成功\"}",
+                new AtomicReference<>(), new AtomicReference<>(), body, calls);
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                refundCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        RefundResult ok = adapter.refund(paymentNo, new BigDecimal("0.01"), new BigDecimal("0.01"));
+        assertEquals("GATEWAY_ORIGINAL", ok.refundMode());
+        assertEquals("SUCCEEDED", ok.status());
+        assertTrue(ok.gatewayCalled());
+        assertEquals(1, calls.get());
+        Map<String, String> posted = parseForm(body.get());
+        assertEquals(paymentNo, posted.get("out_trade_no"));
+        assertEquals("0.01", posted.get("money"));
+        server.stop(0);
+
+        // 2. 读超时 -> 严格保持 PROCESSING，严禁自动重试（calls == 1），且不泄露 key
+        AtomicInteger timeoutCalls = new AtomicInteger();
+        server = startServer("/api.php", 200, 300, "{\"code\":1}",
+                new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(), timeoutCalls);
+        adapter = new ZPayGatewayAdapter(
+                refundCfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofMillis(80));
+        RefundResult unknown = adapter.refund(paymentNo, new BigDecimal("0.01"), new BigDecimal("0.01"));
+        assertEquals("GATEWAY_ORIGINAL", unknown.refundMode());
+        assertEquals("PROCESSING", unknown.status());
+        assertTrue(unknown.gatewayCalled());
+        assertEquals(1, timeoutCalls.get(), "Refund must NEVER auto-retry");
+        assertFalse(unknown.message().contains(secretKey));
+    }
+
+    @Test
     void mockGatewayTracksPaymentState() {
         MockAggregatePaymentGateway mock = new MockAggregatePaymentGateway();
         String paymentNo = ZPayGatewayAdapter.generatePaymentNo();
@@ -186,5 +398,54 @@ class ZPayGatewayAdapterTest {
         assertFalse(mock.query(paymentNo).paid());
         mock.markPaid(paymentNo, "MOCK_TRADE_1", new BigDecimal("19.90"));
         assertTrue(mock.query(paymentNo).paid());
+    }
+
+    private static HttpServer startServer(
+            String path,
+            int statusCode,
+            long delayMillis,
+            String responseBody,
+            AtomicReference<String> capturedMethod,
+            AtomicReference<String> capturedQuery,
+            AtomicReference<String> capturedBody,
+            AtomicInteger callCount)
+            throws IOException {
+        HttpServer httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        httpServer.createContext(path, exchange -> {
+            callCount.incrementAndGet();
+            capturedMethod.set(exchange.getRequestMethod());
+            capturedQuery.set(exchange.getRequestURI().getRawQuery());
+            capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            if (delayMillis > 0) {
+                try {
+                    Thread.sleep(delayMillis);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=UTF-8");
+            exchange.sendResponseHeaders(statusCode, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        httpServer.start();
+        return httpServer;
+    }
+
+    private static Map<String, String> parseForm(String raw) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if (raw == null || raw.isBlank()) {
+            return map;
+        }
+        for (String pair : raw.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                String k = URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8);
+                String v = URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+                map.put(k, v);
+            }
+        }
+        return map;
     }
 }

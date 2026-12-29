@@ -71,6 +71,8 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 管理端支付配置、流水查单、二次确认退款风控、文件上传/读取、站点配置与运维总览服务（API v0.3 §6.5 & §6.6）。
@@ -406,6 +408,19 @@ public class AdminPaymentAndOpsService {
         pm.setUpdatedAt(Instant.now());
         paymentMethodMapper.updateById(pm);
 
+        if ("ZPAY".equalsIgnoreCase(pm.getProviderCode())) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        paymentGatewayRegistry.refreshZPayFromDb();
+                    }
+                });
+            } else {
+                paymentGatewayRegistry.refreshZPayFromDb();
+            }
+        }
+
         auditService.record(
                 adminId,
                 "PAYMENT_GATEWAY_CONFIG_UPDATE",
@@ -686,6 +701,29 @@ public class AdminPaymentAndOpsService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE, "未注册的支付渠道"));
             RefundResult gatewayRes = adapter.refund(
                     payment.getPaymentNo(), payment.getAmount(), refund.getAmount());
+            if ("PROCESSING".equals(gatewayRes.status())) {
+                refund.setRefundMode(gatewayRes.refundMode() == null || gatewayRes.refundMode().isBlank()
+                        ? "GATEWAY_ORIGINAL"
+                        : gatewayRes.refundMode());
+                refund.setStatus("PROCESSING");
+                refund.setFailureReason(gatewayRes.message() == null ? "gateway refund outcome unknown" : gatewayRes.message());
+                refund.setUpdatedAt(now);
+                refundRecordMapper.updateById(refund);
+
+                order.setNeedsAttention(1);
+                order.setAttentionReason("REFUND_FAILED");
+                order.setUpdatedAt(now);
+                shopOrderMapper.updateById(order);
+
+                auditService.record(
+                        adminId,
+                        "REFUND_CONFIRM_PROCESSING",
+                        "REFUND_RECORD",
+                        String.valueOf(refundId),
+                        Map.of("orderNo", order.getOrderNo(), "reason", refund.getFailureReason()),
+                        ip);
+                return toRefundVO(refund, order);
+            }
             if (!"SUCCEEDED".equals(gatewayRes.status())) {
                 refund.setStatus("FAILED");
                 refund.setFailureReason(gatewayRes.message() == null ? "gateway refund failed" : gatewayRes.message());

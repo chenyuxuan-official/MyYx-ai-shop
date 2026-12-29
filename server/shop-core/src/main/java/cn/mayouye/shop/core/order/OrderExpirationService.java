@@ -74,11 +74,12 @@ public class OrderExpirationService {
             if ("MANUAL_QR".equals(attempt.channel())) continue;
             if (!"AGGREGATE_PAY".equals(attempt.channel())) return;
             PaymentQuery query = gateways.find(attempt.provider()).map(g -> g.query(attempt.number())).orElse(null);
-            if (query == null || !attempt.number().equals(query.paymentNo()) || !query.querySucceeded()) return;
-            if (query.paid()) {
+            if (query == null || !attempt.number().equals(query.paymentNo())) return;
+            if (query.querySucceeded() && query.paid()) {
                 confirm.confirm(attempt.number(), query.paidAmount(), query.channelTradeNo(), "SYNC");
                 return;
             }
+            if (!query.querySucceeded() && !query.orderNotFound()) return;
         }
 
         tx.executeWithoutResult(ignored -> {

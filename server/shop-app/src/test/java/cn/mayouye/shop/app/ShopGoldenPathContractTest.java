@@ -3,11 +3,13 @@ package cn.mayouye.shop.app;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import cn.mayouye.shop.core.admin.AdminAuthService;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.order.OrderService;
+import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import jakarta.servlet.http.Cookie;
 import cn.mayouye.shop.infra.persistence.entity.CategoryEntity;
 import cn.mayouye.shop.infra.persistence.entity.FulfillmentMethodEntity;
@@ -71,6 +73,9 @@ class ShopGoldenPathContractTest {
     private ZPayConfig zPayConfig;
 
     @Autowired
+    private PaymentGatewayRegistry paymentGatewayRegistry;
+
+    @Autowired
     private JdbcTemplate jdbcTemplate;
 
     @Autowired
@@ -130,6 +135,8 @@ class ShopGoldenPathContractTest {
             jdbcTemplate.execute("DELETE FROM " + table);
         }
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 1");
+        jdbcTemplate.update("UPDATE payment_method SET is_active = 1, config_ciphertext = '{}' WHERE provider_code = 'ZPAY'");
+        paymentGatewayRegistry.refreshZPayFromDb();
 
         Instant now = Instant.now();
         CategoryEntity category = new CategoryEntity();
@@ -322,10 +329,106 @@ class ShopGoldenPathContractTest {
                 .andExpect(status().isSeeOther())
                 .andExpect(header().string("Location", "/pay/return?orderNo=" + orderNo));
 
-        // 4. 未知单号安全回退 /pay/return，不透传 paymentNo
+        // 3.1 POST /return 同样返回 303，且重复合法异步回调幂等返回纯文本 success
+        mockMvc.perform(post("/api/callbacks/zpay/return").param("out_trade_no", paymentNo))
+                .andExpect(status().isSeeOther())
+                .andExpect(header().string("Location", "/pay/return?orderNo=" + orderNo));
+
+        mockMvc.perform(post("/api/callbacks/zpay")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("pid", zPayConfig.pid())
+                        .param("out_trade_no", paymentNo)
+                        .param("trade_no", "ZP0001")
+                        .param("money", "89.00")
+                        .param("trade_status", "TRADE_SUCCESS")
+                        .param("type", "alipay")
+                        .param("sign_type", "MD5")
+                        .param("sign", sign))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
+                .andExpect(content().string("success"));
+
+        // 4. 未知单号与开放重定向/恶意参数统一安全回退 /pay/return，严禁外跳
         mockMvc.perform(get("/api/callbacks/zpay/return").param("out_trade_no", "999999999999999999999999"))
                 .andExpect(status().isSeeOther())
                 .andExpect(header().string("Location", "/pay/return"));
+
+        for (String evil : new String[] {
+            "https://evil.example/phish",
+            "//evil.example/phish",
+            "../admin",
+            "123\r\nLocation: https://evil.example"
+        }) {
+            mockMvc.perform(get("/api/callbacks/zpay/return")
+                            .param("out_trade_no", evil)
+                            .param("redirect", "https://evil.example")
+                            .param("next", "//evil.example"))
+                    .andExpect(status().isSeeOther())
+                    .andExpect(header().string("Location", "/pay/return"));
+        }
+
+        // 5. 回跳绝不信任 trade_status=TRADE_SUCCESS 判付（新建未支付订单验证）
+        OrderService.CreateResponse unpaid = orderService.create(
+                new OrderService.CreateRequest(
+                        String.valueOf(specId),
+                        String.valueOf(voucherMethodId),
+                        String.valueOf(zpayPaymentMethodId),
+                        1,
+                        "return-untrusted@example.com",
+                        true),
+                "idem-return-untrusted-" + UUID.randomUUID());
+        mockMvc.perform(get("/api/callbacks/zpay/return")
+                        .param("out_trade_no", unpaid.payment().paymentNo())
+                        .param("trade_status", "TRADE_SUCCESS")
+                        .param("money", "89.00")
+                        .param("redirect", "https://evil.example"))
+                .andExpect(status().isSeeOther())
+                .andExpect(header().string("Location", "/pay/return?orderNo=" + unpaid.orderNo()));
+        assertEquals("PENDING_PAYMENT", orderService.detail(unpaid.orderNo()).orderStatus());
+        assertEquals("UNPAID", orderService.detail(unpaid.orderNo()).paymentStatus());
+
+        // 6. SUBMIT_POST 中转收银页：仅放行 PENDING 的 ZPAY 订单并强制 no-store 与 HTML 转义
+        jdbcTemplate.update(
+                "UPDATE payment_record SET provider_code = 'ZPAY' WHERE payment_no = ?",
+                unpaid.payment().paymentNo());
+        mockMvc.perform(get("/api/shop/payments/{paymentNo}/checkout", unpaid.payment().paymentNo()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string(containsString("action=\"https://zpayz.cn/submit.php\"")))
+                .andExpect(content().string(containsString("name=\"out_trade_no\" value=\"" + unpaid.payment().paymentNo() + "\"")))
+                .andExpect(content().string(containsString("name=\"sign_type\" value=\"MD5\"")));
+
+        mockMvc.perform(get("/api/shop/payments/{paymentNo}/checkout", "999999999999999999999999"))
+                .andExpect(status().isNotFound());
+
+        // 7. 合法签名但金额不符回调：拒绝放行返回 fail 并打标待处理中心 AMOUNT_MISMATCH
+        Map<String, String> wrongAmountParams = new LinkedHashMap<>();
+        wrongAmountParams.put("pid", zPayConfig.pid());
+        wrongAmountParams.put("out_trade_no", unpaid.payment().paymentNo());
+        wrongAmountParams.put("trade_no", "ZP_MISMATCH_001");
+        wrongAmountParams.put("money", "0.01");
+        wrongAmountParams.put("trade_status", "TRADE_SUCCESS");
+        wrongAmountParams.put("type", "alipay");
+        String wrongAmountSign = ZPayGatewayAdapter.sign(wrongAmountParams, zPayConfig.key());
+        mockMvc.perform(get("/api/callbacks/zpay")
+                        .param("pid", zPayConfig.pid())
+                        .param("out_trade_no", unpaid.payment().paymentNo())
+                        .param("trade_no", "ZP_MISMATCH_001")
+                        .param("money", "0.01")
+                        .param("trade_status", "TRADE_SUCCESS")
+                        .param("type", "alipay")
+                        .param("sign_type", "MD5")
+                        .param("sign", wrongAmountSign))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_PLAIN))
+                .andExpect(content().string("fail"));
+        assertEquals(
+                "AMOUNT_MISMATCH",
+                jdbcTemplate.queryForObject(
+                        "SELECT attention_reason FROM shop_order WHERE order_no = ?",
+                        String.class,
+                        unpaid.orderNo()));
     }
 
     @Test
@@ -359,6 +462,7 @@ class ShopGoldenPathContractTest {
                 .andExpect(jsonPath("$.paths['/api/admin/site-config'].put").exists())
                 .andExpect(jsonPath("$.paths['/api/callbacks/zpay'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/callbacks/zpay/return'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/shop/payments/{paymentNo}/checkout'].get").exists())
                 .andReturn();
 
         String rawJson = result.getResponse().getContentAsString(StandardCharsets.UTF_8);

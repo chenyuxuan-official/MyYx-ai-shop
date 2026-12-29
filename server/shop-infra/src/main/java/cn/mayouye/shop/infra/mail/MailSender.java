@@ -7,9 +7,18 @@ public interface MailSender {
             String to,
             String templateCode,
             String subject,
-            String body) {}
+            String body,
+            String idempotencyKey) {
+        public MailMessage(Long orderId, String to, String templateCode, String subject, String body) {
+            this(orderId, to, templateCode, subject, body, null);
+        }
+    }
 
-    record MailSendResult(boolean success, String providerMessageId, String errorMessage) {}
+    record MailSendResult(boolean success, String providerMessageId, String errorMessage, boolean retryable) {
+        public MailSendResult(boolean success, String providerMessageId, String errorMessage) {
+            this(success, providerMessageId, errorMessage, !success);
+        }
+    }
 
     MailSendResult send(MailMessage message);
 }

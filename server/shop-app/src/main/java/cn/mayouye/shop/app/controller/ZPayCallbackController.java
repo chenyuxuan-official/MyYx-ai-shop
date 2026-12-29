@@ -8,6 +8,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/callbacks/zpay")
 public class ZPayCallbackController {
+    private static final Pattern PAYMENT_NO = Pattern.compile("^\\d{1,32}$");
+    private static final Pattern ORDER_NO = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
 
     private final PaymentCallbackService paymentCallbackService;
 
@@ -52,7 +55,9 @@ public class ZPayCallbackController {
             method = {RequestMethod.GET, RequestMethod.POST})
     public ResponseEntity<Void> handleReturn(
             @RequestParam(name = "out_trade_no", required = false) String outTradeNo) {
-        Optional<String> orderNoOpt = paymentCallbackService.resolveOrderNoByPaymentNo(outTradeNo);
+        Optional<String> orderNoOpt = outTradeNo != null && PAYMENT_NO.matcher(outTradeNo).matches()
+                ? paymentCallbackService.resolveOrderNoByPaymentNo(outTradeNo) : Optional.empty();
+        orderNoOpt = orderNoOpt.filter(v -> ORDER_NO.matcher(v).matches());
         String location = orderNoOpt
                 .map(orderNo -> "/pay/return?orderNo=" + URLEncoder.encode(orderNo, StandardCharsets.UTF_8))
                 .orElse("/pay/return");

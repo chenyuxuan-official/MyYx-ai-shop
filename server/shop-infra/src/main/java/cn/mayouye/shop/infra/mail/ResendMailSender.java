@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,26 +31,39 @@ public class ResendMailSender implements MailSender {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
+    private static final Pattern EMAIL = Pattern.compile("(?i)([A-Z0-9._%+-]{1,64})@([A-Z0-9.-]+\\.[A-Z]{2,})");
+    private static final Pattern API_KEY = Pattern.compile("re_[A-Za-z0-9_]+");
 
     private final HttpClient httpClient;
     private final String baseUrl;
     private final String apiKey;
     private final String fromAddress;
+    private final Duration requestTimeout;
 
     public ResendMailSender(
             @Value("${shop.mail.resend.base-url:https://api.resend.com}") String baseUrl,
             @Value("${shop.mail.resend.api-key:}") String apiKey,
             @Value("${shop.mail.resend.from:}") String fromAddress) {
-        this.httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
+        this(
+                baseUrl == null || baseUrl.isBlank() ? "https://api.resend.com" : baseUrl,
+                apiKey,
+                fromAddress,
+                HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build(),
+                REQUEST_TIMEOUT);
+    }
+
+    ResendMailSender(String baseUrl, String apiKey, String fromAddress, HttpClient httpClient, Duration requestTimeout) {
+        this.httpClient = httpClient;
         this.baseUrl = trimTrailingSlash(baseUrl == null || baseUrl.isBlank() ? "https://api.resend.com" : baseUrl);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
         this.fromAddress = fromAddress == null ? "" : fromAddress.trim();
+        this.requestTimeout = requestTimeout == null ? REQUEST_TIMEOUT : requestTimeout;
     }
 
     @Override
     public MailSendResult send(MailMessage message) {
         if (message == null || message.to() == null || message.to().isBlank()) {
-            return new MailSendResult(false, "", "Recipient email is blank");
+            return new MailSendResult(false, "", "Recipient email is blank", false);
         }
         if (apiKey.isBlank() || fromAddress.isBlank()) {
             log.warn(
@@ -57,7 +71,7 @@ public class ResendMailSender implements MailSender {
                     message.orderId(),
                     message.templateCode(),
                     LogMockMailSender.maskEmail(message.to()));
-            return new MailSendResult(false, "", "Resend mail configuration incomplete");
+            return new MailSendResult(false, "", "Resend mail configuration incomplete", false);
         }
 
         String maskedTo = LogMockMailSender.maskEmail(message.to());
@@ -66,17 +80,21 @@ public class ResendMailSender implements MailSender {
             payload.put("from", fromAddress);
             payload.put("to", List.of(message.to().trim()));
             payload.put("subject", message.subject() == null ? "" : message.subject());
-            payload.put("text", message.body() == null ? "" : message.body());
+            String text = message.body() == null ? "" : message.body();
+            payload.put("text", text);
+            payload.put("html", "<p>" + escapeHtml(text).replace("\n", "<br>") + "</p>");
             String jsonBody = OBJECT_MAPPER.writeValueAsString(payload);
 
-            HttpRequest request = HttpRequest.newBuilder()
+            HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(baseUrl + "/emails"))
-                    .timeout(REQUEST_TIMEOUT)
+                    .timeout(requestTimeout)
                     .header("Authorization", "Bearer " + apiKey)
                     .header("Content-Type", "application/json")
-                    .header("Accept", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
-                    .build();
+                    .header("Accept", "application/json");
+            if (message.idempotencyKey() != null && !message.idempotencyKey().isBlank()) {
+                requestBuilder.header("Idempotency-Key", message.idempotencyKey().trim());
+            }
+            HttpRequest request = requestBuilder.POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8)).build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
@@ -92,7 +110,7 @@ public class ResendMailSender implements MailSender {
                 return new MailSendResult(true, messageId, "");
             }
 
-            String safeErr = extractSafeError(status, response.body());
+            String safeErr = extractSafeError(status, response.body(), apiKey);
             log.warn(
                     "[RESEND-MAIL] failed orderId={} template={} to={} status={} error={}",
                     message.orderId(),
@@ -100,7 +118,7 @@ public class ResendMailSender implements MailSender {
                     maskedTo,
                     status,
                     safeErr);
-            return new MailSendResult(false, "", safeErr);
+            return new MailSendResult(false, "", safeErr, status == 429 || status >= 500);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             log.warn(
@@ -108,7 +126,7 @@ public class ResendMailSender implements MailSender {
                     message.orderId(),
                     message.templateCode(),
                     maskedTo);
-            return new MailSendResult(false, "", "Resend request interrupted");
+            return new MailSendResult(false, "", "Resend request interrupted", true);
         } catch (IOException | RuntimeException ex) {
             log.warn(
                     "[RESEND-MAIL] error orderId={} template={} to={} type={}",
@@ -116,7 +134,7 @@ public class ResendMailSender implements MailSender {
                     message.templateCode(),
                     maskedTo,
                     ex.getClass().getSimpleName());
-            return new MailSendResult(false, "", "Resend request error: " + ex.getClass().getSimpleName());
+            return new MailSendResult(false, "", "Resend request error: " + ex.getClass().getSimpleName(), true);
         }
     }
 
@@ -132,7 +150,7 @@ public class ResendMailSender implements MailSender {
         }
     }
 
-    private static String extractSafeError(int status, String responseBody) {
+    private static String extractSafeError(int status, String responseBody, String secretKey) {
         String detail = "";
         if (responseBody != null && !responseBody.isBlank()) {
             try {
@@ -146,10 +164,11 @@ public class ResendMailSender implements MailSender {
                 detail = "";
             }
         }
-        if (detail.length() > 160) {
-            detail = detail.substring(0, 160);
+        String sanitizedDetail = redact(detail, secretKey);
+        if (sanitizedDetail.length() > 160) {
+            sanitizedDetail = sanitizedDetail.substring(0, 160);
         }
-        return detail.isBlank() ? "Resend HTTP " + status : "Resend HTTP " + status + " (" + detail + ")";
+        return sanitizedDetail.isBlank() ? "Resend HTTP " + status : "Resend HTTP " + status + " (" + sanitizedDetail + ")";
     }
 
     private static String trimTrailingSlash(String url) {
@@ -158,5 +177,26 @@ public class ResendMailSender implements MailSender {
             s = s.substring(0, s.length() - 1);
         }
         return s;
+    }
+
+    private static String escapeHtml(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
+    }
+
+    static String redact(String value) {
+        return redact(value, "");
+    }
+
+    static String redact(String value, String secretKey) {
+        if (value == null) {
+            return "";
+        }
+        String redacted = value;
+        if (secretKey != null && secretKey.length() >= 4) {
+            redacted = redacted.replace(secretKey, "***");
+        }
+        redacted = API_KEY.matcher(redacted).replaceAll("re_***");
+        return EMAIL.matcher(redacted).replaceAll(m -> m.group(1).substring(0, 1) + "***@" + m.group(2));
     }
 }

@@ -894,6 +894,46 @@ public class OrderService {
         return method.getProviderCode() == null ? "" : method.getProviderCode();
     }
 
+    public Optional<PaymentCreateResult> buildZPayCheckoutForm(String paymentNo) {
+        if (paymentNo == null || !paymentNo.trim().matches("^\\d{24}$")) {
+            return Optional.empty();
+        }
+        String trimmed = paymentNo.trim();
+        PaymentRecordEntity payment = paymentRecordMapper.selectOne(new LambdaQueryWrapper<PaymentRecordEntity>()
+                .eq(PaymentRecordEntity::getPaymentNo, trimmed)
+                .eq(PaymentRecordEntity::getChannelType, "AGGREGATE_PAY")
+                .eq(PaymentRecordEntity::getProviderCode, "ZPAY")
+                .eq(PaymentRecordEntity::getStatus, "PENDING")
+                .last("LIMIT 1"));
+        if (payment == null) {
+            return Optional.empty();
+        }
+        ShopOrderEntity order = shopOrderMapper.selectById(payment.getOrderId());
+        if (order == null
+                || !"PENDING_PAYMENT".equals(order.getOrderStatus())
+                || (order.getExpiredAt() != null && !order.getExpiredAt().isAfter(Instant.now()))) {
+            return Optional.empty();
+        }
+        ZPayGatewayAdapter zpay = paymentGatewayRegistry.zpay();
+        if ("MAPI".equalsIgnoreCase(zpay.config().checkoutMode())) {
+            return Optional.empty();
+        }
+        PaymentMethodEntity pm = paymentMethodMapper.selectById(payment.getPaymentMethodId());
+        String subChannel = pm == null ? "ALIPAY" : pm.getSubChannel();
+        String subject = order.getSpecNameSnapshot() == null || order.getSpecNameSnapshot().isBlank()
+                ? order.getOrderNo()
+                : order.getSpecNameSnapshot();
+        return Optional.of(zpay.createPayment(new PaymentRequest(
+                payment.getPaymentNo(),
+                payment.getAmount(),
+                subject,
+                subChannel,
+                callbackBaseUrl + "/api/callbacks/zpay",
+                callbackBaseUrl + "/api/callbacks/zpay/return",
+                order.getClientIp() == null || order.getClientIp().isBlank() ? "127.0.0.1" : order.getClientIp(),
+                order.getOrderNo())));
+    }
+
     private String resolvePayUrl(
             PaymentMethodEntity pm,
             String paymentNo,
@@ -918,6 +958,12 @@ public class OrderService {
                 callbackBaseUrl + "/api/callbacks/" + providerSlug + "/return",
                 clientIp == null || clientIp.isBlank() ? "127.0.0.1" : clientIp,
                 orderNo));
+        if ("ZPAY".equalsIgnoreCase(created.providerCode())
+                && "SUBMIT_POST".equalsIgnoreCase(created.checkoutMode())
+                && created.formFields() != null
+                && !created.formFields().isEmpty()) {
+            return callbackBaseUrl + "/api/shop/payments/" + paymentNo + "/checkout";
+        }
         return created.actionUrl();
     }
 

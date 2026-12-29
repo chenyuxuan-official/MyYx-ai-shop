@@ -13,12 +13,6 @@
     "name" : "Mock Payment Callbacks",
     "description" : "非生产模拟聚合支付回调与回跳中转"
   }, {
-    "name" : "Admin Catalog",
-    "description" : "管理端分类、品牌、规格、兑换指引与发货/支付方式管理（API v0.3 §6.2）"
-  }, {
-    "name" : "Admin Payments & Ops",
-    "description" : "管理端支付配置、查单、退款风控、文件、站点配置、统计与运维（API v0.3 §6.5 & §6.6）"
-  }, {
     "name" : "Shop Public Files",
     "description" : "顾客端公开静态图片读取（GAP-02）"
   }, {
@@ -28,20 +22,29 @@
     "name" : "Payment Callbacks",
     "description" : "第三方聚合支付回调与回跳中转"
   }, {
+    "name" : "Shop Site Config",
+    "description" : "顾客端站点轻量配置（GAP-03）"
+  }, {
+    "name" : "Admin Orders",
+    "description" : "管理端订单、待处理中心与人工代充工单处置（API v0.3 §6.4）"
+  }, {
+    "name" : "Admin Catalog",
+    "description" : "管理端分类、品牌、规格、兑换指引与发货/支付方式管理（API v0.3 §6.2）"
+  }, {
+    "name" : "Admin Payments & Ops",
+    "description" : "管理端支付配置、查单、退款风控、文件、站点配置、统计与运维（API v0.3 §6.5 & §6.6）"
+  }, {
     "name" : "Shop Catalog",
     "description" : "顾客端商品分类、商品详情与规格下单选项（GAP-04）"
+  }, {
+    "name" : "Shop Payments",
+    "description" : "聚合支付收银台安全中转"
   }, {
     "name" : "Admin Health",
     "description" : "管理端运行健康检查"
   }, {
-    "name" : "Shop Site Config",
-    "description" : "顾客端站点轻量配置（GAP-03）"
-  }, {
     "name" : "Admin Inventory",
     "description" : "管理端卡密库存池、批量导入去重、显密审计与作废（API v0.3 §6.3）"
-  }, {
-    "name" : "Admin Orders",
-    "description" : "管理端订单、待处理中心与人工代充工单处置（API v0.3 §6.4）"
   }, {
     "name" : "Admin Auth",
     "description" : "管理端登录、TOTP 校验与 MySQL 会话管理（API v0.3 §6.1）"
@@ -1954,6 +1957,33 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultProductBrandVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shop/payments/{paymentNo}/checkout" : {
+      "get" : {
+        "tags" : [ "Shop Payments" ],
+        "summary" : "ZPay SUBMIT_POST 自动提交收银台中转表单（no-store，严格 HTML 转义）",
+        "operationId" : "checkout",
+        "parameters" : [ {
+          "name" : "paymentNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/html" : {
+                "schema" : {
+                  "type" : "string"
                 }
               }
             }
