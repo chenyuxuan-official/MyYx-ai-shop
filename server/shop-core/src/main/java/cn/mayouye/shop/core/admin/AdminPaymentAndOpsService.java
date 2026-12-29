@@ -40,6 +40,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.InetAddress;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -335,7 +337,7 @@ public class AdminPaymentAndOpsService {
         Map<String, Object> existing = decryptConfigMap(pm.getConfigCiphertext());
         Map<String, Object> updated = new LinkedHashMap<>(existing);
         if (cmd.gatewayBaseUrl() != null && !cmd.gatewayBaseUrl().isBlank()) {
-            updated.put("gatewayBaseUrl", cmd.gatewayBaseUrl().trim());
+            updated.put("gatewayBaseUrl", validateGatewayBaseUrl(cmd.gatewayBaseUrl()));
         }
         if (cmd.pid() != null && !cmd.pid().isBlank()) {
             updated.put("pid", cmd.pid().trim());
@@ -1144,6 +1146,55 @@ public class AdminPaymentAndOpsService {
         } catch (Exception ex) {
             throw new IllegalStateException("SHA-256 failed", ex);
         }
+    }
+
+    private static String validateGatewayBaseUrl(String rawUrl) {
+        String trimmed = rawUrl.trim();
+        URI uri;
+        try {
+            uri = URI.create(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "网关域名格式非法");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "聚合支付网关仅允许 https:// 协议");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank() || uri.getUserInfo() != null) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "网关域名主机非法或禁止包含认证信息");
+        }
+        String lowerHost = host.toLowerCase();
+        if ("localhost".equals(lowerHost)
+                || lowerHost.endsWith(".localhost")
+                || lowerHost.endsWith(".local")
+                || lowerHost.endsWith(".internal")
+                || "0.0.0.0".equals(lowerHost)
+                || "::1".equals(lowerHost)
+                || lowerHost.startsWith("127.")
+                || lowerHost.startsWith("10.")
+                || lowerHost.startsWith("192.168.")
+                || lowerHost.startsWith("169.254.")
+                || lowerHost.matches("^172\\.(1[6-9]|2\\d|3[01])\\..*")
+                || lowerHost.matches("^100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\..*")) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "禁止配置本机、回环、内网或链路本地网关地址");
+        }
+        if (lowerHost.matches("^[0-9.]+$") || lowerHost.contains(":")) {
+            try {
+                InetAddress addr = InetAddress.getByName(lowerHost);
+                if (addr.isAnyLocalAddress()
+                        || addr.isLoopbackAddress()
+                        || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress()
+                        || addr.isMulticastAddress()) {
+                    throw new BusinessException(ErrorCode.INVALID_PARAM, "禁止配置内网或受限 IP 网关地址");
+                }
+            } catch (BusinessException be) {
+                throw be;
+            } catch (Exception ex) {
+                throw new BusinessException(ErrorCode.INVALID_PARAM, "网关 IP 格式非法");
+            }
+        }
+        return trimmed;
     }
 
     private static String maskSecret(String s) {

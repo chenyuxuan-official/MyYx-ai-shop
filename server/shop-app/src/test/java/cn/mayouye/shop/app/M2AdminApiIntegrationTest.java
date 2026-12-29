@@ -401,6 +401,23 @@ class M2AdminApiIntegrationTest {
                 .andExpect(jsonPath("$.data.gatewayKeyConfigured").value(true))
                 .andExpect(content().string(not(containsString("SUPER_SECRET_KEY_XYZ"))));
 
+        // SSRF 与非 HTTPS 网关地址拦截（P2 安全加固）
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"http://zpayz.cn\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"https://127.0.0.1:8080\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"https://169.254.169.254/latest\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10001));
+
         // 2. 自动发卡订单 -> 发卡显密 -> 退款高危拦截 (70004) -> 确认高危后二次确认完成退款
         var voucherOrder = orderService.create(
                 new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "refund@example.com", true),
