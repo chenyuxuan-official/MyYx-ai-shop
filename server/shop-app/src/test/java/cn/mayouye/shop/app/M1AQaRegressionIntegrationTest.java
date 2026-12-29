@@ -61,6 +61,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -128,6 +129,9 @@ class M1AQaRegressionIntegrationTest {
 
     @BeforeEach
     void resetAndSeed() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Prior outbox async tasks must drain before test reset");
         redisGuardService.setForceDegradedForTest(false);
         logMockMailSender.clearRecords();
 
@@ -233,6 +237,13 @@ class M1AQaRegressionIntegrationTest {
         voucherInventoryService.importVoucherCode(poolId1, "BATCH-QA", "QA-CODE-101", null);
         voucherInventoryService.importVoucherCode(poolId1, "BATCH-QA", "QA-CODE-102", null);
         voucherInventoryService.importVoucherCode(poolId2, "BATCH-QA", "QA-CODE-201", null);
+    }
+
+    @AfterEach
+    void awaitOutboxAsyncDrain() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Outbox async tasks must finish before leaving test");
     }
 
     @Test

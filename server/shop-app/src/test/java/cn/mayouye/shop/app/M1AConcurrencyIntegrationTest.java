@@ -64,6 +64,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -122,6 +123,9 @@ class M1AConcurrencyIntegrationTest {
 
     @BeforeEach
     void resetDatabaseAndSeedFixture() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Prior outbox async tasks must drain before test reset");
         redisGuardService.setForceDegradedForTest(false);
         logMockMailSender.clearRecords();
 
@@ -264,6 +268,13 @@ class M1AConcurrencyIntegrationTest {
         pool.setUpdatedAt(now);
         voucherPoolMapper.insert(pool);
         this.poolId = pool.getId();
+    }
+
+    @AfterEach
+    void awaitOutboxAsyncDrain() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Outbox async tasks must finish before leaving test");
     }
 
     /**
@@ -554,6 +565,9 @@ class M1AConcurrencyIntegrationTest {
         Long rolledBackTaskCount = outboxTaskMapper.selectCount(new LambdaQueryWrapper<OutboxTaskEntity>()
                 .eq(OutboxTaskEntity::getIdempotencyKey, rollbackKey));
         assertEquals(0L, rolledBackTaskCount, "Outbox task must roll back with enclosing transaction");
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(5, TimeUnit.SECONDS),
+                "Outbox async executor must stay idle after rollback");
         assertTrue(logMockMailSender.recentRedactedRecords().isEmpty(), "afterCommit must not fire on rollback");
 
         // Part B：正常支付确认提交 -> Outbox 载荷无明文卡密 -> 脱敏 Mock 发信仅发 1 次且日志严禁出现明文卡密

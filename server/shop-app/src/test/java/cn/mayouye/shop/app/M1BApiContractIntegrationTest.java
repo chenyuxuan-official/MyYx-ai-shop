@@ -12,6 +12,7 @@ import cn.mayouye.shop.core.order.OrderService;
 import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import cn.mayouye.shop.app.config.DemoSeed;
 import cn.mayouye.shop.infra.mail.LogMockMailSender;
+import cn.mayouye.shop.infra.outbox.OutboxDispatcher;
 import java.util.ArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -48,6 +49,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -91,6 +93,7 @@ class M1BApiContractIntegrationTest {
     @Autowired private OrderService orders;
     @Autowired private PaymentGatewayRegistry gateways;
     @Autowired private LogMockMailSender mail;
+    @Autowired private OutboxDispatcher outboxDispatcher;
 
     private Long brandId;
     private Long offSaleBrandId;
@@ -101,6 +104,9 @@ class M1BApiContractIntegrationTest {
 
     @BeforeEach
     void resetAndSeed() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Prior outbox async tasks must drain before test reset");
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
         for (String table : new String[] {
             "notification_record",
@@ -258,6 +264,13 @@ class M1BApiContractIntegrationTest {
 
         voucherInventoryService.importVoucherCode(poolId, "BATCH-M1B", "M1B-E2E-VOUCHER-001", null);
         voucherInventoryService.importVoucherCode(poolId, "BATCH-M1B", "M1B-E2E-VOUCHER-002", null);
+    }
+
+    @AfterEach
+    void awaitOutboxAsyncDrain() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Outbox async tasks must finish before leaving test");
     }
 
     @Test

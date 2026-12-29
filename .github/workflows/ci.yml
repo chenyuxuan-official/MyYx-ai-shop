@@ -7,34 +7,32 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    services:
-      mysql:
-        image: public.ecr.aws/docker/library/mysql:8.0
-        env:
-          MYSQL_ROOT_PASSWORD: ci_dummy_root_pw
-          MYSQL_DATABASE: mayou_shop_test
-          MYSQL_USER: shop_test
-          MYSQL_PASSWORD: ci_dummy_mysql_pw
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_dummy_root_pw --silent"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=12
-      redis:
-        image: public.ecr.aws/docker/library/redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd="redis-cli ping | grep -q PONG"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=12
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Provision Ephemeral MySQL 8 & Redis 7
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mysql-server redis-server
+          sudo systemctl start mysql redis-server
+          for i in $(seq 1 30); do
+            if sudo mysqladmin ping --silent; then
+              break
+            fi
+            sleep 1
+          done
+          sudo mysql -e "
+            CREATE DATABASE IF NOT EXISTS mayou_shop_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            CREATE USER IF NOT EXISTS 'shop_test'@'127.0.0.1' IDENTIFIED BY 'ci_dummy_mysql_pw';
+            CREATE USER IF NOT EXISTS 'shop_test'@'localhost' IDENTIFIED BY 'ci_dummy_mysql_pw';
+            GRANT ALL PRIVILEGES ON mayou_shop_test.* TO 'shop_test'@'127.0.0.1';
+            GRANT ALL PRIVILEGES ON mayou_shop_test.* TO 'shop_test'@'localhost';
+            FLUSH PRIVILEGES;
+          "
+          mysql -h 127.0.0.1 -u shop_test -pci_dummy_mysql_pw -e "SELECT VERSION();" mayou_shop_test
+          redis-cli -h 127.0.0.1 -p 6379 ping | grep -q PONG
 
       - uses: actions/setup-java@v6.3.0
         with:

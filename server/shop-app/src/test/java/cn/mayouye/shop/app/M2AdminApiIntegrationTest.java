@@ -30,6 +30,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,6 +75,9 @@ class M2AdminApiIntegrationTest {
 
     @BeforeEach
     void resetTables() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Prior outbox async tasks must drain before test reset");
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
         for (String table : new String[] {
             "audit_log",
@@ -111,6 +115,9 @@ class M2AdminApiIntegrationTest {
 
     @AfterEach
     void restoreSeedDefaults() {
+        assertTrue(
+                outboxDispatcher.awaitAsyncIdle(10, TimeUnit.SECONDS),
+                "Outbox async tasks must finish before leaving test");
         jdbcTemplate.update("UPDATE payment_method SET is_active = 0, config_ciphertext = '{}' WHERE channel_type = 'MANUAL_QR'");
         jdbcTemplate.update("UPDATE payment_method SET is_active = 1, config_ciphertext = '{}' WHERE provider_code = 'ZPAY'");
         jdbcTemplate.update("UPDATE site_setting SET setting_value = '深夜自助秒发卡密，支付后自动发送至收货邮箱' WHERE setting_key = 'announcement'");

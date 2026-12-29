@@ -42,6 +42,8 @@ public class OutboxDispatcher {
         t.setDaemon(true);
         return t;
     });
+    private final Object asyncIdleMonitor = new Object();
+    private int inFlightAsyncTasks = 0;
 
     public OutboxDispatcher(
             OutboxTaskMapper outboxTaskMapper,
@@ -63,17 +65,62 @@ public class OutboxDispatcher {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    asyncExecutor.submit(() -> {
-                        try {
-                            dispatchTaskById(taskId);
-                        } catch (Exception ex) {
-                            log.warn("Async outbox dispatch failed for taskId={}: {}", taskId, ex.getMessage());
-                        }
-                    });
+                    submitAsyncDispatch(taskId);
                 }
             });
         } else {
-            asyncExecutor.submit(() -> dispatchTaskById(taskId));
+            submitAsyncDispatch(taskId);
+        }
+    }
+
+    private void submitAsyncDispatch(Long taskId) {
+        synchronized (asyncIdleMonitor) {
+            inFlightAsyncTasks++;
+        }
+        try {
+            asyncExecutor.submit(() -> {
+                try {
+                    dispatchTaskById(taskId);
+                } catch (Exception ex) {
+                    log.warn("Async outbox dispatch failed for taskId={}: {}", taskId, ex.getMessage());
+                } finally {
+                    markAsyncTaskDone();
+                }
+            });
+        } catch (RuntimeException ex) {
+            markAsyncTaskDone();
+            throw ex;
+        }
+    }
+
+    private void markAsyncTaskDone() {
+        synchronized (asyncIdleMonitor) {
+            inFlightAsyncTasks--;
+            if (inFlightAsyncTasks == 0) {
+                asyncIdleMonitor.notifyAll();
+            }
+        }
+    }
+
+    /** 等待所有已提交的 afterCommit 异步投递任务执行完毕（供集成测试边界隔离使用）。 */
+    public boolean awaitAsyncIdle(long timeout, TimeUnit unit) {
+        long deadlineNanos = System.nanoTime() + Math.max(0L, unit.toNanos(timeout));
+        synchronized (asyncIdleMonitor) {
+            while (inFlightAsyncTasks > 0) {
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    return false;
+                }
+                long millis = remainingNanos / 1_000_000L;
+                int nanos = (int) (remainingNanos % 1_000_000L);
+                try {
+                    asyncIdleMonitor.wait(millis, nanos);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
