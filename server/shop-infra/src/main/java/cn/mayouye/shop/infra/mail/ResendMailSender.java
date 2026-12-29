@@ -127,14 +127,22 @@ public class ResendMailSender implements MailSender {
                     message.templateCode(),
                     maskedTo);
             return new MailSendResult(false, "", "Resend request interrupted", true);
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException ex) {
             log.warn(
-                    "[RESEND-MAIL] error orderId={} template={} to={} type={}",
+                    "[RESEND-MAIL] network error orderId={} template={} to={} type={}",
                     message.orderId(),
                     message.templateCode(),
                     maskedTo,
                     ex.getClass().getSimpleName());
             return new MailSendResult(false, "", "Resend request error: " + ex.getClass().getSimpleName(), true);
+        } catch (RuntimeException ex) {
+            log.warn(
+                    "[RESEND-MAIL] non-retryable runtime/config error orderId={} template={} to={} type={}",
+                    message.orderId(),
+                    message.templateCode(),
+                    maskedTo,
+                    ex.getClass().getSimpleName());
+            return new MailSendResult(false, "", "Resend config/runtime error: " + ex.getClass().getSimpleName(), false);
         }
     }
 

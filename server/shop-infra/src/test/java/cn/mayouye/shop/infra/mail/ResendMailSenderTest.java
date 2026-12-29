@@ -238,7 +238,16 @@ class ResendMailSenderTest {
         assertFalse(blankTo.retryable());
         assertEquals("Recipient email is blank", blankTo.errorMessage());
 
-        assertLogsContainNone("SECRET-VOUCHER", "buyer@example.com");
+        // 非法 baseUrl 等配置类 RuntimeException 必须归类为不可重试（避免 Outbox 无限退避重试）
+        ResendMailSender invalidUrlSender = new ResendMailSender(
+                "ht tp://invalid base url", "TEST_INVALID_URL_KEY", "noreply@mayouye.cn");
+        MailSender.MailSendResult badUrl = invalidUrlSender.send(new MailSender.MailMessage(
+                106L, "buyer@example.com", "ORDER_DELIVERED", "主题", "SECRET-VOUCHER"));
+        assertFalse(badUrl.success());
+        assertFalse(badUrl.retryable());
+        assertTrue(badUrl.errorMessage().contains("IllegalArgumentException"));
+
+        assertLogsContainNone("SECRET-VOUCHER", "TEST_INVALID_URL_KEY", "buyer@example.com");
     }
 
     private void assertLogsContainNone(String... forbiddenSecrets) {

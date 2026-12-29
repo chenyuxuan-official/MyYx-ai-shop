@@ -77,6 +77,52 @@ class ZPayGatewayAdapterTest {
     }
 
     @Test
+    void submitEndpointMockReceivesValidSignedFormAndHandlesTextHtmlErrorResponse() throws Exception {
+        AtomicReference<String> capturedMethod = new AtomicReference<>();
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        server = startServer("/submit.php", 200, 0,
+                "{\"code\":\"error\",\"msg\":\"通道维护中\"}",
+                capturedMethod, new AtomicReference<>(), capturedBody, new AtomicInteger());
+
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(TEST_CONFIG);
+        String paymentNo = ZPayGatewayAdapter.generatePaymentNo();
+        PaymentCreateResult form = adapter.createPayment(new PaymentRequest(
+                paymentNo,
+                new BigDecimal("0.01"),
+                "ChatGPT 0.01 Submit 测试",
+                "ALIPAY",
+                "https://shop.example.com/api/callbacks/zpay",
+                "https://shop.example.com/api/callbacks/zpay/return",
+                "127.0.0.1",
+                "ORD_SUBMIT_01"));
+
+        StringBuilder encoded = new StringBuilder();
+        for (Map.Entry<String, String> entry : form.formFields().entrySet()) {
+            if (!encoded.isEmpty()) {
+                encoded.append('&');
+            }
+            encoded.append(java.net.URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8))
+                    .append('=')
+                    .append(java.net.URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
+        }
+        var httpClient = HttpClient.newHttpClient();
+        var req = java.net.http.HttpRequest.newBuilder(
+                        java.net.URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/submit.php"))
+                .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(encoded.toString(), StandardCharsets.UTF_8))
+                .build();
+        var resp = httpClient.send(req, java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        assertEquals("POST", capturedMethod.get());
+        assertEquals("text/html; charset=utf-8", resp.headers().firstValue("Content-Type").orElse(""));
+        Map<String, String> posted = parseForm(capturedBody.get());
+        assertEquals(TEST_CONFIG.pid(), posted.get("pid"));
+        assertEquals(paymentNo, posted.get("out_trade_no"));
+        assertEquals("MD5", posted.get("sign_type"));
+        assertEquals(ZPayGatewayAdapter.sign(posted, TEST_CONFIG.key()), posted.get("sign"));
+        assertTrue(resp.body().contains("\"code\":\"error\""));
+    }
+
+    @Test
     void createPaymentMapiPostsSignedFormAndParsesPayUrl() throws Exception {
         AtomicReference<String> capturedMethod = new AtomicReference<>();
         AtomicReference<String> capturedBody = new AtomicReference<>();
@@ -280,6 +326,23 @@ class ZPayGatewayAdapterTest {
         assertFalse(refunded.paid());
         assertTrue(refunded.refunded());
         assertFalse(refunded.orderNotFound());
+
+        // 未知 status（如 status=3 或缺失）必须判为不可判定（querySucceeded=false, orderNotFound=false），禁止超时误关单
+        PaymentQuery unknownStatus = adapter.parseQueryResponse("202612280800001234567890", """
+                {"code":1,"msg":"ok","out_trade_no":"202612280800001234567890","pid":"20220715225121","status":3}
+                """);
+        assertFalse(unknownStatus.querySucceeded());
+        assertFalse(unknownStatus.paid());
+        assertFalse(unknownStatus.refunded());
+        assertFalse(unknownStatus.orderNotFound());
+        assertEquals("UNKNOWN_STATUS_3", unknownStatus.rawMessage());
+
+        PaymentQuery missingStatus = adapter.parseQueryResponse("202612280800001234567890", """
+                {"code":1,"msg":"ok","out_trade_no":"202612280800001234567890","pid":"20220715225121"}
+                """);
+        assertFalse(missingStatus.querySucceeded());
+        assertFalse(missingStatus.orderNotFound());
+        assertEquals("UNKNOWN_STATUS_EMPTY", missingStatus.rawMessage());
 
         // T-27 实测不存在订单返回 code=0 整数 + "订单编号不存在"，同时兼容字符串 "error"
         PaymentQuery errInt = adapter.parseQueryResponse(

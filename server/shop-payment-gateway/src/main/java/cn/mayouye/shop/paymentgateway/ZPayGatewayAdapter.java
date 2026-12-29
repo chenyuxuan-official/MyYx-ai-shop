@@ -278,7 +278,22 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                         expectedPaymentNo, null, false, false, null, null, "OUT_TRADE_NO_MISMATCH", false, false);
             }
 
-            String statusText = root.path("status").asText("0").trim();
+            JsonNode statusNode = root.path("status");
+            String statusText = (statusNode.isMissingNode() || statusNode.isNull())
+                    ? ""
+                    : statusNode.asText("").trim();
+            if (!"0".equals(statusText) && !"1".equals(statusText) && !"2".equals(statusText)) {
+                return new PaymentQuery(
+                        outTradeNo,
+                        null,
+                        false,
+                        false,
+                        null,
+                        null,
+                        "UNKNOWN_STATUS_" + (statusText.isBlank() ? "EMPTY" : statusText),
+                        false,
+                        false);
+            }
             boolean paid = "1".equals(statusText);
             boolean refunded = "2".equals(statusText);
             JsonNode tradeNoNode = root.path("trade_no");
