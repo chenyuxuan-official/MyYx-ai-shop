@@ -7,7 +7,7 @@ import type {
   ProductSpecSummaryVO,
   SpecOptionsVO,
 } from '@shop/api-types';
-import { ApiError, createOrder } from '../lib/api';
+import { ApiError, createOrder, sendCheckoutEmailCode } from '../lib/api';
 import {
   formatPrice,
   formatPriceDelta,
@@ -30,6 +30,70 @@ interface CheckoutPanelProps {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VERIFY_CODE_PATTERN = /^\d{6}$/;
+const COOLDOWN_STORAGE_KEY = 'mayou_checkout_email_cooldown_v1';
+const DEFAULT_COOLDOWN_SECONDS = 60;
+
+function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function readCooldownMap(): Record<string, number> {
+  try {
+    const raw = window.sessionStorage.getItem(COOLDOWN_STORAGE_KEY);
+    if (!raw) {
+      return {};
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') {
+      return {};
+    }
+    const now = Date.now();
+    const cleaned: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > now) {
+        cleaned[k] = v;
+      }
+    }
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+function getEmailCooldownRemaining(normalizedEmail: string): number {
+  if (!normalizedEmail) {
+    return 0;
+  }
+  const map = readCooldownMap();
+  const expireAt = map[normalizedEmail];
+  if (!expireAt) {
+    return 0;
+  }
+  return Math.max(0, Math.ceil((expireAt - Date.now()) / 1000));
+}
+
+function saveEmailCooldown(normalizedEmail: string, seconds: number): void {
+  if (!normalizedEmail || seconds <= 0) {
+    return;
+  }
+  try {
+    const map = readCooldownMap();
+    map[normalizedEmail] = Date.now() + seconds * 1000;
+    window.sessionStorage.setItem(COOLDOWN_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
+function parseRetrySeconds(message: string): number {
+  const match = message.match(/(\d+)\s*秒/);
+  if (!match) {
+    return DEFAULT_COOLDOWN_SECONDS;
+  }
+  const sec = Number.parseInt(match[1], 10);
+  return Number.isFinite(sec) && sec > 0 ? sec : DEFAULT_COOLDOWN_SECONDS;
+}
 
 export function CheckoutPanel({
   brand,
@@ -43,6 +107,11 @@ export function CheckoutPanel({
 }: CheckoutPanelProps) {
   const { navigate } = useRouter();
   const [email, setEmail] = useState<string>('');
+  const [emailVerifyCode, setEmailVerifyCode] = useState<string>('');
+  const [sendingCode, setSendingCode] = useState<boolean>(false);
+  const [sendCooldown, setSendCooldown] = useState<number>(0);
+  const [codeNotice, setCodeNotice] = useState<string | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const [customerFields, setCustomerFields] = useState<Record<string, string>>({});
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({});
   const [mustReadChecked, setMustReadChecked] = useState<boolean>(false);
@@ -53,6 +122,7 @@ export function CheckoutPanel({
 
   const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
   const mustReadBoxRef = useRef<HTMLDivElement | null>(null);
+  const normalizedEmailRef = useRef<string>('');
 
   const requiredFields = useMemo(
     () => selectedFulfillment?.requiredFields ?? [],
@@ -96,6 +166,102 @@ export function CheckoutPanel({
     setVisibleSecrets((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  // Keep per-email cooldown ticker aligned with sessionStorage deadline
+  useEffect(() => {
+    const normalized = normalizeEmail(email);
+    normalizedEmailRef.current = normalized;
+    const remaining = getEmailCooldownRemaining(normalized);
+    setSendCooldown(remaining);
+    if (remaining <= 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const next = getEmailCooldownRemaining(normalized);
+      setSendCooldown(next);
+      if (next <= 0) {
+        window.clearInterval(timer);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [email, sendCooldown > 0]);
+
+  const handleEmailChange = (nextRawEmail: string) => {
+    const prevNormalized = normalizeEmail(email);
+    const nextNormalized = normalizeEmail(nextRawEmail);
+    setEmail(nextRawEmail);
+    refreshIdempotencyKey();
+    setErrorMsg(null);
+    setCodeError(null);
+    if (nextNormalized !== prevNormalized) {
+      setEmailVerifyCode('');
+      setCodeNotice(null);
+      setSendCooldown(getEmailCooldownRemaining(nextNormalized));
+    }
+  };
+
+  const handleSendEmailCode = async () => {
+    if (sendingCode) {
+      return;
+    }
+    setCodeError(null);
+    setCodeNotice(null);
+    setErrorMsg(null);
+
+    const normalized = normalizeEmail(email);
+    if (!EMAIL_PATTERN.test(normalized)) {
+      setCodeError('请输入正确的收货邮箱地址后再获取验证码');
+      return;
+    }
+
+    const existingCooldown = getEmailCooldownRemaining(normalized);
+    if (existingCooldown > 0) {
+      setSendCooldown(existingCooldown);
+      setCodeError(`该邮箱验证码发送过于频繁，请 ${existingCooldown} 秒后重试`);
+      return;
+    }
+
+    setSendingCode(true);
+    try {
+      const res = await sendCheckoutEmailCode({ email: normalized });
+      const cooldownSec =
+        typeof res.cooldownSeconds === 'number' && res.cooldownSeconds > 0
+          ? res.cooldownSeconds
+          : DEFAULT_COOLDOWN_SECONDS;
+      const expiresMin = Math.max(
+        1,
+        Math.round(
+          (typeof res.expiresInSeconds === 'number' && res.expiresInSeconds > 0
+            ? res.expiresInSeconds
+            : 600) / 60,
+        ),
+      );
+      saveEmailCooldown(normalized, cooldownSec);
+      if (normalizedEmailRef.current === normalized) {
+        setSendCooldown(cooldownSec);
+        setCodeNotice(
+          `6 位验证码已发送至您的收货邮箱（${expiresMin} 分钟内有效，请留意收件箱及垃圾箱）。`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.httpStatus === 429 || err.code === 10002) {
+          const retrySec = parseRetrySeconds(err.message);
+          saveEmailCooldown(normalized, retrySec);
+          if (normalizedEmailRef.current === normalized) {
+            setSendCooldown(retrySec);
+            setCodeError(err.message);
+          }
+        } else if (normalizedEmailRef.current === normalized) {
+          setCodeError(err.message);
+        }
+      } else if (normalizedEmailRef.current === normalized) {
+        setCodeError('验证码发送失败，请稍后重试');
+      }
+    } finally {
+      setSendingCode(false);
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting || !spec?.id || !selectedFulfillment?.methodId || !selectedPayment?.paymentMethodId) {
@@ -103,11 +269,18 @@ export function CheckoutPanel({
     }
 
     setErrorMsg(null);
+    setCodeError(null);
     setTooManyUnpaid(false);
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = normalizeEmail(email);
     if (!EMAIL_PATTERN.test(normalizedEmail)) {
       setErrorMsg('请输入正确的收货邮箱地址，用于接收订单号与卡密备份');
+      return;
+    }
+
+    const cleanedVerifyCode = emailVerifyCode.trim();
+    if (!VERIFY_CODE_PATTERN.test(cleanedVerifyCode)) {
+      setErrorMsg('请输入邮箱中收到的 6 位数字验证码');
       return;
     }
 
@@ -146,6 +319,7 @@ export function CheckoutPanel({
       paymentMethodId: selectedPayment.paymentMethodId,
       quantity: 1,
       email: normalizedEmail,
+      emailVerifyCode: cleanedVerifyCode,
       mustReadAck: options?.mustReadAck ? mustReadChecked : true,
       ...(Object.keys(cleanedFields).length > 0 ? { customerFields: cleanedFields } : {}),
     };
@@ -266,31 +440,82 @@ export function CheckoutPanel({
           </div>
         ) : null}
 
-        {/* Single Receiver Email (v0.3: no second email, no lookup password) */}
+        {/* Single Receiver Email + 60s Cooldown Send Code (v0.3.2) */}
         <div className="store-field">
           <label htmlFor="buyer-email" className="store-label">
             <span>
               收货邮箱<span className="store-required-star">*</span>
             </span>
           </label>
+          <div className="store-inline-row">
+            <input
+              id="buyer-email"
+              type="email"
+              autoComplete="email"
+              className="store-input"
+              placeholder="例如：name@example.com"
+              value={email}
+              onChange={(e) => handleEmailChange(e.target.value)}
+              required
+            />
+            <button
+              type="button"
+              className="store-btn store-btn--soft"
+              style={{ whiteSpace: 'nowrap' }}
+              disabled={sendingCode || sendCooldown > 0}
+              onClick={() => void handleSendEmailCode()}
+            >
+              {sendingCode
+                ? '发送中...'
+                : sendCooldown > 0
+                  ? `${sendCooldown}s 后重发`
+                  : '获取验证码'}
+            </button>
+          </div>
+          <p className="store-field-hint">
+            免注册直买：付款后自动发货，并将订单号与发货内容同步备份至该邮箱。
+          </p>
+        </div>
+
+        {/* 6-digit Email Verification Code (v0.3.2) */}
+        <div className="store-field">
+          <label htmlFor="buyer-email-code" className="store-label">
+            <span>
+              6 位邮箱验证码<span className="store-required-star">*</span>
+            </span>
+          </label>
           <input
-            id="buyer-email"
-            type="email"
-            autoComplete="email"
+            id="buyer-email-code"
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            autoComplete="one-time-code"
             className="store-input"
-            placeholder="例如：name@example.com"
-            value={email}
+            placeholder="请输入 6 位数字验证码"
+            value={emailVerifyCode}
             onChange={(e) => {
-              setEmail(e.target.value);
+              setEmailVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
               refreshIdempotencyKey();
               setErrorMsg(null);
             }}
             required
           />
           <p className="store-field-hint">
-            免注册直买：付款后自动发货，并将订单号与发货内容同步备份至该邮箱。
+            验证码 10 分钟内有效，同一邮箱每分钟限发 1 次。
           </p>
         </div>
+
+        {codeNotice ? (
+          <div className="store-alert store-alert--ok" role="status">
+            {codeNotice}
+          </div>
+        ) : null}
+
+        {codeError ? (
+          <div className="store-alert store-alert--danger" role="alert">
+            {codeError}
+          </div>
+        ) : null}
 
         {/* Dynamic requiredFields for MANUAL fulfillment */}
         {requiredFields.length > 0 ? (

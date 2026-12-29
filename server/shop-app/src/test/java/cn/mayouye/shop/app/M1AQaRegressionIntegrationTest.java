@@ -249,6 +249,7 @@ class M1AQaRegressionIntegrationTest {
     @Test
     void p0_idempotencyKeyMismatchAndPaidReplayReturns409WithoutIssuingCredentials() throws Exception {
         String idemKey = "idem-p0-" + UUID.randomUUID();
+        String victimCode = seedCheckoutCode("victim@example.com");
         String originalBody = """
                 {
                   "specId": "%d",
@@ -256,9 +257,10 @@ class M1AQaRegressionIntegrationTest {
                   "paymentMethodId": "%d",
                   "quantity": 1,
                   "email": "victim@example.com",
+                  "emailVerifyCode": "%s",
                   "mustReadAck": true
                 }
-                """.formatted(specId1, voucherMethodId, zpayPaymentMethodId);
+                """.formatted(specId1, voucherMethodId, zpayPaymentMethodId, victimCode);
 
         // 1. 原始下单成功签发 Cookie 与 Token
         mockMvc.perform(post("/api/shop/orders")
@@ -289,9 +291,10 @@ class M1AQaRegressionIntegrationTest {
                   "paymentMethodId": "%d",
                   "quantity": 1,
                   "email": "victim@example.com",
+                  "emailVerifyCode": "%s",
                   "mustReadAck": true
                 }
-                """.formatted(specId2, voucherMethodId, zpayPaymentMethodId);
+                """.formatted(specId2, voucherMethodId, zpayPaymentMethodId, victimCode);
         mockMvc.perform(post("/api/shop/orders")
                         .header("Idempotency-Key", idemKey)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -320,6 +323,8 @@ class M1AQaRegressionIntegrationTest {
 
         // 5. 并发异参同幂等键竞态（DuplicateKeyException 回查路径）：异参方必须收到 IDEMPOTENCY_CONFLICT
         String raceKey = "idem-p0-race-" + UUID.randomUUID();
+        String aliceCode = seedCheckoutCode("alice-race@example.com");
+        String bobCode = seedCheckoutCode("bob-race@example.com");
         int threads = 8;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch ready = new CountDownLatch(threads);
@@ -330,6 +335,7 @@ class M1AQaRegressionIntegrationTest {
         try {
             for (int i = 0; i < threads; i++) {
                 final String email = (i % 2 == 0) ? "alice-race@example.com" : "bob-race@example.com";
+                final String verifyCode = (i % 2 == 0) ? aliceCode : bobCode;
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     try {
@@ -341,7 +347,9 @@ class M1AQaRegressionIntegrationTest {
                                         String.valueOf(zpayPaymentMethodId),
                                         1,
                                         email,
-                                        true),
+                                        true,
+                                        Map.of(),
+                                        verifyCode),
                                 raceKey);
                         successCount.incrementAndGet();
                     } catch (BusinessException ex) {
@@ -490,7 +498,9 @@ class M1AQaRegressionIntegrationTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "lease-test@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        seedCheckoutCode("lease-test@example.com")),
                 "idem-lease-" + UUID.randomUUID());
         ShopOrderEntity order = shopOrderMapper.selectOne(new LambdaQueryWrapper<ShopOrderEntity>()
                 .eq(ShopOrderEntity::getOrderNo, created.orderNo()));
@@ -537,7 +547,9 @@ class M1AQaRegressionIntegrationTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "amt1@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        seedCheckoutCode("amt1@example.com")),
                 "idem-amt-forged-" + UUID.randomUUID());
         Map<String, String> forged = new LinkedHashMap<>();
         forged.put("pid", zPayConfig.pid());
@@ -591,7 +603,9 @@ class M1AQaRegressionIntegrationTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "amt2@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        seedCheckoutCode("amt2@example.com")),
                 "idem-amt-sync-" + UUID.randomUUID());
         String p2 = order2.payment().paymentNo();
         paymentGatewayRegistry.mock().markPaid(p2, "MOCK-WRONG-AMT", new BigDecimal("0.01"));
@@ -620,7 +634,9 @@ class M1AQaRegressionIntegrationTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "rollback-real@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        seedCheckoutCode("rollback-real@example.com")),
                 "idem-real-rb-" + UUID.randomUUID());
         long availBefore = voucherCodeMapper.countAvailableByPoolId(poolId1);
 
@@ -730,5 +746,13 @@ class M1AQaRegressionIntegrationTest {
         pool.setUpdatedAt(now);
         voucherPoolMapper.insert(pool);
         return pool;
+    }
+
+    private String seedCheckoutCode(String email) {
+        String hash = orderService.checkoutEmailHash(email);
+        redisGuardService.clearCheckoutAllForTest(hash, null);
+        String code = String.format("%06d", Math.abs(UUID.randomUUID().hashCode()) % 1_000_000);
+        redisGuardService.storeCheckoutCode(hash, code, Duration.ofMinutes(10));
+        return code;
     }
 }

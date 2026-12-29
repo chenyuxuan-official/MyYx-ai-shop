@@ -7,6 +7,7 @@ import cn.mayouye.shop.core.order.OrderService;
 import cn.mayouye.shop.core.order.OrderTokenService;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -61,6 +62,7 @@ public class OrderController {
             @NotBlank String paymentMethodId,
             @NotNull @Positive Integer quantity,
             @NotBlank @Email String email,
+            @NotBlank @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String emailVerifyCode,
             boolean mustReadAck,
             Map<String, String> customerFields) {}
 
@@ -83,7 +85,8 @@ public class OrderController {
                         body.quantity(),
                         body.email(),
                         body.mustReadAck(),
-                        body.customerFields() == null ? Map.of() : body.customerFields()),
+                        body.customerFields() == null ? Map.of() : body.customerFields(),
+                        body.emailVerifyCode()),
                 key,
                 resolveClientIp(request));
         issueOrderCookie(request, response, List.of(result.orderNo()));
@@ -129,6 +132,18 @@ public class OrderController {
         }
         return ApiResult.ok(orders.recentByOrderNos(orderNos), TraceIdFilter.currentTraceId());
     }
+
+    @Operation(summary = "发送下单邮箱 6 位一次性验证码（60s 冷却）")
+    @PostMapping("/email-code/send")
+    public ApiResult<OrderService.CheckoutEmailCodeResponse> sendCheckoutEmailCode(
+            @Valid @RequestBody CheckoutEmailCodeBody body, HttpServletRequest request) {
+        return ApiResult.ok(
+                orders.sendCheckoutEmailCode(body.email(), resolveClientIp(request)),
+                TraceIdFilter.currentTraceId());
+    }
+
+    public record CheckoutEmailCodeBody(
+            @NotBlank @Email @Schema(requiredMode = Schema.RequiredMode.REQUIRED) String email) {}
 
     @Operation(summary = "发送跨设备订单找回 6 位一次性邮箱验证码（60s 冷却）")
     @PostMapping("/recovery/send-code")

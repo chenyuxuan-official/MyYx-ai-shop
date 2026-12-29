@@ -12,6 +12,7 @@ import cn.mayouye.shop.core.order.OrderService;
 import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import cn.mayouye.shop.app.config.DemoSeed;
 import cn.mayouye.shop.infra.mail.LogMockMailSender;
+import cn.mayouye.shop.infra.redis.RedisGuardService;
 import cn.mayouye.shop.infra.outbox.OutboxDispatcher;
 import java.util.ArrayList;
 import java.util.concurrent.CyclicBarrier;
@@ -94,6 +95,7 @@ class M1BApiContractIntegrationTest {
     @Autowired private PaymentGatewayRegistry gateways;
     @Autowired private LogMockMailSender mail;
     @Autowired private OutboxDispatcher outboxDispatcher;
+    @Autowired private RedisGuardService redisGuardService;
 
     private Long brandId;
     private Long offSaleBrandId;
@@ -369,6 +371,18 @@ class M1BApiContractIntegrationTest {
 
     @Test
     void guestDirectPayEndToEndClosedLoopWithHttpOnlyCookieAndMockPayment() throws Exception {
+        String e2eEmail = "e2e-buyer@example.com";
+        redisGuardService.clearCheckoutAllForTest(orders.checkoutEmailHash(e2eEmail), orders.checkoutIpHash("127.0.0.1"));
+        mockMvc.perform(post("/api/shop/orders/email-code/send")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + e2eEmail + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.cooldownSeconds").value(60))
+                .andExpect(jsonPath("$.data.expiresInSeconds").value(600));
+        String e2eVerifyCode = redisGuardService.getCheckoutCode(orders.checkoutEmailHash(e2eEmail));
+        assertNotNull(e2eVerifyCode);
+
         String createJson = """
                 {
                   "specId": "%d",
@@ -376,10 +390,11 @@ class M1BApiContractIntegrationTest {
                   "paymentMethodId": "%d",
                   "quantity": 1,
                   "email": "e2e-buyer@example.com",
+                  "emailVerifyCode": "%s",
                   "mustReadAck": true,
                   "customerFields": {}
                 }
-                """.formatted(specId, voucherMethodId, mockPaymentMethodId);
+                """.formatted(specId, voucherMethodId, mockPaymentMethodId, e2eVerifyCode);
 
         // 1. 极简下单 -> 201 + HttpOnly SameSite=Lax Cookie + orderAccessToken
         MvcResult createRes = mockMvc.perform(post("/api/shop/orders")
@@ -498,8 +513,13 @@ class M1BApiContractIntegrationTest {
     }
 
     private OrderService.CreateRequest requestBody() {
+        String email = "cookie@example.com";
+        String hash = orders.checkoutEmailHash(email);
+        redisGuardService.clearCheckoutAllForTest(hash, null);
+        String code = String.format("%06d", Math.abs(UUID.randomUUID().hashCode()) % 1_000_000);
+        redisGuardService.storeCheckoutCode(hash, code, java.time.Duration.ofMinutes(10));
         return new OrderService.CreateRequest(specId.toString(), voucherMethodId.toString(),
-                mockPaymentMethodId.toString(), 1, "cookie@example.com", true);
+                mockPaymentMethodId.toString(), 1, email, true, java.util.Map.of(), code);
     }
 
     private OrderService.CreateResponse create() {

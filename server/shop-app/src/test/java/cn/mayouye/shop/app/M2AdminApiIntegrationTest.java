@@ -11,6 +11,7 @@ import cn.mayouye.shop.core.payment.PaymentConfirmService;
 import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import cn.mayouye.shop.core.site.SiteConfigService;
 import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
+import cn.mayouye.shop.infra.redis.RedisGuardService;
 import cn.mayouye.shop.infra.outbox.OutboxDispatcher;
 import cn.mayouye.shop.infra.persistence.entity.ManualWorkOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
@@ -29,6 +30,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Map;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -74,6 +76,7 @@ class M2AdminApiIntegrationTest {
     @Autowired private AesGcmCryptoService aesGcmCryptoService;
     @Autowired private SiteConfigService siteConfigService;
     @Autowired private PaymentGatewayRegistry paymentGatewayRegistry;
+    @Autowired private RedisGuardService redisGuardService;
 
     @BeforeEach
     void resetTables() {
@@ -343,7 +346,7 @@ class M2AdminApiIntegrationTest {
         // 6. 模拟超卖缺货订单后，补货自动唤醒发卡
         // 先清空可用卡密使订单进入 OUT_OF_STOCK
         var order1 = orderService.create(
-                new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "oos@example.com", true),
+                new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "oos@example.com", true, Map.of(), seedCheckoutCode("oos@example.com")),
                 "idem-oos-" + UUID.randomUUID());
         jdbcTemplate.update("UPDATE voucher_code SET status='INVALID', invalidated_at=UTC_TIMESTAMP(3) WHERE pool_id=? AND status='AVAILABLE'", Long.valueOf(poolId));
 
@@ -467,7 +470,7 @@ class M2AdminApiIntegrationTest {
 
         // 2. 自动发卡订单 -> 发卡显密 -> 退款高危拦截 (70004) -> 确认高危后二次确认完成退款
         var voucherOrder = orderService.create(
-                new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "refund@example.com", true),
+                new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "refund@example.com", true, Map.of(), seedCheckoutCode("refund@example.com")),
                 "idem-rfd-" + UUID.randomUUID());
         var confirmRes = paymentConfirmService.confirm(voucherOrder.payment().paymentNo(), new BigDecimal("199.00"), "TRD-RFD-1", "CALLBACK");
         assertEquals(PaymentConfirmService.ConfirmOutcome.DELIVERED, confirmRes.outcome());
@@ -509,7 +512,7 @@ class M2AdminApiIntegrationTest {
 
         // 3. 人工代充工单：publicFields 默认返回、secret 显密审计、接单、完成、擦除敏感资料
         var manualOrder = orderService.create(
-                new OrderService.CreateRequest(specId, manualMethodId, String.valueOf(manualQr.getId()), 1, "manual@example.com", true),
+                new OrderService.CreateRequest(specId, manualMethodId, String.valueOf(manualQr.getId()), 1, "manual@example.com", true, Map.of(), seedCheckoutCode("manual@example.com")),
                 "idem-man-" + UUID.randomUUID());
         mockMvc.perform(post("/api/admin/orders/" + manualOrder.orderNo() + "/confirm-payment").cookie(adminCookie)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -681,7 +684,7 @@ class M2AdminApiIntegrationTest {
                 .andExpect(status().isOk());
 
         var paidOrder = orderService.create(
-                new OrderService.CreateRequest(specHealthy, voucherMethodId, String.valueOf(zpay.getId()), 1, "trend@example.com", true),
+                new OrderService.CreateRequest(specHealthy, voucherMethodId, String.valueOf(zpay.getId()), 1, "trend@example.com", true, Map.of(), seedCheckoutCode("trend@example.com")),
                 "idem-trend-" + UUID.randomUUID());
         paymentConfirmService.confirm(paidOrder.payment().paymentNo(), new BigDecimal("89.00"), "TRD-TREND-1", "CALLBACK");
 
@@ -756,23 +759,26 @@ class M2AdminApiIntegrationTest {
         mockMvc.perform(post("/api/admin/specs/" + specId + "/publish").cookie(adminCookie))
                 .andExpect(status().isOk());
 
-        // 1. 缺少必填人工字段应拦截 400
+        // 1. 缺少必填人工字段应拦截 400（且不得误消费已下发验证码）
+        String manualBuyerCode = seedCheckoutCode("buyer@example.com");
         mockMvc.perform(post("/api/shop/orders")
                         .header("Idempotency-Key", "idem-missing-" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"specId\":\"" + specId + "\",\"fulfillmentMethodId\":\"" + manualMethodId
                                 + "\",\"paymentMethodId\":\"" + zpay.getId()
-                                + "\",\"quantity\":1,\"email\":\"buyer@example.com\",\"mustReadAck\":true,\"customerFields\":{\"account\":\"account@example.com\"}}"))
+                                + "\",\"quantity\":1,\"email\":\"buyer@example.com\",\"emailVerifyCode\":\"" + manualBuyerCode
+                                + "\",\"mustReadAck\":true,\"customerFields\":{\"account\":\"account@example.com\"}}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10001));
 
-        // 2. 携带公开字段 + 敏感字段下单，未付款前不得出现在活跃人工工单列表中
+        // 2. 携带公开字段 + 敏感字段下单（复用同一未被误消费的验证码），未付款前不得出现在活跃人工工单列表中
         MvcResult createRes = mockMvc.perform(post("/api/shop/orders")
                         .header("Idempotency-Key", "idem-manual-" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"specId\":\"" + specId + "\",\"fulfillmentMethodId\":\"" + manualMethodId
                                 + "\",\"paymentMethodId\":\"" + zpay.getId()
-                                + "\",\"quantity\":1,\"email\":\"buyer@example.com\",\"mustReadAck\":true,\"customerFields\":{\"account\":\"account@example.com\",\"password\":\"TopSecret#2026\"}}"))
+                                + "\",\"quantity\":1,\"email\":\"buyer@example.com\",\"emailVerifyCode\":\"" + manualBuyerCode
+                                + "\",\"mustReadAck\":true,\"customerFields\":{\"account\":\"account@example.com\",\"password\":\"TopSecret#2026\"}}"))
                 .andExpect(status().isCreated())
                 .andReturn();
         JsonNode createdData = MAPPER.readTree(createRes.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data");
@@ -901,5 +907,13 @@ class M2AdminApiIntegrationTest {
     private static String readDataId(MvcResult result) throws Exception {
         JsonNode root = MAPPER.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
         return root.path("data").path("id").asText();
+    }
+
+    private String seedCheckoutCode(String email) {
+        String hash = orderService.checkoutEmailHash(email);
+        redisGuardService.clearCheckoutAllForTest(hash, null);
+        String code = String.format("%06d", Math.abs(UUID.randomUUID().hashCode()) % 1_000_000);
+        redisGuardService.storeCheckoutCode(hash, code, java.time.Duration.ofMinutes(10));
+        return code;
     }
 }

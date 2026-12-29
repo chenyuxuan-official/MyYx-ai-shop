@@ -1,4 +1,5 @@
 import type {
+  ApiResultCheckoutEmailCodeResponse,
   ApiResultListCategoryVO,
   ApiResultListProductBrandVO,
   ApiResultMockCompleteVO,
@@ -12,6 +13,8 @@ import type {
   ApiResultSpecOptionsVO,
   ApiResultVoid,
   CategoryVO,
+  CheckoutEmailCodeBody,
+  CheckoutEmailCodeResponse,
   MockCompleteBody,
   MockCompleteVO,
   OrderCreateBody,
@@ -63,9 +66,9 @@ const FRIENDLY_ERROR_MAP: Record<number, string> = {
 const JARGON_PATTERN = /cookie|redis|api|adr|outbox|sql|mysql|token|exception|trace|http|stack|json|null|undefined|field|voucher_viewed_at|mustReadAck|Idempotency/i;
 
 export function toFriendlyMessage(code: number, rawMessage?: string, httpStatus?: number): string {
-  if (httpStatus === 429) {
-    if (rawMessage && !JARGON_PATTERN.test(rawMessage)) {
-      return rawMessage;
+  if (httpStatus === 429 || code === 10002) {
+    if (rawMessage && rawMessage.trim().length > 0 && !JARGON_PATTERN.test(rawMessage)) {
+      return rawMessage.trim();
     }
     return '操作过于频繁或验证次数已达上限，请稍后再试';
   }
@@ -180,6 +183,19 @@ export async function getSpecOptions(specId: string): Promise<SpecOptionsVO> {
     throw new ApiError('暂无可用购买选项', 404, 30002);
   }
   return res.data;
+}
+
+export async function sendCheckoutEmailCode(
+  body: CheckoutEmailCodeBody,
+): Promise<CheckoutEmailCodeResponse> {
+  const res = await requestEnvelope<ApiResultCheckoutEmailCodeResponse>(
+    '/api/shop/orders/email-code/send',
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
+  return res.data ?? { cooldownSeconds: 60, expiresInSeconds: 600 };
 }
 
 export async function createOrder(

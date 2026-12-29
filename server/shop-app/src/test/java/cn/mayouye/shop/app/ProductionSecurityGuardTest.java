@@ -3,6 +3,8 @@ package cn.mayouye.shop.app;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import cn.mayouye.shop.app.config.ProductionSecurityGuard;
+import cn.mayouye.shop.infra.mail.LogMockMailSender;
+import cn.mayouye.shop.infra.mail.ResendMailSender;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -73,6 +75,18 @@ class ProductionSecurityGuardTest {
         assertFails("shop.mail.resend.from=noreply@example.com");
         assertFails("shop.mail.resend.from=Shop <noreply@example.org>");
         assertPasses("shop.mail.resend.from=麻油夜宵AI小铺 <noreply@mayouye.cn>");
+    }
+
+    @Test
+    void resendProviderStartsWithResendSenderAndWithoutMockSender() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(ProductionSecurityGuard.class, ResendMailSender.class, LogMockMailSender.class)
+                .withPropertyValues(baseProperties())
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(ResendMailSender.class);
+                    assertThat(ctx).doesNotHaveBean(LogMockMailSender.class);
+                });
     }
 
     @Test

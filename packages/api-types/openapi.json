@@ -752,6 +752,35 @@
         }
       }
     },
+    "/api/shop/orders/email-code/send" : {
+      "post" : {
+        "tags" : [ "Shop Orders" ],
+        "summary" : "发送下单邮箱 6 位一次性验证码（60s 冷却）",
+        "operationId" : "sendCheckoutEmailCode",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CheckoutEmailCodeBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultCheckoutEmailCodeResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/callbacks/zpay" : {
       "get" : {
         "tags" : [ "Payment Callbacks" ],
@@ -3610,6 +3639,10 @@
             "type" : "string",
             "minLength" : 1
           },
+          "emailVerifyCode" : {
+            "type" : "string",
+            "minLength" : 1
+          },
           "mustReadAck" : {
             "type" : "boolean"
           },
@@ -3620,7 +3653,7 @@
             }
           }
         },
-        "required" : [ "quantity" ]
+        "required" : [ "emailVerifyCode", "quantity" ]
       },
       "ApiResultCreateResponse" : {
         "type" : "object",
@@ -3883,6 +3916,51 @@
           "timestamp" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "CheckoutEmailCodeBody" : {
+        "type" : "object",
+        "properties" : {
+          "email" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        },
+        "required" : [ "email" ]
+      },
+      "ApiResultCheckoutEmailCodeResponse" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/CheckoutEmailCodeResponse"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "CheckoutEmailCodeResponse" : {
+        "type" : "object",
+        "properties" : {
+          "cooldownSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "expiresInSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },

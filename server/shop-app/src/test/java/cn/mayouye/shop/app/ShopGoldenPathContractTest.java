@@ -27,6 +27,7 @@ import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecPaymentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
+import cn.mayouye.shop.infra.redis.RedisGuardService;
 import cn.mayouye.shop.paymentgateway.ZPayConfig;
 import cn.mayouye.shop.paymentgateway.ZPayGatewayAdapter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -74,6 +75,9 @@ class ShopGoldenPathContractTest {
 
     @Autowired
     private PaymentGatewayRegistry paymentGatewayRegistry;
+
+    @Autowired
+    private RedisGuardService redisGuardService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
@@ -282,7 +286,9 @@ class ShopGoldenPathContractTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "buyer@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        seedCheckoutCode("buyer@example.com")),
                 "idem-contract-" + UUID.randomUUID());
 
         String paymentNo = created.payment().paymentNo();
@@ -375,7 +381,9 @@ class ShopGoldenPathContractTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "return-untrusted@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        seedCheckoutCode("return-untrusted@example.com")),
                 "idem-return-untrusted-" + UUID.randomUUID());
         mockMvc.perform(get("/api/callbacks/zpay/return")
                         .param("out_trade_no", unpaid.payment().paymentNo())
@@ -459,6 +467,7 @@ class ShopGoldenPathContractTest {
                 .andExpect(jsonPath("$.paths['/api/shop/specs/{specId}/options'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/files/{fileKey}'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/orders'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/shop/orders/email-code/send'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/orders/{orderNo}'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/orders/{orderNo}/payment-status'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/orders/{orderNo}/delivery/reveal'].post").exists())
@@ -479,6 +488,8 @@ class ShopGoldenPathContractTest {
                 .andExpect(jsonPath("$.paths['/api/callbacks/zpay'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/callbacks/zpay/return'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/payments/{paymentNo}/checkout'].get").exists())
+                .andExpect(jsonPath("$.components.schemas.CreateBody.required", hasItem("emailVerifyCode")))
+                .andExpect(jsonPath("$.components.schemas.CheckoutEmailCodeBody.required", hasItem("email")))
                 .andReturn();
 
         String rawJson = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
@@ -492,5 +503,13 @@ class ShopGoldenPathContractTest {
             Files.writeString(target, formatted, StandardCharsets.UTF_8);
         }
         assertTrue(tree.path("components").path("schemas").size() > 0, "OpenAPI schemas must be generated");
+    }
+
+    private String seedCheckoutCode(String email) {
+        String hash = orderService.checkoutEmailHash(email);
+        redisGuardService.clearCheckoutAllForTest(hash, null);
+        String code = String.format("%06d", Math.abs(UUID.randomUUID().hashCode()) % 1_000_000);
+        redisGuardService.storeCheckoutCode(hash, code, java.time.Duration.ofMinutes(10));
+        return code;
     }
 }

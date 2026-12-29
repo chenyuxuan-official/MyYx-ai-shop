@@ -277,6 +277,14 @@ class M1AConcurrencyIntegrationTest {
                 "Outbox async tasks must finish before leaving test");
     }
 
+    private String seedCheckoutCode(String email) {
+        String hash = orderService.checkoutEmailHash(email);
+        redisGuardService.clearCheckoutAllForTest(hash, null);
+        String code = String.format("%06d", Math.abs(UUID.randomUUID().hashCode()) % 1_000_000);
+        redisGuardService.storeCheckoutCode(hash, code, java.time.Duration.ofMinutes(10));
+        return code;
+    }
+
     /**
      * 场景 ①：仅剩 1 张卡密时，10 笔已创建订单多线程并发支付确认，严防超发（FOR UPDATE SKIP LOCKED），
      * 必须恰好 1 笔 DELIVERED、9 笔 OUT_OF_STOCK + needs_attention=1，且卡密密文可正常解密。
@@ -292,14 +300,18 @@ class M1AConcurrencyIntegrationTest {
         int concurrency = 10;
         List<OrderService.CreateResponse> createdOrders = new ArrayList<>();
         for (int i = 0; i < concurrency; i++) {
+            String buyerEmail = "buyer" + i + "@example.com";
+            String verifyCode = seedCheckoutCode(buyerEmail);
             createdOrders.add(orderService.create(
                     new OrderService.CreateRequest(
                             String.valueOf(specId),
                             String.valueOf(voucherMethodId),
                             String.valueOf(zpayPaymentMethodId),
                             1,
-                            "buyer" + i + "@example.com",
-                            true),
+                            buyerEmail,
+                            true,
+                            Map.of(),
+                            verifyCode),
                     "idem-oversell-" + i + "-" + UUID.randomUUID()));
         }
 
@@ -379,6 +391,7 @@ class M1AConcurrencyIntegrationTest {
             voucherInventoryService.importVoucherCode(poolId, "BATCH-DUP", "DUP-TEST-VOUCHER-00" + i, null);
         }
 
+        String dupVerifyCode = seedCheckoutCode("dup-buyer@example.com");
         OrderService.CreateResponse created = orderService.create(
                 new OrderService.CreateRequest(
                         String.valueOf(specId),
@@ -386,7 +399,9 @@ class M1AConcurrencyIntegrationTest {
                         String.valueOf(zpayPaymentMethodId),
                         1,
                         "dup-buyer@example.com",
-                        true),
+                        true,
+                        Map.of(),
+                        dupVerifyCode),
                 "idem-dup-cb-" + UUID.randomUUID());
 
         Map<String, String> params = new LinkedHashMap<>();
@@ -474,6 +489,7 @@ class M1AConcurrencyIntegrationTest {
         assertEquals(ErrorCode.QUANTITY_LIMITED_TO_ONE, qtyEx.errorCode());
 
         String sharedIdemKey = "idem-shared-" + UUID.randomUUID();
+        String sharedVerifyCode = seedCheckoutCode("IDEM-BUYER@EXAMPLE.COM");
         int threads = 10;
         ExecutorService executor = Executors.newFixedThreadPool(threads);
         CountDownLatch ready = new CountDownLatch(threads);
@@ -492,7 +508,9 @@ class M1AConcurrencyIntegrationTest {
                                     String.valueOf(zpayPaymentMethodId),
                                     1,
                                     "IDEM-BUYER@EXAMPLE.COM",
-                                    true),
+                                    true,
+                                    Map.of(),
+                                    sharedVerifyCode),
                             sharedIdemKey,
                             "127.0.0.1");
                 }));
@@ -580,6 +598,7 @@ class M1AConcurrencyIntegrationTest {
         mailLogger.addAppender(logAppender);
 
         try {
+            String outboxVerifyCode = seedCheckoutCode("secret-recipient@example.com");
             OrderService.CreateResponse created = orderService.create(
                     new OrderService.CreateRequest(
                             String.valueOf(specId),
@@ -587,7 +606,9 @@ class M1AConcurrencyIntegrationTest {
                             String.valueOf(zpayPaymentMethodId),
                             1,
                             "secret-recipient@example.com",
-                            true),
+                            true,
+                            Map.of(),
+                            outboxVerifyCode),
                     "idem-outbox-" + UUID.randomUUID());
 
             PaymentConfirmService.ConfirmResult confirmResult = paymentConfirmService.confirm(
@@ -668,6 +689,7 @@ class M1AConcurrencyIntegrationTest {
     }
 
     private void verifyCooldownAndRecoveryFlow(String buyerEmail) {
+        String verifyCode = seedCheckoutCode(buyerEmail);
         OrderService.CreateResponse created = orderService.create(
                 new OrderService.CreateRequest(
                         String.valueOf(specId),
@@ -675,7 +697,9 @@ class M1AConcurrencyIntegrationTest {
                         String.valueOf(mockPaymentMethodId),
                         1,
                         buyerEmail,
-                        true),
+                        true,
+                        Map.of(),
+                        verifyCode),
                 "idem-redis-" + UUID.randomUUID());
 
         String paymentNo = created.payment().paymentNo();

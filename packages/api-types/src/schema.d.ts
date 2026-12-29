@@ -299,6 +299,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shop/orders/email-code/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发送下单邮箱 6 位一次性验证码（60s 冷却） */
+        post: operations["sendCheckoutEmailCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/callbacks/zpay": {
         parameters: {
             query?: never;
@@ -1583,6 +1600,7 @@ export interface components {
             /** Format: int32 */
             quantity: number;
             email?: string;
+            emailVerifyCode: string;
             mustReadAck?: boolean;
             customerFields?: {
                 [key: string]: string;
@@ -1686,6 +1704,24 @@ export interface components {
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
+        };
+        CheckoutEmailCodeBody: {
+            email: string;
+        };
+        ApiResultCheckoutEmailCodeResponse: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CheckoutEmailCodeResponse"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        CheckoutEmailCodeResponse: {
+            /** Format: int32 */
+            cooldownSeconds?: number;
+            /** Format: int32 */
+            expiresInSeconds?: number;
         };
         MockCompleteBody: {
             paymentNo?: string;
@@ -3272,6 +3308,30 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    sendCheckoutEmailCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutEmailCodeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultCheckoutEmailCodeResponse"];
                 };
             };
         };

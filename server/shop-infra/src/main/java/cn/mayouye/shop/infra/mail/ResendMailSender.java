@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -40,6 +41,7 @@ public class ResendMailSender implements MailSender {
     private final String fromAddress;
     private final Duration requestTimeout;
 
+    @Autowired
     public ResendMailSender(
             @Value("${shop.mail.resend.base-url:https://api.resend.com}") String baseUrl,
             @Value("${shop.mail.resend.api-key:}") String apiKey,

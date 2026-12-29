@@ -81,6 +81,12 @@ public class OrderService {
     private static final String ORDER_NO_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
     private static final Duration PAY_SYNC_COOLDOWN = Duration.ofSeconds(5);
     private static final Duration RECOVERY_SEND_COOLDOWN = Duration.ofSeconds(60);
+    private static final Duration CHECKOUT_SEND_COOLDOWN = Duration.ofSeconds(60);
+    private static final Duration CHECKOUT_CODE_TTL = Duration.ofMinutes(10);
+    private static final Duration CHECKOUT_LOCK_DURATION = Duration.ofMinutes(15);
+    private static final int CHECKOUT_MAX_FAILURES = 5;
+    private static final int CHECKOUT_EMAIL_HOURLY_LIMIT = 5;
+    private static final int CHECKOUT_IP_HOURLY_LIMIT = 20;
     private static final Duration RECOVERY_CODE_TTL = Duration.ofMinutes(10);
     private static final Duration RECOVERY_LOCK_DURATION = Duration.ofMinutes(15);
     private static final int RECOVERY_MAX_FAILURES = 5;
@@ -177,7 +183,8 @@ public class OrderService {
             int quantity,
             String email,
             boolean mustReadAck,
-            Map<String, String> customerFields) {
+            Map<String, String> customerFields,
+            String emailVerifyCode) {
 
         public CreateRequest(
                 String specId,
@@ -186,7 +193,18 @@ public class OrderService {
                 int quantity,
                 String email,
                 boolean mustReadAck) {
-            this(specId, fulfillmentMethodId, paymentMethodId, quantity, email, mustReadAck, Map.of());
+            this(specId, fulfillmentMethodId, paymentMethodId, quantity, email, mustReadAck, Map.of(), null);
+        }
+
+        public CreateRequest(
+                String specId,
+                String fulfillmentMethodId,
+                String paymentMethodId,
+                int quantity,
+                String email,
+                boolean mustReadAck,
+                Map<String, String> customerFields) {
+            this(specId, fulfillmentMethodId, paymentMethodId, quantity, email, mustReadAck, customerFields, null);
         }
     }
 
@@ -321,6 +339,10 @@ public class OrderService {
         if (existing.isPresent()) {
             return existing.get();
         }
+        String emailVerifyCode = request.emailVerifyCode() == null ? "" : request.emailVerifyCode().trim();
+        if (!emailVerifyCode.matches("\\d{6}")) {
+            throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
+        }
 
         // 2. 级联校验商品目录、规格、发货方式与支付方式全部上架/启用
 
@@ -409,6 +431,22 @@ public class OrderService {
         if (unitPrice.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品价格配置异常");
         }
+
+        String checkoutEmailHash = checkoutEmailHash(email);
+        if (redisGuardService.isCheckoutLocked(checkoutEmailHash)) {
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码失败次数过多，已临时锁定");
+        }
+        boolean consumed = redisGuardService.consumeCheckoutCodeIfMatches(
+                checkoutEmailHash, emailVerifyCode, normalizedIdemKey);
+        if (!consumed) {
+            long failures = redisGuardService.recordCheckoutFailure(
+                    checkoutEmailHash, CHECKOUT_MAX_FAILURES, CHECKOUT_LOCK_DURATION);
+            if (failures >= CHECKOUT_MAX_FAILURES) {
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "连续验证失败 5 次，已临时锁定");
+            }
+            throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
+        }
+        redisGuardService.clearCheckoutState(checkoutEmailHash);
 
         String orderNo = generateOrderNo();
         String paymentNo = ZPayGatewayAdapter.generatePaymentNo();
@@ -757,6 +795,44 @@ public class OrderService {
         return result;
     }
 
+    public record CheckoutEmailCodeResponse(int cooldownSeconds, int expiresInSeconds) {}
+
+    public CheckoutEmailCodeResponse sendCheckoutEmailCode(String email, String clientIp) {
+        String normalized = normalizeEmail(email);
+        if (!normalized.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "邮箱格式不正确");
+        }
+        String emailHash = checkoutEmailHash(normalized);
+        if (redisGuardService.isCheckoutLocked(emailHash)) {
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证失败次数过多，请稍后再试");
+        }
+        if (!redisGuardService.tryAcquireCheckoutSendCooldown(emailHash, CHECKOUT_SEND_COOLDOWN)) {
+            int remaining = Math.max(1, redisGuardService.getCheckoutSendCooldownRemainingSec(emailHash));
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "该邮箱验证码发送过于频繁，请 " + remaining + " 秒后重试");
+        }
+        String normalizedIp = clientIp == null ? "" : clientIp.trim();
+        if (!normalizedIp.isBlank() && !redisGuardService.allowCheckoutIpHourly(
+                checkoutIpHash(normalizedIp), CHECKOUT_IP_HOURLY_LIMIT)) {
+            redisGuardService.clearCheckoutSendCooldown(emailHash);
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "当前 IP 请求过于频繁，请稍后再试");
+        }
+        if (!redisGuardService.allowCheckoutEmailHourly(emailHash, CHECKOUT_EMAIL_HOURLY_LIMIT)) {
+            redisGuardService.clearCheckoutSendCooldown(emailHash);
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "该邮箱每小时验证码发送次数已达上限");
+        }
+        String code = String.format("%06d", secureRandom.nextInt(1_000_000));
+        redisGuardService.storeCheckoutCode(emailHash, code, CHECKOUT_CODE_TTL);
+        MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
+                null, normalized, "ORDER_CHECKOUT_EMAIL_CODE", "【麻油夜宵AI小铺】下单验证码",
+                "您的下单验证码为：" + code + "，10 分钟内有效，请勿泄露给他人。"));
+        if (result == null || !result.success()) {
+            redisGuardService.deleteKey("checkout:code:" + emailHash);
+            redisGuardService.clearCheckoutSendCooldown(emailHash);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "验证码发送失败，请稍后重试");
+        }
+        return new CheckoutEmailCodeResponse(60, 600);
+    }
+
     public void sendCode(String email, String orderNo) {
         sendCode(email, orderNo, "");
     }
@@ -825,6 +901,14 @@ public class OrderService {
             result.add(toSummary(row));
         }
         return result;
+    }
+
+    public String checkoutEmailHash(String normalizedEmail) {
+        return hmacBlindIndexService.hashNormalizedCode("checkout:" + normalizeEmail(normalizedEmail));
+    }
+
+    public String checkoutIpHash(String clientIp) {
+        return hmacBlindIndexService.hashNormalizedCode("checkout-ip:" + (clientIp == null ? "" : clientIp.trim()));
     }
 
     public String recoveryEmailHash(String normalizedEmail) {
