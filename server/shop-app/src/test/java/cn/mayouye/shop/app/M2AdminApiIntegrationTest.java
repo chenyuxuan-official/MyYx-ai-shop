@@ -750,6 +750,31 @@ class M2AdminApiIntegrationTest {
         mockMvc.perform(get("/api/admin/manual-work-orders").cookie(adminCookie))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.total").value(0));
+        mockMvc.perform(get("/api/admin/manual-work-orders").param("status", "AWAITING_PAYMENT").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+
+        // 未付款工单（AWAITING_PAYMENT）必须禁止查看详情、显密、擦除及接单/完成/失败
+        ManualWorkOrderEntity awaitingWo = manualWorkOrderMapper.selectOne(new LambdaQueryWrapper<ManualWorkOrderEntity>()
+                .eq(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT")
+                .last("LIMIT 1"));
+        assertNotNull(awaitingWo);
+        mockMvc.perform(get("/api/admin/manual-work-orders/" + awaitingWo.getId()).cookie(adminCookie))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + awaitingWo.getId() + "/reveal-secret").cookie(adminCookie))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + awaitingWo.getId() + "/wipe-secret").cookie(adminCookie))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + awaitingWo.getId() + "/start").cookie(adminCookie))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        Integer stillEncryptedBeforePay = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN secret_fields_ciphertext IS NOT NULL THEN 1 ELSE 0 END FROM manual_work_order WHERE id = ?",
+                Integer.class,
+                awaitingWo.getId());
+        assertEquals(1, stillEncryptedBeforePay);
 
         // 3. 支付确认后：进入 MANUAL_PENDING（而非 PROOF_PENDING），公开字段可见，敏感字段加密存管且不回显列表
         var confirmRes = paymentConfirmService.confirm(paymentNo, new BigDecimal("199.00"), "TRD-MAN-001", "CALLBACK");

@@ -637,12 +637,11 @@ public class AdminOrderService {
 
         LambdaQueryWrapper<ManualWorkOrderEntity> countQ = new LambdaQueryWrapper<>();
         LambdaQueryWrapper<ManualWorkOrderEntity> listQ = new LambdaQueryWrapper<>();
+        countQ.ne(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT");
+        listQ.ne(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT");
         if (status != null && !status.isBlank()) {
             countQ.eq(ManualWorkOrderEntity::getStatus, status.trim().toUpperCase());
             listQ.eq(ManualWorkOrderEntity::getStatus, status.trim().toUpperCase());
-        } else {
-            countQ.ne(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT");
-            listQ.ne(ManualWorkOrderEntity::getStatus, "AWAITING_PAYMENT");
         }
         Long total = manualWorkOrderMapper.selectCount(countQ);
         listQ.orderByDesc(ManualWorkOrderEntity::getId).last("LIMIT " + safeSize + " OFFSET " + offset);
@@ -655,7 +654,7 @@ public class AdminOrderService {
 
     public ManualWorkOrderVO getManualWorkOrder(Long id) {
         ManualWorkOrderEntity work = manualWorkOrderMapper.selectById(id);
-        if (work == null) {
+        if (!isActionableWorkOrder(work)) {
             throw new BusinessException(ErrorCode.WORK_ORDER_NOT_FOUND);
         }
         return toManualWorkOrderVO(work, shopOrderMapper.selectById(work.getOrderId()));
@@ -665,6 +664,9 @@ public class AdminOrderService {
         ManualWorkOrderEntity work = manualWorkOrderMapper.selectById(id);
         if (work == null) {
             throw new BusinessException(ErrorCode.WORK_ORDER_NOT_FOUND);
+        }
+        if (!isActionableWorkOrder(work)) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "未付款订单工单不允许解密查看敏感资料");
         }
         ShopOrderEntity order = shopOrderMapper.selectById(work.getOrderId());
         Map<String, String> secret = Map.of();
@@ -824,6 +826,9 @@ public class AdminOrderService {
         ManualWorkOrderEntity work = manualWorkOrderMapper.selectById(id);
         if (work == null) {
             throw new BusinessException(ErrorCode.WORK_ORDER_NOT_FOUND);
+        }
+        if (!isActionableWorkOrder(work)) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "未付款订单工单不允许擦除敏感资料");
         }
         Instant now = Instant.now();
         manualWorkOrderMapper.update(
