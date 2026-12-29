@@ -40,6 +40,197 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/voucher-pools/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新卡密库存池预警阈值与状态 */
+        put: operations["updatePool"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/specs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取商品规格详情（GAP-06 嵌套返回发货方式、支付方式与兑换指引） */
+        get: operations["getSpec"];
+        /** 更新商品规格与兑换指引 */
+        put: operations["updateSpec"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/specs/{id}/payment-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 配置规格允许的支付方式 */
+        put: operations["bindSpecPaymentMethods"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/specs/{id}/fulfillment-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 配置规格关联的发货方式、加价覆盖与人工额度 */
+        put: operations["bindSpecFulfillmentMethods"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/site-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取站点配置（GAP-03） */
+        get: operations["getSiteConfig"];
+        /** 更新站点公告、客服方式与预告标签（自动失效 Redis 缓存 + 写审计日志） */
+        put: operations["updateSiteConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/payment-methods/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新支付方式启用开关与排序（可随时启停人工收款码备用通道） */
+        put: operations["updatePaymentMethod"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/payment-methods/{id}/manual-qr-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 保存备用人工收款码图片与文案配置 */
+        put: operations["updateManualQrConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/payment-methods/{id}/gateway-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 保存聚合支付加密配置（AES-256-GCM 密文落库 + 脱敏审计） */
+        put: operations["updateGatewayConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/fulfillment-methods/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新全局发货方式 */
+        put: operations["updateFulfillmentMethod"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/categories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新分类 */
+        put: operations["updateCategory"];
+        post?: never;
+        /** 下线分类 */
+        delete: operations["deleteCategory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brands/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新品牌 */
+        put: operations["updateBrand"];
+        post?: never;
+        /** 下线品牌 */
+        delete: operations["deleteBrand"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shop/orders": {
         parameters: {
             query?: never;
@@ -143,6 +334,504 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/voucher-pools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取卡密库存池列表与实时余量统计 */
+        get: operations["listPools"];
+        put?: never;
+        /** 创建卡密库存池 */
+        post: operations["createPool"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/voucher-pools/{id}/codes/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量导入卡密（HMAC 盲索引去重，补货自动唤醒缺货订单） */
+        post: operations["importCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/voucher-codes/{id}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员显密查看单条明文卡密（no-store + 强写审计日志） */
+        post: operations["revealCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/voucher-codes/{id}/invalidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 作废单条可用卡密（释放 active_code_hash + 写库存与审计日志） */
+        post: operations["invalidateCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/specs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取规格列表 */
+        get: operations["listSpecs"];
+        put?: never;
+        /** 新建商品规格（含外部兑换指引） */
+        post: operations["createSpec"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/specs/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上架规格（强校验发货方式、卡密池与支付方式） */
+        post: operations["publishSpec"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/specs/{id}/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 下架规格 */
+        post: operations["offlineSpec"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/refunds/{id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 二次确认并执行退款（支持原路退款或线下登记） */
+        post: operations["confirmRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/payments/{paymentNo}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员主动向上游聚合网关查单并走统一支付确认管道 */
+        post: operations["syncPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/outbox-tasks/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动重试失败/死信 Outbox 任务 */
+        post: operations["retryOutboxTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/retry-fulfillment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动重试自动发卡（退款中/已退款禁止执行） */
+        post: operations["retryFulfillment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/resend-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动重发订单交付邮件（写入新幂等键 Outbox 任务） */
+        post: operations["resendEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/reject-proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 驳回人工付款凭证并记录原因 */
+        post: operations["rejectProof"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建退款申请（已显密或已发卡密邮件强制高危人工复核 70004） */
+        post: operations["createRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/confirm-payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工确认收款码到账（复用统一支付确认与即时发卡管道） */
+        post: operations["confirmPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员取消未付款订单 */
+        post: operations["cancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders/{id}/wipe-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动擦除人工代充敏感资料 */
+        post: operations["wipeManualSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工代充接单办理 */
+        post: operations["startManualWorkOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders/{id}/reveal-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 解密查看人工代充敏感字段（no-store + 强写审计日志） */
+        post: operations["revealManualSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders/{id}/fail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 标记人工代充工单失败 */
+        post: operations["failManualWorkOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工代充交付完成并触发邮件通知 */
+        post: operations["completeManualWorkOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/fulfillment-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取全局发货方式库 */
+        get: operations["listFulfillmentMethods"];
+        put?: never;
+        /** 新建全局发货方式 */
+        post: operations["createFulfillmentMethod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/files/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上传商品图/收款码图片（PNG/JPG/WEBP ≤ 5MB，GAP-02） */
+        post: operations["uploadFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取全部分类列表 */
+        get: operations["listCategories"];
+        put?: never;
+        /** 新建分类 */
+        post: operations["createCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/brands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取品牌列表 */
+        get: operations["listBrands"];
+        put?: never;
+        /** 新建品牌 */
+        post: operations["createBrand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/totp/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 校验 TOTP 验证码并升级会话为已认证态 */
+        post: operations["verifyTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销当前会话并清除 Cookie */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销当前管理员的全部有效会话 */
+        post: operations["logoutAll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员账号密码登录（若启用 TOTP 返回 403/20002 并签发临时态会话 Cookie） */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shop/specs/{specId}/options": {
         parameters: {
             query?: never;
@@ -168,7 +857,7 @@ export interface paths {
             cookie?: never;
         };
         /** 获取站点公开配置 */
-        get: operations["getSiteConfig"];
+        get: operations["getSiteConfig_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -287,7 +976,194 @@ export interface paths {
             cookie?: never;
         };
         /** 获取上架分类列表 */
-        get: operations["listCategories"];
+        get: operations["listCategories_1"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/voucher-pools/{id}/codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查看卡密列表（默认仅返脱敏掩码） */
+        get: operations["listCodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询退款记录 */
+        get: operations["listRefunds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/payment-records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询支付流水与脱敏回调日志 */
+        get: operations["listPaymentRecords"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/payment-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取支付方式列表（含脱敏网关配置与人工收款码备用开关状态） */
+        get: operations["listPaymentMethods"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/outbox-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询异步 Outbox 任务列表 */
+        get: operations["listOutboxTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 多条件分页查询订单 */
+        get: operations["listOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取订单全量详情（含支付流水、凭证、邮件记录、状态流水与退款记录） */
+        get: operations["getOrderDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/todos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 待处理中心（聚合 needs_attention=1 的凭证、工单、缺货与异常订单） */
+        get: operations["listTodos"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询人工代充工单（仅返回 publicFields，不含敏感密文） */
+        get: operations["listManualWorkOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/manual-work-orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取人工代充工单详情（仅返回 publicFields） */
+        get: operations["getManualWorkOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inventory/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询库存流水 */
+        get: operations["listInventoryLogs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -313,10 +1189,374 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/files/{fileKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 管理员鉴权读取图片/私密付款凭证 */
+        get: operations["readAdminFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/dashboard/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 控制台经营概览与待处理计数 */
+        get: operations["dashboardSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取当前已认证管理员信息 */
+        get: operations["me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询管理员操作审计日志 */
+        get: operations["listAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        VoucherPoolBody: {
+            specId?: string;
+            name?: string;
+            /** Format: int32 */
+            lowStockThreshold?: number;
+            status?: string;
+        };
+        ApiResultVoucherPoolVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["VoucherPoolVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        VoucherPoolVO: {
+            id?: string;
+            specId?: string;
+            specName?: string;
+            name?: string;
+            /** Format: int32 */
+            lowStockThreshold?: number;
+            status?: string;
+            /** Format: int32 */
+            availableCount?: number;
+            /** Format: int32 */
+            deliveredCount?: number;
+            /** Format: int32 */
+            invalidCount?: number;
+            lowStock?: boolean;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        SpecBody: {
+            brandId?: string;
+            name?: string;
+            description?: string;
+            intro?: string;
+            price?: number;
+            costPrice?: number;
+            upstreamCode?: string;
+            mustRead?: string;
+            mustReadAck?: boolean;
+            redeemUrl?: string;
+            redeemBtnText?: string;
+            redeemGuide?: string;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        ApiResultSpecDetailVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SpecDetailVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        SpecDetailVO: {
+            id?: string;
+            brandId?: string;
+            name?: string;
+            description?: string;
+            intro?: string;
+            price?: string;
+            costPrice?: string;
+            upstreamCode?: string;
+            mustRead?: string;
+            mustReadAck?: boolean;
+            redeemUrl?: string;
+            redeemBtnText?: string;
+            redeemGuide?: string;
+            status?: string;
+            /** Format: int32 */
+            sortOrder?: number;
+            fulfillmentMethods?: components["schemas"]["SpecFulfillmentBindingVO"][];
+            paymentMethodIds?: string[];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        SpecFulfillmentBindingVO: {
+            methodId?: string;
+            methodName?: string;
+            methodType?: string;
+            defaultPriceDelta?: string;
+            priceDeltaOverride?: string;
+            manualStockMode?: string;
+            /** Format: int32 */
+            manualStockQty?: number;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        SpecPaymentBindBody: {
+            paymentMethodIds?: string[];
+        };
+        SpecFulfillmentBindBody: {
+            items?: components["schemas"]["SpecFulfillmentBindItem"][];
+        };
+        SpecFulfillmentBindItem: {
+            methodId?: string;
+            priceDeltaOverride?: number;
+            manualStockMode?: string;
+            /** Format: int32 */
+            manualStockQty?: number;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        UpdateSiteConfigBody: {
+            siteName?: string;
+            announcement?: string;
+            supportTg?: string;
+            supportWechat?: string;
+            supportEmail?: string;
+            supportHours?: string;
+            upcomingBrands?: string[];
+        };
+        ApiResultSiteConfigVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SiteConfigVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        SiteConfigVO: {
+            siteName?: string;
+            announcement?: string;
+            supportContact?: components["schemas"]["SupportContactVO"];
+            upcomingBrands?: string[];
+        };
+        SupportContactVO: {
+            tg?: string;
+            wechat?: string;
+            email?: string;
+            hours?: string;
+        };
+        PaymentMethodUpdateBody: {
+            name?: string;
+            description?: string;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        ApiResultPaymentMethodAdminVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PaymentMethodAdminVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        PaymentMethodAdminVO: {
+            id?: string;
+            name?: string;
+            channelType?: string;
+            providerCode?: string;
+            subChannel?: string;
+            description?: string;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+            gatewayBaseUrl?: string;
+            gatewayPidMasked?: string;
+            gatewayKeyConfigured?: boolean;
+            gatewayCid?: string;
+            checkoutMode?: string;
+            originalRefundEnabled?: boolean;
+            manualQrFileKey?: string;
+            manualQrPublicUrl?: string;
+            manualQrReceiverName?: string;
+            manualQrInstructions?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ManualQrConfigBody: {
+            qrFileKey?: string;
+            receiverName?: string;
+            instructions?: string;
+        };
+        GatewayConfigBody: {
+            gatewayBaseUrl?: string;
+            pid?: string;
+            key?: string;
+            cid?: string;
+            checkoutMode?: string;
+            originalRefundEnabled?: boolean;
+        };
+        FulfillmentMethodBody: {
+            name?: string;
+            type?: string;
+            description?: string;
+            priceDelta?: number;
+            requiredFieldsJson?: string;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
+        ApiResultFulfillmentMethodVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["FulfillmentMethodVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        FulfillmentMethodVO: {
+            id?: string;
+            name?: string;
+            type?: string;
+            description?: string;
+            priceDelta?: string;
+            requiredFieldsJson?: string;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        CategoryBody: {
+            name?: string;
+            iconUrl?: string;
+            /** Format: int32 */
+            sortOrder?: number;
+            status?: string;
+        };
+        AdminCategoryVO: {
+            id?: string;
+            name?: string;
+            iconUrl?: string;
+            /** Format: int32 */
+            sortOrder?: number;
+            status?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ApiResultAdminCategoryVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AdminCategoryVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        BrandBody: {
+            categoryId?: string;
+            name?: string;
+            subtitle?: string;
+            description?: string;
+            logoUrl?: string;
+            coverUrl?: string;
+            featured?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+            status?: string;
+        };
+        ApiResultBrandVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["BrandVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        BrandVO: {
+            id?: string;
+            categoryId?: string;
+            name?: string;
+            subtitle?: string;
+            description?: string;
+            logoUrl?: string;
+            coverUrl?: string;
+            featured?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+            status?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
         CreateBody: {
             specId?: string;
             fulfillmentMethodId?: string;
@@ -445,6 +1685,268 @@ export interface components {
             paymentNo?: string;
             outcome?: string;
         };
+        ImportCodesBody: {
+            batchNo?: string;
+            codesText?: string;
+        };
+        ApiResultVoucherImportResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["VoucherImportResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        VoucherImportResultVO: {
+            batchNo?: string;
+            /** Format: int32 */
+            successCount?: number;
+            /** Format: int32 */
+            duplicateCount?: number;
+            failedLines?: number[];
+            /** Format: int32 */
+            autoFulfilledOrders?: number;
+        };
+        ApiResultVoucherRevealVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["VoucherRevealVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        VoucherRevealVO: {
+            id?: string;
+            poolId?: string;
+            batchNo?: string;
+            status?: string;
+            code?: string;
+        };
+        InvalidateCodeBody: {
+            reason?: string;
+        };
+        ConfirmRefundBody: {
+            note?: string;
+        };
+        AdminRefundVO: {
+            id?: string;
+            refundNo?: string;
+            orderId?: string;
+            orderNo?: string;
+            paymentRecordId?: string;
+            refundMode?: string;
+            channelRefundNo?: string;
+            amount?: string;
+            currency?: string;
+            status?: string;
+            reason?: string;
+            highRiskVoucherExposed?: boolean;
+            requestedBy?: string;
+            confirmedBy?: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+            /** Format: date-time */
+            succeededAt?: string;
+            failureReason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApiResultAdminRefundVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AdminRefundVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultPaymentSyncResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PaymentSyncResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        PaymentSyncResultVO: {
+            paymentNo?: string;
+            orderNo?: string;
+            gatewayState?: string;
+            confirmOutcome?: string;
+        };
+        ApiResultResendEmailVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ResendEmailVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ResendEmailVO: {
+            outboxTaskId?: string;
+        };
+        ReasonBody: {
+            reason?: string;
+        };
+        CreateRefundBody: {
+            reason?: string;
+            refundMode?: string;
+            highRiskAcknowledged?: boolean;
+        };
+        ConfirmPaymentBody: {
+            channelTradeNo?: string;
+            note?: string;
+        };
+        ApiResultConfirmPaymentResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ConfirmPaymentResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ConfirmPaymentResultVO: {
+            orderNo?: string;
+            paymentNo?: string;
+            outcome?: string;
+        };
+        CancelOrderBody: {
+            reason?: string;
+        };
+        ApiResultManualWorkOrderVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ManualWorkOrderVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ManualWorkOrderVO: {
+            id?: string;
+            orderId?: string;
+            orderNo?: string;
+            buyerEmail?: string;
+            productNameSnapshot?: string;
+            specNameSnapshot?: string;
+            publicFields?: {
+                [key: string]: string;
+            };
+            hasSecretFields?: boolean;
+            /** Format: date-time */
+            secretWipedAt?: string;
+            status?: string;
+            assignedAdminId?: string;
+            resultMessage?: string;
+            failureReason?: string;
+            internalNote?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ApiResultManualSecretRevealVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ManualSecretRevealVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ManualSecretRevealVO: {
+            workOrderId?: string;
+            orderNo?: string;
+            secretFields?: {
+                [key: string]: string;
+            };
+        };
+        FailManualBody: {
+            failureReason?: string;
+            internalNote?: string;
+        };
+        CompleteManualBody: {
+            resultMessage?: string;
+            internalNote?: string;
+        };
+        ApiResultUploadedFileVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UploadedFileVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UploadedFileVO: {
+            fileKey?: string;
+            publicUrl?: string;
+            visibility?: string;
+            contentType?: string;
+            /** Format: int64 */
+            sizeBytes?: number;
+        };
+        TotpVerifyBody: {
+            code?: string;
+        };
+        AdminProfileVO: {
+            id?: string;
+            username?: string;
+            totpEnabled?: boolean;
+            status?: string;
+            /** Format: date-time */
+            lastLoginAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApiResultAdminProfileVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AdminProfileVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultLogoutAllVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["LogoutAllVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        LogoutAllVO: {
+            /** Format: int32 */
+            revokedSessions?: number;
+        };
+        LoginBody: {
+            username?: string;
+            password?: string;
+        };
+        ApiResultLoginResponseVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["LoginResponseVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        LoginResponseVO: {
+            totpRequired?: boolean;
+            admin?: components["schemas"]["AdminProfileVO"];
+        };
         ApiResultSpecOptionsVO: {
             /** Format: int32 */
             code?: number;
@@ -489,27 +1991,6 @@ export interface components {
             mustRead?: string;
             fulfillmentMethods?: components["schemas"]["FulfillmentOptionVO"][];
             paymentMethods?: components["schemas"]["PaymentOptionVO"][];
-        };
-        ApiResultSiteConfigVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["SiteConfigVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        SiteConfigVO: {
-            siteName?: string;
-            announcement?: string;
-            supportContact?: components["schemas"]["SupportContactVO"];
-            upcomingBrands?: string[];
-        };
-        SupportContactVO: {
-            tg?: string;
-            wechat?: string;
-            email?: string;
-            hours?: string;
         };
         ApiResultListProductBrandVO: {
             /** Format: int32 */
@@ -644,6 +2125,421 @@ export interface components {
             sortOrder?: number;
             status?: string;
         };
+        ApiResultListVoucherPoolVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["VoucherPoolVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultPageDataVoucherCodeItemVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataVoucherCodeItemVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        PageDataVoucherCodeItemVO: {
+            records?: components["schemas"]["VoucherCodeItemVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
+        VoucherCodeItemVO: {
+            id?: string;
+            poolId?: string;
+            batchNo?: string;
+            codeMask?: string;
+            status?: string;
+            orderId?: string;
+            /** Format: date-time */
+            deliveredAt?: string;
+            /** Format: date-time */
+            invalidatedAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApiResultListSpecSummaryVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SpecSummaryVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        SpecSummaryVO: {
+            id?: string;
+            brandId?: string;
+            name?: string;
+            description?: string;
+            price?: string;
+            costPrice?: string;
+            upstreamCode?: string;
+            mustReadAck?: boolean;
+            redeemUrl?: string;
+            status?: string;
+            /** Format: int32 */
+            sortOrder?: number;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        ApiResultPageDataAdminRefundVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataAdminRefundVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        PageDataAdminRefundVO: {
+            records?: components["schemas"]["AdminRefundVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
+        AdminPaymentRecordVO: {
+            id?: string;
+            orderId?: string;
+            orderNo?: string;
+            paymentNo?: string;
+            channelType?: string;
+            providerCode?: string;
+            channelTradeNo?: string;
+            amount?: string;
+            paidAmount?: string;
+            status?: string;
+            confirmedBy?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            expiredAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            callbacks?: components["schemas"]["CallbackLogItemVO"][];
+        };
+        ApiResultPageDataAdminPaymentRecordVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataAdminPaymentRecordVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        CallbackLogItemVO: {
+            id?: string;
+            channelType?: string;
+            providerCode?: string;
+            paymentNo?: string;
+            channelTradeNo?: string;
+            callbackAmount?: string;
+            signatureValid?: boolean;
+            amountValid?: boolean;
+            processResult?: string;
+            failureReason?: string;
+            payloadRedacted?: string;
+            traceId?: string;
+            /** Format: date-time */
+            receivedAt?: string;
+        };
+        PageDataAdminPaymentRecordVO: {
+            records?: components["schemas"]["AdminPaymentRecordVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
+        ApiResultListPaymentMethodAdminVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PaymentMethodAdminVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultPageDataOutboxTaskVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataOutboxTaskVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        OutboxTaskVO: {
+            id?: string;
+            idempotencyKey?: string;
+            taskType?: string;
+            businessId?: string;
+            status?: string;
+            /** Format: int32 */
+            attempts?: number;
+            /** Format: int32 */
+            maxAttempts?: number;
+            /** Format: date-time */
+            nextRetryAt?: string;
+            lastError?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        PageDataOutboxTaskVO: {
+            records?: components["schemas"]["OutboxTaskVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
+        AdminOrderSummaryVO: {
+            id?: string;
+            orderNo?: string;
+            email?: string;
+            productNameSnapshot?: string;
+            specNameSnapshot?: string;
+            fulfillmentNameSnapshot?: string;
+            fulfillmentType?: string;
+            totalAmount?: string;
+            currency?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            needsAttention?: boolean;
+            attentionReason?: string;
+            /** Format: date-time */
+            proofSubmittedAt?: string;
+            /** Format: date-time */
+            voucherViewedAt?: string;
+            /** Format: date-time */
+            deliveryEmailSentAt?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: date-time */
+            expiredAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApiResultPageDataAdminOrderSummaryVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataAdminOrderSummaryVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        PageDataAdminOrderSummaryVO: {
+            records?: components["schemas"]["AdminOrderSummaryVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
+        AdminOrderDetailVO: {
+            order?: components["schemas"]["AdminOrderSummaryVO"];
+            redeemUrlSnapshot?: string;
+            redeemBtnTextSnapshot?: string;
+            redeemGuideSnapshot?: string;
+            deliveredVoucherId?: string;
+            deliveredVoucherMask?: string;
+            payments?: components["schemas"]["OrderPaymentItemVO"][];
+            proofs?: components["schemas"]["OrderProofItemVO"][];
+            notifications?: components["schemas"]["OrderNotificationItemVO"][];
+            statusLogs?: components["schemas"]["OrderStatusLogItemVO"][];
+            manualWorkOrder?: components["schemas"]["ManualWorkOrderVO"];
+            refunds?: components["schemas"]["OrderRefundItemVO"][];
+        };
+        ApiResultAdminOrderDetailVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AdminOrderDetailVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        OrderNotificationItemVO: {
+            id?: string;
+            channel?: string;
+            recipient?: string;
+            templateCode?: string;
+            status?: string;
+            /** Format: int32 */
+            attempts?: number;
+            providerMessageId?: string;
+            lastError?: string;
+            /** Format: date-time */
+            sentAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderPaymentItemVO: {
+            id?: string;
+            paymentNo?: string;
+            paymentMethodId?: string;
+            channelType?: string;
+            providerCode?: string;
+            channelTradeNo?: string;
+            amount?: string;
+            paidAmount?: string;
+            status?: string;
+            confirmedBy?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderProofItemVO: {
+            id?: string;
+            paymentRecordId?: string;
+            payerTradeNo?: string;
+            /** Format: date-time */
+            paidTimeClaimed?: string;
+            proofFileKey?: string;
+            proofImageUrl?: string;
+            remark?: string;
+            reviewStatus?: string;
+            reviewedBy?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            rejectReason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderRefundItemVO: {
+            id?: string;
+            refundNo?: string;
+            refundMode?: string;
+            amount?: string;
+            status?: string;
+            reason?: string;
+            requestedBy?: string;
+            confirmedBy?: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+            /** Format: date-time */
+            succeededAt?: string;
+            failureReason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderStatusLogItemVO: {
+            id?: string;
+            fromOrderStatus?: string;
+            toOrderStatus?: string;
+            fromPaymentStatus?: string;
+            toPaymentStatus?: string;
+            fromFulfillmentStatus?: string;
+            toFulfillmentStatus?: string;
+            source?: string;
+            operatorId?: string;
+            reason?: string;
+            traceId?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        ApiResultTodoCenterVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TodoCenterVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        TodoCenterVO: {
+            orders?: components["schemas"]["PageDataAdminOrderSummaryVO"];
+            reasonCounts?: {
+                [key: string]: number;
+            };
+            /** Format: int32 */
+            totalAttentionCount?: number;
+        };
+        ApiResultPageDataManualWorkOrderVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataManualWorkOrderVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        PageDataManualWorkOrderVO: {
+            records?: components["schemas"]["ManualWorkOrderVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
+        ApiResultPageDataInventoryLogVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataInventoryLogVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        InventoryLogVO: {
+            id?: string;
+            poolId?: string;
+            voucherCodeId?: string;
+            action?: string;
+            orderId?: string;
+            batchNo?: string;
+            operatorId?: string;
+            reason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        PageDataInventoryLogVO: {
+            records?: components["schemas"]["InventoryLogVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
+        };
         AdminHealthVO: {
             status?: string;
             database?: string;
@@ -660,6 +2556,95 @@ export interface components {
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
+        };
+        ApiResultListFulfillmentMethodVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["FulfillmentMethodVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultDashboardSummaryVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["DashboardSummaryVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        DashboardSummaryVO: {
+            /** Format: int32 */
+            todayOrderCount?: number;
+            /** Format: int32 */
+            todayPaidOrderCount?: number;
+            todayPaidRevenue?: string;
+            /** Format: int32 */
+            totalPaidOrderCount?: number;
+            totalPaidRevenue?: string;
+            /** Format: int32 */
+            pendingAttentionCount?: number;
+            attentionByReason?: {
+                [key: string]: number;
+            };
+            /** Format: int32 */
+            lowStockPoolCount?: number;
+            /** Format: int32 */
+            failedOutboxCount?: number;
+            /** Format: int32 */
+            pendingOutboxCount?: number;
+        };
+        ApiResultListAdminCategoryVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AdminCategoryVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultListBrandVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["BrandVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ApiResultPageDataAuditLogVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["PageDataAuditLogVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        AuditLogVO: {
+            id?: string;
+            adminId?: string;
+            action?: string;
+            targetType?: string;
+            targetId?: string;
+            detailJson?: string;
+            ip?: string;
+            traceId?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        PageDataAuditLogVO: {
+            records?: components["schemas"]["AuditLogVO"][];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            /** Format: int32 */
+            pages?: number;
         };
     };
     responses: never;
@@ -747,6 +2732,376 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    updatePool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoucherPoolBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoucherPoolVO"];
+                };
+            };
+        };
+    };
+    getSpec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    updateSpec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpecBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    bindSpecPaymentMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpecPaymentBindBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    bindSpecFulfillmentMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpecFulfillmentBindBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    getSiteConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSiteConfigVO"];
+                };
+            };
+        };
+    };
+    updateSiteConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSiteConfigBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSiteConfigVO"];
+                };
+            };
+        };
+    };
+    updatePaymentMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentMethodUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPaymentMethodAdminVO"];
+                };
+            };
+        };
+    };
+    updateManualQrConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualQrConfigBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPaymentMethodAdminVO"];
+                };
+            };
+        };
+    };
+    updateGatewayConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GatewayConfigBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPaymentMethodAdminVO"];
+                };
+            };
+        };
+    };
+    updateFulfillmentMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentMethodBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultFulfillmentMethodVO"];
+                };
+            };
+        };
+    };
+    updateCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminCategoryVO"];
+                };
+            };
+        };
+    };
+    deleteCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    updateBrand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrandBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultBrandVO"];
+                };
+            };
+        };
+    };
+    deleteBrand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
             };
         };
     };
@@ -918,6 +3273,806 @@ export interface operations {
             };
         };
     };
+    listPools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListVoucherPoolVO"];
+                };
+            };
+        };
+    };
+    createPool: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoucherPoolBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoucherPoolVO"];
+                };
+            };
+        };
+    };
+    importCodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportCodesBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoucherImportResultVO"];
+                };
+            };
+        };
+    };
+    revealCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoucherRevealVO"];
+                };
+            };
+        };
+    };
+    invalidateCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["InvalidateCodeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    listSpecs: {
+        parameters: {
+            query?: {
+                brandId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListSpecSummaryVO"];
+                };
+            };
+        };
+    };
+    createSpec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpecBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    publishSpec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    offlineSpec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    confirmRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRefundBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminRefundVO"];
+                };
+            };
+        };
+    };
+    syncPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                paymentNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPaymentSyncResultVO"];
+                };
+            };
+        };
+    };
+    retryOutboxTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    retryFulfillment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    resendEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultResendEmailVO"];
+                };
+            };
+        };
+    };
+    rejectProof: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReasonBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    createRefund: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRefundBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminRefundVO"];
+                };
+            };
+        };
+    };
+    confirmPayment: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ConfirmPaymentBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultConfirmPaymentResultVO"];
+                };
+            };
+        };
+    };
+    cancelOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelOrderBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    wipeManualSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultManualWorkOrderVO"];
+                };
+            };
+        };
+    };
+    startManualWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultManualWorkOrderVO"];
+                };
+            };
+        };
+    };
+    revealManualSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultManualSecretRevealVO"];
+                };
+            };
+        };
+    };
+    failManualWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailManualBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultManualWorkOrderVO"];
+                };
+            };
+        };
+    };
+    completeManualWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CompleteManualBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultManualWorkOrderVO"];
+                };
+            };
+        };
+    };
+    listFulfillmentMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListFulfillmentMethodVO"];
+                };
+            };
+        };
+    };
+    createFulfillmentMethod: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillmentMethodBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultFulfillmentMethodVO"];
+                };
+            };
+        };
+    };
+    uploadFile: {
+        parameters: {
+            query?: {
+                bizType?: string;
+                visibility?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUploadedFileVO"];
+                };
+            };
+        };
+    };
+    listCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListAdminCategoryVO"];
+                };
+            };
+        };
+    };
+    createCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminCategoryVO"];
+                };
+            };
+        };
+    };
+    listBrands: {
+        parameters: {
+            query?: {
+                categoryId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListBrandVO"];
+                };
+            };
+        };
+    };
+    createBrand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrandBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultBrandVO"];
+                };
+            };
+        };
+    };
+    verifyTotp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpVerifyBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminProfileVO"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
+    logoutAll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultLogoutAllVO"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultLoginResponseVO"];
+                };
+            };
+        };
+    };
     getSpecOptions: {
         parameters: {
             query?: never;
@@ -940,7 +4095,7 @@ export interface operations {
             };
         };
     };
-    getSiteConfig: {
+    getSiteConfig_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -1093,7 +4248,7 @@ export interface operations {
             };
         };
     };
-    listCategories: {
+    listCategories_1: {
         parameters: {
             query?: never;
             header?: never;
@@ -1109,6 +4264,274 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultListCategoryVO"];
+                };
+            };
+        };
+    };
+    listCodes: {
+        parameters: {
+            query?: {
+                status?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataVoucherCodeItemVO"];
+                };
+            };
+        };
+    };
+    listRefunds: {
+        parameters: {
+            query?: {
+                orderNo?: string;
+                status?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataAdminRefundVO"];
+                };
+            };
+        };
+    };
+    listPaymentRecords: {
+        parameters: {
+            query?: {
+                orderNo?: string;
+                paymentNo?: string;
+                status?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataAdminPaymentRecordVO"];
+                };
+            };
+        };
+    };
+    listPaymentMethods: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListPaymentMethodAdminVO"];
+                };
+            };
+        };
+    };
+    listOutboxTasks: {
+        parameters: {
+            query?: {
+                status?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataOutboxTaskVO"];
+                };
+            };
+        };
+    };
+    listOrders: {
+        parameters: {
+            query?: {
+                orderNo?: string;
+                email?: string;
+                orderStatus?: string;
+                paymentStatus?: string;
+                fulfillmentStatus?: string;
+                needsAttention?: boolean;
+                from?: string;
+                to?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataAdminOrderSummaryVO"];
+                };
+            };
+        };
+    };
+    getOrderDetail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminOrderDetailVO"];
+                };
+            };
+        };
+    };
+    listTodos: {
+        parameters: {
+            query?: {
+                attentionReason?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultTodoCenterVO"];
+                };
+            };
+        };
+    };
+    listManualWorkOrders: {
+        parameters: {
+            query?: {
+                status?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataManualWorkOrderVO"];
+                };
+            };
+        };
+    };
+    getManualWorkOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultManualWorkOrderVO"];
+                };
+            };
+        };
+    };
+    listInventoryLogs: {
+        parameters: {
+            query?: {
+                poolId?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataInventoryLogVO"];
                 };
             };
         };
@@ -1129,6 +4552,93 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultAdminHealthVO"];
+                };
+            };
+        };
+    };
+    readAdminFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fileKey: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
+    dashboardSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultDashboardSummaryVO"];
+                };
+            };
+        };
+    };
+    me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminProfileVO"];
+                };
+            };
+        };
+    };
+    listAuditLogs: {
+        parameters: {
+            query?: {
+                action?: string;
+                targetType?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultPageDataAuditLogVO"];
                 };
             };
         };

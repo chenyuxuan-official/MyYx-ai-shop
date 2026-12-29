@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import cn.mayouye.shop.core.admin.AdminAuthService;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.order.OrderService;
+import jakarta.servlet.http.Cookie;
 import cn.mayouye.shop.infra.persistence.entity.CategoryEntity;
 import cn.mayouye.shop.infra.persistence.entity.FulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
@@ -60,6 +62,9 @@ class ShopGoldenPathContractTest {
     private OrderService orderService;
 
     @Autowired
+    private AdminAuthService adminAuthService;
+
+    @Autowired
     private VoucherInventoryService voucherInventoryService;
 
     @Autowired
@@ -100,6 +105,9 @@ class ShopGoldenPathContractTest {
     void resetAndSeedCatalogFixture() {
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
         for (String table : new String[] {
+            "audit_log",
+            "admin_session",
+            "admin_user",
             "notification_record",
             "outbox_task",
             "order_status_log",
@@ -242,6 +250,15 @@ class ShopGoldenPathContractTest {
                 .andExpect(jsonPath("$.data[0].specs[0].stockStatus").value("IN_STOCK"));
 
         mockMvc.perform(get("/api/admin/health"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(20003));
+
+        adminAuthService.createAdminUser("contract-admin", "ContractPass2026!", null);
+        AdminAuthService.LoginOutcome adminLogin = adminAuthService.login(
+                "contract-admin", "ContractPass2026!", "127.0.0.1", "ContractTest");
+
+        mockMvc.perform(get("/api/admin/health")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, adminLogin.rawSessionToken())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.status").value("UP"))
@@ -330,6 +347,16 @@ class ShopGoldenPathContractTest {
                 .andExpect(jsonPath("$.paths['/api/shop/orders/recovery/send-code'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/shop/orders/recovery/verify'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/health'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/auth/login'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/auth/totp/verify'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/specs/{id}'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/voucher-pools/{id}/codes/import'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/orders/todos'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/orders/{orderNo}/refund'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/refunds/{id}/confirm'].post").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/payment-methods'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/dashboard/summary'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/site-config'].put").exists())
                 .andExpect(jsonPath("$.paths['/api/callbacks/zpay'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/callbacks/zpay/return'].get").exists())
                 .andReturn();

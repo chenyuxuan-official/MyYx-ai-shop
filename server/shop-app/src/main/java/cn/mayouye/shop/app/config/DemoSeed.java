@@ -1,9 +1,11 @@
 package cn.mayouye.shop.app.config;
 
+import cn.mayouye.shop.core.admin.AdminAuthService;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,10 +21,26 @@ import org.springframework.transaction.annotation.Transactional;
 public class DemoSeed implements ApplicationRunner {
     private final JdbcTemplate db;
     private final VoucherInventoryService inventory;
+    private final AdminAuthService adminAuthService;
+    private final String devAdminUsername;
+    private final String devAdminPassword;
 
-    public DemoSeed(JdbcTemplate db, VoucherInventoryService inventory) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public DemoSeed(
+            JdbcTemplate db,
+            VoucherInventoryService inventory,
+            AdminAuthService adminAuthService,
+            @Value("${shop.demo-seed.admin-username:admin}") String devAdminUsername,
+            @Value("${shop.demo-seed.admin-password:AdminDemo2026!}") String devAdminPassword) {
         this.db = db;
         this.inventory = inventory;
+        this.adminAuthService = adminAuthService;
+        this.devAdminUsername = devAdminUsername;
+        this.devAdminPassword = devAdminPassword;
+    }
+
+    public DemoSeed(JdbcTemplate db, VoucherInventoryService inventory) {
+        this(db, inventory, null, "admin", "AdminDemo2026!");
     }
 
     @Override
@@ -31,6 +49,10 @@ public class DemoSeed implements ApplicationRunner {
         // Serialize startup on the permanent V1 payment row. Never reset or refill an existing demo.
         db.queryForObject("SELECT id FROM payment_method WHERE provider_code='ZPAY' ORDER BY id LIMIT 1 FOR UPDATE",
                 Long.class);
+        // 仅在 dev 非生产环境下幂等初始化本地体验管理员账号
+        if (adminAuthService != null) {
+            adminAuthService.createAdminUser(devAdminUsername, devAdminPassword, null);
+        }
         if (db.queryForObject("SELECT COUNT(*) FROM product_brand WHERE subtitle='GPT · M1 DEMO'", Integer.class) > 0) {
             return;
         }

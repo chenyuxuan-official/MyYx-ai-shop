@@ -13,6 +13,12 @@
     "name" : "Mock Payment Callbacks",
     "description" : "非生产模拟聚合支付回调与回跳中转"
   }, {
+    "name" : "Admin Catalog",
+    "description" : "管理端分类、品牌、规格、兑换指引与发货/支付方式管理（API v0.3 §6.2）"
+  }, {
+    "name" : "Admin Payments & Ops",
+    "description" : "管理端支付配置、查单、退款风控、文件、站点配置、统计与运维（API v0.3 §6.5 & §6.6）"
+  }, {
     "name" : "Shop Public Files",
     "description" : "顾客端公开静态图片读取（GAP-02）"
   }, {
@@ -30,6 +36,15 @@
   }, {
     "name" : "Shop Site Config",
     "description" : "顾客端站点轻量配置（GAP-03）"
+  }, {
+    "name" : "Admin Inventory",
+    "description" : "管理端卡密库存池、批量导入去重、显密审计与作废（API v0.3 §6.3）"
+  }, {
+    "name" : "Admin Orders",
+    "description" : "管理端订单、待处理中心与人工代充工单处置（API v0.3 §6.4）"
+  }, {
+    "name" : "Admin Auth",
+    "description" : "管理端登录、TOTP 校验与 MySQL 会话管理（API v0.3 §6.1）"
   } ],
   "paths" : {
     "/api/callbacks/zpay/return" : {
@@ -104,6 +119,510 @@
         "responses" : {
           "200" : {
             "description" : "OK"
+          }
+        }
+      }
+    },
+    "/api/admin/voucher-pools/{id}" : {
+      "put" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "更新卡密库存池预警阈值与状态",
+        "operationId" : "updatePool",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VoucherPoolBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoucherPoolVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/specs/{id}" : {
+      "get" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "获取商品规格详情（GAP-06 嵌套返回发货方式、支付方式与兑换指引）",
+        "operationId" : "getSpec",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "更新商品规格与兑换指引",
+        "operationId" : "updateSpec",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SpecBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/specs/{id}/payment-methods" : {
+      "put" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "配置规格允许的支付方式",
+        "operationId" : "bindSpecPaymentMethods",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SpecPaymentBindBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/specs/{id}/fulfillment-methods" : {
+      "put" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "配置规格关联的发货方式、加价覆盖与人工额度",
+        "operationId" : "bindSpecFulfillmentMethods",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SpecFulfillmentBindBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/site-config" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "读取站点配置（GAP-03）",
+        "operationId" : "getSiteConfig",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSiteConfigVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "更新站点公告、客服方式与预告标签（自动失效 Redis 缓存 + 写审计日志）",
+        "operationId" : "updateSiteConfig",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpdateSiteConfigBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSiteConfigVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/payment-methods/{id}" : {
+      "put" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "更新支付方式启用开关与排序（可随时启停人工收款码备用通道）",
+        "operationId" : "updatePaymentMethod",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PaymentMethodUpdateBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPaymentMethodAdminVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/payment-methods/{id}/manual-qr-config" : {
+      "put" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "保存备用人工收款码图片与文案配置",
+        "operationId" : "updateManualQrConfig",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ManualQrConfigBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPaymentMethodAdminVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/payment-methods/{id}/gateway-config" : {
+      "put" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "保存聚合支付加密配置（AES-256-GCM 密文落库 + 脱敏审计）",
+        "operationId" : "updateGatewayConfig",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/GatewayConfigBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPaymentMethodAdminVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/fulfillment-methods/{id}" : {
+      "put" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "更新全局发货方式",
+        "operationId" : "updateFulfillmentMethod",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/FulfillmentMethodBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultFulfillmentMethodVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/categories/{id}" : {
+      "put" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "更新分类",
+        "operationId" : "updateCategory",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CategoryBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminCategoryVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "下线分类",
+        "operationId" : "deleteCategory",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/brands/{id}" : {
+      "put" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "更新品牌",
+        "operationId" : "updateBrand",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BrandBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultBrandVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "下线品牌",
+        "operationId" : "deleteBrand",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
           }
         }
       }
@@ -317,6 +836,1024 @@
         }
       }
     },
+    "/api/admin/voucher-pools" : {
+      "get" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "获取卡密库存池列表与实时余量统计",
+        "operationId" : "listPools",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListVoucherPoolVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "创建卡密库存池",
+        "operationId" : "createPool",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/VoucherPoolBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoucherPoolVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voucher-pools/{id}/codes/import" : {
+      "post" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "批量导入卡密（HMAC 盲索引去重，补货自动唤醒缺货订单）",
+        "operationId" : "importCodes",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ImportCodesBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoucherImportResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voucher-codes/{id}/reveal" : {
+      "post" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "管理员显密查看单条明文卡密（no-store + 强写审计日志）",
+        "operationId" : "revealCode",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoucherRevealVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voucher-codes/{id}/invalidate" : {
+      "post" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "作废单条可用卡密（释放 active_code_hash + 写库存与审计日志）",
+        "operationId" : "invalidateCode",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/InvalidateCodeBody"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/specs" : {
+      "get" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "获取规格列表",
+        "operationId" : "listSpecs",
+        "parameters" : [ {
+          "name" : "brandId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListSpecSummaryVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "新建商品规格（含外部兑换指引）",
+        "operationId" : "createSpec",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SpecBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/specs/{id}/publish" : {
+      "post" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "上架规格（强校验发货方式、卡密池与支付方式）",
+        "operationId" : "publishSpec",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/specs/{id}/offline" : {
+      "post" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "下架规格",
+        "operationId" : "offlineSpec",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/refunds/{id}/confirm" : {
+      "post" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "二次确认并执行退款（支持原路退款或线下登记）",
+        "operationId" : "confirmRefund",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ConfirmRefundBody"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminRefundVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/payments/{paymentNo}/sync" : {
+      "post" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "管理员主动向上游聚合网关查单并走统一支付确认管道",
+        "operationId" : "syncPayment",
+        "parameters" : [ {
+          "name" : "paymentNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPaymentSyncResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/outbox-tasks/{id}/retry" : {
+      "post" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "手动重试失败/死信 Outbox 任务",
+        "operationId" : "retryOutboxTask",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/retry-fulfillment" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "手动重试自动发卡（退款中/已退款禁止执行）",
+        "operationId" : "retryFulfillment",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/resend-email" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "手动重发订单交付邮件（写入新幂等键 Outbox 任务）",
+        "operationId" : "resendEmail",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultResendEmailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/reject-proof" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "驳回人工付款凭证并记录原因",
+        "operationId" : "rejectProof",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ReasonBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/refund" : {
+      "post" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "创建退款申请（已显密或已发卡密邮件强制高危人工复核 70004）",
+        "operationId" : "createRefund",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CreateRefundBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminRefundVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/confirm-payment" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "人工确认收款码到账（复用统一支付确认与即时发卡管道）",
+        "operationId" : "confirmPayment",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "Idempotency-Key",
+          "in" : "header",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ConfirmPaymentBody"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultConfirmPaymentResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/cancel" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "管理员取消未付款订单",
+        "operationId" : "cancelOrder",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CancelOrderBody"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders/{id}/wipe-secret" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "手动擦除人工代充敏感资料",
+        "operationId" : "wipeManualSecret",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultManualWorkOrderVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders/{id}/start" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "人工代充接单办理",
+        "operationId" : "startManualWorkOrder",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultManualWorkOrderVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders/{id}/reveal-secret" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "解密查看人工代充敏感字段（no-store + 强写审计日志）",
+        "operationId" : "revealManualSecret",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultManualSecretRevealVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders/{id}/fail" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "标记人工代充工单失败",
+        "operationId" : "failManualWorkOrder",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/FailManualBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultManualWorkOrderVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders/{id}/complete" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "人工代充交付完成并触发邮件通知",
+        "operationId" : "completeManualWorkOrder",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CompleteManualBody"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultManualWorkOrderVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/fulfillment-methods" : {
+      "get" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "获取全局发货方式库",
+        "operationId" : "listFulfillmentMethods",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListFulfillmentMethodVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "新建全局发货方式",
+        "operationId" : "createFulfillmentMethod",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/FulfillmentMethodBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultFulfillmentMethodVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/files/upload" : {
+      "post" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "上传商品图/收款码图片（PNG/JPG/WEBP ≤ 5MB，GAP-02）",
+        "operationId" : "uploadFile",
+        "parameters" : [ {
+          "name" : "bizType",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "PRODUCT_IMAGE"
+          }
+        }, {
+          "name" : "visibility",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "default" : "PUBLIC"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "multipart/form-data" : {
+              "schema" : {
+                "type" : "object",
+                "properties" : {
+                  "file" : {
+                    "type" : "string",
+                    "format" : "binary"
+                  }
+                },
+                "required" : [ "file" ]
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUploadedFileVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/categories" : {
+      "get" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "获取全部分类列表",
+        "operationId" : "listCategories",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListAdminCategoryVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "新建分类",
+        "operationId" : "createCategory",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CategoryBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminCategoryVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/brands" : {
+      "get" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "获取品牌列表",
+        "operationId" : "listBrands",
+        "parameters" : [ {
+          "name" : "categoryId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListBrandVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "新建品牌",
+        "operationId" : "createBrand",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/BrandBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultBrandVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/verify" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "校验 TOTP 验证码并升级会话为已认证态",
+        "operationId" : "verifyTotp",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TotpVerifyBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminProfileVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/logout" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "吊销当前会话并清除 Cookie",
+        "operationId" : "logout",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/logout-all" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "吊销当前管理员的全部有效会话",
+        "operationId" : "logoutAll",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultLogoutAllVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/login" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "管理员账号密码登录（若启用 TOTP 返回 403/20002 并签发临时态会话 Cookie）",
+        "operationId" : "login",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/LoginBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultLoginResponseVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/shop/specs/{specId}/options" : {
       "get" : {
         "tags" : [ "Shop Catalog" ],
@@ -348,7 +1885,7 @@
       "get" : {
         "tags" : [ "Shop Site Config" ],
         "summary" : "获取站点公开配置",
-        "operationId" : "getSiteConfig",
+        "operationId" : "getSiteConfig_1",
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -537,7 +2074,7 @@
       "get" : {
         "tags" : [ "Shop Catalog" ],
         "summary" : "获取上架分类列表",
-        "operationId" : "listCategories",
+        "operationId" : "listCategories_1",
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -545,6 +2082,520 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultListCategoryVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/voucher-pools/{id}/codes" : {
+      "get" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "分页查看卡密列表（默认仅返脱敏掩码）",
+        "operationId" : "listCodes",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "status",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataVoucherCodeItemVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/refunds" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "分页查询退款记录",
+        "operationId" : "listRefunds",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "status",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataAdminRefundVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/payment-records" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "分页查询支付流水与脱敏回调日志",
+        "operationId" : "listPaymentRecords",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "paymentNo",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "status",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataAdminPaymentRecordVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/payment-methods" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "获取支付方式列表（含脱敏网关配置与人工收款码备用开关状态）",
+        "operationId" : "listPaymentMethods",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListPaymentMethodAdminVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/outbox-tasks" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "分页查询异步 Outbox 任务列表",
+        "operationId" : "listOutboxTasks",
+        "parameters" : [ {
+          "name" : "status",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataOutboxTaskVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders" : {
+      "get" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "多条件分页查询订单",
+        "operationId" : "listOrders",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "email",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "orderStatus",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "paymentStatus",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "fulfillmentStatus",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "needsAttention",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "name" : "from",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataAdminOrderSummaryVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}" : {
+      "get" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "获取订单全量详情（含支付流水、凭证、邮件记录、状态流水与退款记录）",
+        "operationId" : "getOrderDetail",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminOrderDetailVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/todos" : {
+      "get" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "待处理中心（聚合 needs_attention=1 的凭证、工单、缺货与异常订单）",
+        "operationId" : "listTodos",
+        "parameters" : [ {
+          "name" : "attentionReason",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultTodoCenterVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders" : {
+      "get" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "分页查询人工代充工单（仅返回 publicFields，不含敏感密文）",
+        "operationId" : "listManualWorkOrders",
+        "parameters" : [ {
+          "name" : "status",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataManualWorkOrderVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/manual-work-orders/{id}" : {
+      "get" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "获取人工代充工单详情（仅返回 publicFields）",
+        "operationId" : "getManualWorkOrder",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultManualWorkOrderVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/inventory/logs" : {
+      "get" : {
+        "tags" : [ "Admin Inventory" ],
+        "summary" : "分页查询库存流水",
+        "operationId" : "listInventoryLogs",
+        "parameters" : [ {
+          "name" : "poolId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataInventoryLogVO"
                 }
               }
             }
@@ -570,10 +2621,922 @@
           }
         }
       }
+    },
+    "/api/admin/files/{fileKey}" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "管理员鉴权读取图片/私密付款凭证",
+        "operationId" : "readAdminFile",
+        "parameters" : [ {
+          "name" : "fileKey",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/dashboard/summary" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "控制台经营概览与待处理计数",
+        "operationId" : "dashboardSummary",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultDashboardSummaryVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/me" : {
+      "get" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "获取当前已认证管理员信息",
+        "operationId" : "me",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminProfileVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/audit-logs" : {
+      "get" : {
+        "tags" : [ "Admin Payments & Ops" ],
+        "summary" : "分页查询管理员操作审计日志",
+        "operationId" : "listAuditLogs",
+        "parameters" : [ {
+          "name" : "action",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "targetType",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultPageDataAuditLogVO"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components" : {
     "schemas" : {
+      "VoucherPoolBody" : {
+        "type" : "object",
+        "properties" : {
+          "specId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "lowStockThreshold" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultVoucherPoolVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/VoucherPoolVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "VoucherPoolVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "specId" : {
+            "type" : "string"
+          },
+          "specName" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "lowStockThreshold" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "availableCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "deliveredCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "invalidCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lowStock" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SpecBody" : {
+        "type" : "object",
+        "properties" : {
+          "brandId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "intro" : {
+            "type" : "string"
+          },
+          "price" : {
+            "type" : "number"
+          },
+          "costPrice" : {
+            "type" : "number"
+          },
+          "upstreamCode" : {
+            "type" : "string"
+          },
+          "mustRead" : {
+            "type" : "string"
+          },
+          "mustReadAck" : {
+            "type" : "boolean"
+          },
+          "redeemUrl" : {
+            "type" : "string"
+          },
+          "redeemBtnText" : {
+            "type" : "string"
+          },
+          "redeemGuide" : {
+            "type" : "string"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultSpecDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SpecDetailVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SpecDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "brandId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "intro" : {
+            "type" : "string"
+          },
+          "price" : {
+            "type" : "string"
+          },
+          "costPrice" : {
+            "type" : "string"
+          },
+          "upstreamCode" : {
+            "type" : "string"
+          },
+          "mustRead" : {
+            "type" : "string"
+          },
+          "mustReadAck" : {
+            "type" : "boolean"
+          },
+          "redeemUrl" : {
+            "type" : "string"
+          },
+          "redeemBtnText" : {
+            "type" : "string"
+          },
+          "redeemGuide" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "fulfillmentMethods" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SpecFulfillmentBindingVO"
+            }
+          },
+          "paymentMethodIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SpecFulfillmentBindingVO" : {
+        "type" : "object",
+        "properties" : {
+          "methodId" : {
+            "type" : "string"
+          },
+          "methodName" : {
+            "type" : "string"
+          },
+          "methodType" : {
+            "type" : "string"
+          },
+          "defaultPriceDelta" : {
+            "type" : "string"
+          },
+          "priceDeltaOverride" : {
+            "type" : "string"
+          },
+          "manualStockMode" : {
+            "type" : "string"
+          },
+          "manualStockQty" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "SpecPaymentBindBody" : {
+        "type" : "object",
+        "properties" : {
+          "paymentMethodIds" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "SpecFulfillmentBindBody" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SpecFulfillmentBindItem"
+            }
+          }
+        }
+      },
+      "SpecFulfillmentBindItem" : {
+        "type" : "object",
+        "properties" : {
+          "methodId" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "priceDeltaOverride" : {
+            "type" : "number"
+          },
+          "manualStockMode" : {
+            "type" : "string"
+          },
+          "manualStockQty" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "UpdateSiteConfigBody" : {
+        "type" : "object",
+        "properties" : {
+          "siteName" : {
+            "type" : "string"
+          },
+          "announcement" : {
+            "type" : "string"
+          },
+          "supportTg" : {
+            "type" : "string"
+          },
+          "supportWechat" : {
+            "type" : "string"
+          },
+          "supportEmail" : {
+            "type" : "string"
+          },
+          "supportHours" : {
+            "type" : "string"
+          },
+          "upcomingBrands" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "ApiResultSiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SiteConfigVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "siteName" : {
+            "type" : "string"
+          },
+          "announcement" : {
+            "type" : "string"
+          },
+          "supportContact" : {
+            "$ref" : "#/components/schemas/SupportContactVO"
+          },
+          "upcomingBrands" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "SupportContactVO" : {
+        "type" : "object",
+        "properties" : {
+          "tg" : {
+            "type" : "string"
+          },
+          "wechat" : {
+            "type" : "string"
+          },
+          "email" : {
+            "type" : "string"
+          },
+          "hours" : {
+            "type" : "string"
+          }
+        }
+      },
+      "PaymentMethodUpdateBody" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultPaymentMethodAdminVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PaymentMethodAdminVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PaymentMethodAdminVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "providerCode" : {
+            "type" : "string"
+          },
+          "subChannel" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "gatewayBaseUrl" : {
+            "type" : "string"
+          },
+          "gatewayPidMasked" : {
+            "type" : "string"
+          },
+          "gatewayKeyConfigured" : {
+            "type" : "boolean"
+          },
+          "gatewayCid" : {
+            "type" : "string"
+          },
+          "checkoutMode" : {
+            "type" : "string"
+          },
+          "originalRefundEnabled" : {
+            "type" : "boolean"
+          },
+          "manualQrFileKey" : {
+            "type" : "string"
+          },
+          "manualQrPublicUrl" : {
+            "type" : "string"
+          },
+          "manualQrReceiverName" : {
+            "type" : "string"
+          },
+          "manualQrInstructions" : {
+            "type" : "string"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ManualQrConfigBody" : {
+        "type" : "object",
+        "properties" : {
+          "qrFileKey" : {
+            "type" : "string"
+          },
+          "receiverName" : {
+            "type" : "string"
+          },
+          "instructions" : {
+            "type" : "string"
+          }
+        }
+      },
+      "GatewayConfigBody" : {
+        "type" : "object",
+        "properties" : {
+          "gatewayBaseUrl" : {
+            "type" : "string"
+          },
+          "pid" : {
+            "type" : "string"
+          },
+          "key" : {
+            "type" : "string"
+          },
+          "cid" : {
+            "type" : "string"
+          },
+          "checkoutMode" : {
+            "type" : "string"
+          },
+          "originalRefundEnabled" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "FulfillmentMethodBody" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "priceDelta" : {
+            "type" : "number"
+          },
+          "requiredFieldsJson" : {
+            "type" : "string"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultFulfillmentMethodVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/FulfillmentMethodVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "FulfillmentMethodVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "type" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "priceDelta" : {
+            "type" : "string"
+          },
+          "requiredFieldsJson" : {
+            "type" : "string"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "CategoryBody" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "iconUrl" : {
+            "type" : "string"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        }
+      },
+      "AdminCategoryVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "iconUrl" : {
+            "type" : "string"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultAdminCategoryVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminCategoryVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "BrandBody" : {
+        "type" : "object",
+        "properties" : {
+          "categoryId" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "name" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "subtitle" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "logoUrl" : {
+            "type" : "string"
+          },
+          "coverUrl" : {
+            "type" : "string"
+          },
+          "featured" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultBrandVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/BrandVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "BrandVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "categoryId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "subtitle" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "logoUrl" : {
+            "type" : "string"
+          },
+          "coverUrl" : {
+            "type" : "string"
+          },
+          "featured" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "CreateBody" : {
         "type" : "object",
         "properties" : {
@@ -918,6 +3881,684 @@
           }
         }
       },
+      "ImportCodesBody" : {
+        "type" : "object",
+        "properties" : {
+          "batchNo" : {
+            "type" : "string"
+          },
+          "codesText" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ApiResultVoucherImportResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/VoucherImportResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "VoucherImportResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "batchNo" : {
+            "type" : "string"
+          },
+          "successCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "duplicateCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failedLines" : {
+            "type" : "array",
+            "items" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "autoFulfilledOrders" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultVoucherRevealVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/VoucherRevealVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "VoucherRevealVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "poolId" : {
+            "type" : "string"
+          },
+          "batchNo" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "code" : {
+            "type" : "string"
+          }
+        }
+      },
+      "InvalidateCodeBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ConfirmRefundBody" : {
+        "type" : "object",
+        "properties" : {
+          "note" : {
+            "type" : "string"
+          }
+        }
+      },
+      "AdminRefundVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "refundNo" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "paymentRecordId" : {
+            "type" : "string"
+          },
+          "refundMode" : {
+            "type" : "string"
+          },
+          "channelRefundNo" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "highRiskVoucherExposed" : {
+            "type" : "boolean"
+          },
+          "requestedBy" : {
+            "type" : "string"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "confirmedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "succeededAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultAdminRefundVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminRefundVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultPaymentSyncResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PaymentSyncResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PaymentSyncResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "gatewayState" : {
+            "type" : "string"
+          },
+          "confirmOutcome" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultResendEmailVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ResendEmailVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ResendEmailVO" : {
+        "type" : "object",
+        "properties" : {
+          "outboxTaskId" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ReasonBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "CreateRefundBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "refundMode" : {
+            "type" : "string"
+          },
+          "highRiskAcknowledged" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "ConfirmPaymentBody" : {
+        "type" : "object",
+        "properties" : {
+          "channelTradeNo" : {
+            "type" : "string"
+          },
+          "note" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultConfirmPaymentResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ConfirmPaymentResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ConfirmPaymentResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "outcome" : {
+            "type" : "string"
+          }
+        }
+      },
+      "CancelOrderBody" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultManualWorkOrderVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ManualWorkOrderVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ManualWorkOrderVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "buyerEmail" : {
+            "type" : "string"
+          },
+          "productNameSnapshot" : {
+            "type" : "string"
+          },
+          "specNameSnapshot" : {
+            "type" : "string"
+          },
+          "publicFields" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          },
+          "hasSecretFields" : {
+            "type" : "boolean"
+          },
+          "secretWipedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "assignedAdminId" : {
+            "type" : "string"
+          },
+          "resultMessage" : {
+            "type" : "string"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "internalNote" : {
+            "type" : "string"
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "completedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultManualSecretRevealVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/ManualSecretRevealVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ManualSecretRevealVO" : {
+        "type" : "object",
+        "properties" : {
+          "workOrderId" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "secretFields" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "FailManualBody" : {
+        "type" : "object",
+        "properties" : {
+          "failureReason" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "internalNote" : {
+            "type" : "string"
+          }
+        }
+      },
+      "CompleteManualBody" : {
+        "type" : "object",
+        "properties" : {
+          "resultMessage" : {
+            "type" : "string"
+          },
+          "internalNote" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultUploadedFileVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UploadedFileVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UploadedFileVO" : {
+        "type" : "object",
+        "properties" : {
+          "fileKey" : {
+            "type" : "string"
+          },
+          "publicUrl" : {
+            "type" : "string"
+          },
+          "visibility" : {
+            "type" : "string"
+          },
+          "contentType" : {
+            "type" : "string"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "TotpVerifyBody" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "AdminProfileVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "username" : {
+            "type" : "string"
+          },
+          "totpEnabled" : {
+            "type" : "boolean"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "lastLoginAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultAdminProfileVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminProfileVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultLogoutAllVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/LogoutAllVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "LogoutAllVO" : {
+        "type" : "object",
+        "properties" : {
+          "revokedSessions" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "LoginBody" : {
+        "type" : "object",
+        "properties" : {
+          "username" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "password" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ApiResultLoginResponseVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/LoginResponseVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "LoginResponseVO" : {
+        "type" : "object",
+        "properties" : {
+          "totpRequired" : {
+            "type" : "boolean"
+          },
+          "admin" : {
+            "$ref" : "#/components/schemas/AdminProfileVO"
+          }
+        }
+      },
       "ApiResultSpecOptionsVO" : {
         "type" : "object",
         "properties" : {
@@ -1048,65 +4689,6 @@
             "items" : {
               "$ref" : "#/components/schemas/PaymentOptionVO"
             }
-          }
-        }
-      },
-      "ApiResultSiteConfigVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/SiteConfigVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "SiteConfigVO" : {
-        "type" : "object",
-        "properties" : {
-          "siteName" : {
-            "type" : "string"
-          },
-          "announcement" : {
-            "type" : "string"
-          },
-          "supportContact" : {
-            "$ref" : "#/components/schemas/SupportContactVO"
-          },
-          "upcomingBrands" : {
-            "type" : "array",
-            "items" : {
-              "type" : "string"
-            }
-          }
-        }
-      },
-      "SupportContactVO" : {
-        "type" : "object",
-        "properties" : {
-          "tg" : {
-            "type" : "string"
-          },
-          "wechat" : {
-            "type" : "string"
-          },
-          "email" : {
-            "type" : "string"
-          },
-          "hours" : {
-            "type" : "string"
           }
         }
       },
@@ -1462,6 +5044,1088 @@
           }
         }
       },
+      "ApiResultListVoucherPoolVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/VoucherPoolVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultPageDataVoucherCodeItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataVoucherCodeItemVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataVoucherCodeItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/VoucherCodeItemVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "VoucherCodeItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "poolId" : {
+            "type" : "string"
+          },
+          "batchNo" : {
+            "type" : "string"
+          },
+          "codeMask" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "deliveredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "invalidatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultListSpecSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SpecSummaryVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SpecSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "brandId" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "price" : {
+            "type" : "string"
+          },
+          "costPrice" : {
+            "type" : "string"
+          },
+          "upstreamCode" : {
+            "type" : "string"
+          },
+          "mustReadAck" : {
+            "type" : "boolean"
+          },
+          "redeemUrl" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultPageDataAdminRefundVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataAdminRefundVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataAdminRefundVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AdminRefundVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "AdminPaymentRecordVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "providerCode" : {
+            "type" : "string"
+          },
+          "channelTradeNo" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "paidAmount" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "paidAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "callbacks" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/CallbackLogItemVO"
+            }
+          }
+        }
+      },
+      "ApiResultPageDataAdminPaymentRecordVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataAdminPaymentRecordVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "CallbackLogItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "providerCode" : {
+            "type" : "string"
+          },
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "channelTradeNo" : {
+            "type" : "string"
+          },
+          "callbackAmount" : {
+            "type" : "string"
+          },
+          "signatureValid" : {
+            "type" : "boolean"
+          },
+          "amountValid" : {
+            "type" : "boolean"
+          },
+          "processResult" : {
+            "type" : "string"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "payloadRedacted" : {
+            "type" : "string"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "receivedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataAdminPaymentRecordVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AdminPaymentRecordVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultListPaymentMethodAdminVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/PaymentMethodAdminVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultPageDataOutboxTaskVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataOutboxTaskVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OutboxTaskVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "idempotencyKey" : {
+            "type" : "string"
+          },
+          "taskType" : {
+            "type" : "string"
+          },
+          "businessId" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "maxAttempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "nextRetryAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "lastError" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataOutboxTaskVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OutboxTaskVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "AdminOrderSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "email" : {
+            "type" : "string"
+          },
+          "productNameSnapshot" : {
+            "type" : "string"
+          },
+          "specNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentType" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "needsAttention" : {
+            "type" : "boolean"
+          },
+          "attentionReason" : {
+            "type" : "string"
+          },
+          "proofSubmittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "voucherViewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "deliveryEmailSentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "paidAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "completedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultPageDataAdminOrderSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataAdminOrderSummaryVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataAdminOrderSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AdminOrderSummaryVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "AdminOrderDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "order" : {
+            "$ref" : "#/components/schemas/AdminOrderSummaryVO"
+          },
+          "redeemUrlSnapshot" : {
+            "type" : "string"
+          },
+          "redeemBtnTextSnapshot" : {
+            "type" : "string"
+          },
+          "redeemGuideSnapshot" : {
+            "type" : "string"
+          },
+          "deliveredVoucherId" : {
+            "type" : "string"
+          },
+          "deliveredVoucherMask" : {
+            "type" : "string"
+          },
+          "payments" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderPaymentItemVO"
+            }
+          },
+          "proofs" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderProofItemVO"
+            }
+          },
+          "notifications" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderNotificationItemVO"
+            }
+          },
+          "statusLogs" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderStatusLogItemVO"
+            }
+          },
+          "manualWorkOrder" : {
+            "$ref" : "#/components/schemas/ManualWorkOrderVO"
+          },
+          "refunds" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderRefundItemVO"
+            }
+          }
+        }
+      },
+      "ApiResultAdminOrderDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminOrderDetailVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderNotificationItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "channel" : {
+            "type" : "string"
+          },
+          "recipient" : {
+            "type" : "string"
+          },
+          "templateCode" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "providerMessageId" : {
+            "type" : "string"
+          },
+          "lastError" : {
+            "type" : "string"
+          },
+          "sentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderPaymentItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "paymentMethodId" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "providerCode" : {
+            "type" : "string"
+          },
+          "channelTradeNo" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "paidAmount" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "paidAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderProofItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "paymentRecordId" : {
+            "type" : "string"
+          },
+          "payerTradeNo" : {
+            "type" : "string"
+          },
+          "paidTimeClaimed" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "proofFileKey" : {
+            "type" : "string"
+          },
+          "proofImageUrl" : {
+            "type" : "string"
+          },
+          "remark" : {
+            "type" : "string"
+          },
+          "reviewStatus" : {
+            "type" : "string"
+          },
+          "reviewedBy" : {
+            "type" : "string"
+          },
+          "reviewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "rejectReason" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderRefundItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "refundNo" : {
+            "type" : "string"
+          },
+          "refundMode" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "requestedBy" : {
+            "type" : "string"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "confirmedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "succeededAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderStatusLogItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "fromOrderStatus" : {
+            "type" : "string"
+          },
+          "toOrderStatus" : {
+            "type" : "string"
+          },
+          "fromPaymentStatus" : {
+            "type" : "string"
+          },
+          "toPaymentStatus" : {
+            "type" : "string"
+          },
+          "fromFulfillmentStatus" : {
+            "type" : "string"
+          },
+          "toFulfillmentStatus" : {
+            "type" : "string"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "operatorId" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultTodoCenterVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TodoCenterVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "TodoCenterVO" : {
+        "type" : "object",
+        "properties" : {
+          "orders" : {
+            "$ref" : "#/components/schemas/PageDataAdminOrderSummaryVO"
+          },
+          "reasonCounts" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "totalAttentionCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultPageDataManualWorkOrderVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataManualWorkOrderVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataManualWorkOrderVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ManualWorkOrderVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultPageDataInventoryLogVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataInventoryLogVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "InventoryLogVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "poolId" : {
+            "type" : "string"
+          },
+          "voucherCodeId" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "batchNo" : {
+            "type" : "string"
+          },
+          "operatorId" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataInventoryLogVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/InventoryLogVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "AdminHealthVO" : {
         "type" : "object",
         "properties" : {
@@ -1502,6 +6166,231 @@
           "timestamp" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultListFulfillmentMethodVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/FulfillmentMethodVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultDashboardSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/DashboardSummaryVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "DashboardSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "todayOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "todayPaidOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "todayPaidRevenue" : {
+            "type" : "string"
+          },
+          "totalPaidOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "totalPaidRevenue" : {
+            "type" : "string"
+          },
+          "pendingAttentionCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "attentionByReason" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "lowStockPoolCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failedOutboxCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pendingOutboxCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultListAdminCategoryVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AdminCategoryVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultListBrandVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/BrandVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultPageDataAuditLogVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/PageDataAuditLogVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "AuditLogVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "adminId" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "targetType" : {
+            "type" : "string"
+          },
+          "targetId" : {
+            "type" : "string"
+          },
+          "detailJson" : {
+            "type" : "string"
+          },
+          "ip" : {
+            "type" : "string"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "PageDataAuditLogVO" : {
+        "type" : "object",
+        "properties" : {
+          "records" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/AuditLogVO"
+            }
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       }

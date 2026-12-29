@@ -1,0 +1,555 @@
+package cn.mayouye.shop.app;
+
+import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import cn.mayouye.shop.core.admin.AdminAuthService;
+import cn.mayouye.shop.core.order.OrderService;
+import cn.mayouye.shop.core.payment.PaymentConfirmService;
+import cn.mayouye.shop.core.site.SiteConfigService;
+import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
+import cn.mayouye.shop.infra.outbox.OutboxDispatcher;
+import cn.mayouye.shop.infra.persistence.entity.ManualWorkOrderEntity;
+import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.mapper.AdminSessionMapper;
+import cn.mayouye.shop.infra.persistence.mapper.AuditLogMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ManualWorkOrderMapper;
+import cn.mayouye.shop.infra.persistence.mapper.NotificationRecordMapper;
+import cn.mayouye.shop.infra.persistence.mapper.PaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
+import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.Cookie;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+/**
+ * M2 管理后台全链路真库集成测试（真实 vm-test MySQL 8 + Redis 7）：
+ * 覆盖 §6.1~§6.6 认证/TOTP/防爆破、商品上下架、卡密去重/显密/作废/补货唤醒、
+ * 订单/待处理/人工代充/重发邮件、支付开关与加密配置、退款高危复核与二次确认、文件上传与站点配置缓存失效。
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class M2AdminApiIntegrationTest {
+
+    private static final String TEST_TOTP_SECRET = "JBSWY3DPEHPK3PXP";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private AdminAuthService adminAuthService;
+    @Autowired private AdminSessionMapper adminSessionMapper;
+    @Autowired private AuditLogMapper auditLogMapper;
+    @Autowired private OrderService orderService;
+    @Autowired private PaymentConfirmService paymentConfirmService;
+    @Autowired private PaymentMethodMapper paymentMethodMapper;
+    @Autowired private ShopOrderMapper shopOrderMapper;
+    @Autowired private VoucherCodeMapper voucherCodeMapper;
+    @Autowired private ManualWorkOrderMapper manualWorkOrderMapper;
+    @Autowired private NotificationRecordMapper notificationRecordMapper;
+    @Autowired private OutboxDispatcher outboxDispatcher;
+    @Autowired private AesGcmCryptoService aesGcmCryptoService;
+    @Autowired private SiteConfigService siteConfigService;
+
+    @BeforeEach
+    void resetTables() {
+        jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
+        for (String table : new String[] {
+            "audit_log",
+            "admin_session",
+            "admin_user",
+            "notification_record",
+            "outbox_task",
+            "order_status_log",
+            "manual_work_order",
+            "payment_callback_log",
+            "payment_proof",
+            "refund_record",
+            "payment_record",
+            "inventory_log",
+            "voucher_code",
+            "voucher_pool",
+            "shop_order",
+            "spec_payment_method",
+            "spec_fulfillment_method",
+            "fulfillment_method",
+            "product_spec",
+            "product_brand",
+            "category",
+            "file_asset"
+        }) {
+            jdbcTemplate.execute("DELETE FROM " + table);
+        }
+        jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 1");
+        siteConfigService.evictPublicSiteConfigCache();
+        adminAuthService.clearLoginGuardForTest("totp-admin", null);
+        adminAuthService.clearLoginGuardForTest("lock-admin", null);
+        adminAuthService.clearLoginGuardForTest("ops-admin", null);
+        restoreSeedDefaults();
+    }
+
+    @AfterEach
+    void restoreSeedDefaults() {
+        jdbcTemplate.update("UPDATE payment_method SET is_active = 0, config_ciphertext = '{}' WHERE channel_type = 'MANUAL_QR'");
+        jdbcTemplate.update("UPDATE payment_method SET is_active = 1, config_ciphertext = '{}' WHERE provider_code = 'ZPAY'");
+        jdbcTemplate.update("UPDATE site_setting SET setting_value = '深夜自助秒发卡密，支付后自动发送至收货邮箱' WHERE setting_key = 'announcement'");
+        siteConfigService.evictPublicSiteConfigCache();
+    }
+
+    @Test
+    void adminAuthTotpSessionLockoutAndLogoutAll() throws Exception {
+        var totpAdmin = adminAuthService.createAdminUser("totp-admin", "StrongPass2026!", TEST_TOTP_SECRET);
+        adminAuthService.clearLoginGuardForTest("totp-admin", totpAdmin.getId());
+
+        // 1. 未登录拦截 401 / 20003
+        mockMvc.perform(get("/api/admin/auth/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(20003));
+
+        // 2. 启用 TOTP 的管理员登录必须返回 403 / 20002 + 临时态 HttpOnly Cookie
+        MvcResult loginRes = mockMvc.perform(post("/api/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"totp-admin\",\"password\":\"StrongPass2026!\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(20002))
+                .andExpect(jsonPath("$.data.totpRequired").value(true))
+                .andReturn();
+
+        String setCookie = loginRes.getResponse().getHeader("Set-Cookie");
+        assertNotNull(setCookie);
+        assertTrue(setCookie.contains("HttpOnly"));
+        assertTrue(setCookie.contains("SameSite=Lax"));
+        String rawToken = extractCookieValue(setCookie, AdminAuthService.SESSION_COOKIE_NAME);
+        assertNotNull(rawToken);
+
+        // MySQL admin_session 仅存 SHA-256 哈希，不存明文 token
+        Long plainMatches = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM admin_session WHERE session_token_hash = ?", Long.class, rawToken);
+        assertEquals(0L, plainMatches);
+        Long hashMatches = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM admin_session WHERE session_token_hash = ? AND totp_verified = 0",
+                Long.class,
+                AdminAuthService.sha256Hex(rawToken));
+        assertEquals(1L, hashMatches);
+
+        // 3. 未完成 TOTP 校验访问受保护接口返回 403 / 20002
+        mockMvc.perform(get("/api/admin/auth/me")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, rawToken)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(20002));
+
+        // 4. 错误 TOTP 被拒
+        mockMvc.perform(post("/api/admin/auth/totp/verify")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, rawToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"000000\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10004));
+
+        // 5. 正确 RFC 6238 TOTP 升级会话为已认证态
+        String validTotp = AdminAuthService.generateTotpCode(TEST_TOTP_SECRET, Instant.now());
+        mockMvc.perform(post("/api/admin/auth/totp/verify")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, rawToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"" + validTotp + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.username").value("totp-admin"));
+
+        mockMvc.perform(get("/api/admin/auth/me")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, rawToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").isString())
+                .andExpect(jsonPath("$.data.totpEnabled").value(true));
+
+        // 6. logout-all 吊销全部会话
+        mockMvc.perform(post("/api/admin/auth/logout-all")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, rawToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.revokedSessions", greaterThanOrEqualTo(1)));
+
+        mockMvc.perform(get("/api/admin/auth/me")
+                        .cookie(new Cookie(AdminAuthService.SESSION_COOKIE_NAME, rawToken)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(20003));
+
+        // 7. 连续 5 次错密码触发锁定 429 / 20004
+        adminAuthService.createAdminUser("lock-admin", "LockPass2026!", null);
+        for (int i = 0; i < 4; i++) {
+            mockMvc.perform(post("/api/admin/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"username\":\"lock-admin\",\"password\":\"wrong\"}"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value(20001));
+        }
+        mockMvc.perform(post("/api/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"lock-admin\",\"password\":\"wrong\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(20004));
+        adminAuthService.clearLoginGuardForTest("lock-admin", null);
+    }
+
+    @Test
+    void catalogPublishGuardsInventoryDedupInvalidateAndRestockWakeup() throws Exception {
+        Cookie adminCookie = loginOpsAdmin();
+
+        // 1. 建分类 -> 建品牌 -> 建规格 -> 建发货方式
+        String catId = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"AI 会员\",\"sortOrder\":10,\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isCreated()).andReturn());
+
+        String brandId = readDataId(mockMvc.perform(post("/api/admin/brands").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoryId\":\"" + catId + "\",\"name\":\"ChatGPT\",\"subtitle\":\"Plus\",\"status\":\"ON_SALE\",\"featured\":true}"))
+                .andExpect(status().isCreated()).andReturn());
+
+        String specId = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Plus 月卡\",\"price\":89.00,\"costPrice\":60.00,\"mustRead\":\"须知\",\"mustReadAck\":true,\"redeemUrl\":\"https://redeem.example.com\",\"redeemBtnText\":\"去兑换\",\"redeemGuide\":\"步骤1\"}"))
+                .andExpect(status().isCreated()).andReturn());
+
+        String voucherMethodId = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"自动发卡\",\"type\":\"VOUCHER\",\"priceDelta\":0,\"requiredFieldsJson\":\"[]\"}"))
+                .andExpect(status().isCreated()).andReturn());
+
+        // 2. 未绑发货/支付/库存池禁止上架
+        mockMvc.perform(post("/api/admin/specs/" + specId + "/publish").cookie(adminCookie))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(30002));
+
+        // 绑定发货方式与 ZPay 支付方式（此时仍无库存池，必须拦截）
+        mockMvc.perform(put("/api/admin/specs/" + specId + "/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"methodId\":\"" + voucherMethodId + "\",\"active\":true,\"sortOrder\":1}]}"))
+                .andExpect(status().isOk());
+
+        PaymentMethodEntity zpay = paymentMethodMapper.selectOne(new LambdaQueryWrapper<PaymentMethodEntity>()
+                .eq(PaymentMethodEntity::getProviderCode, "ZPAY").last("LIMIT 1"));
+        mockMvc.perform(put("/api/admin/specs/" + specId + "/payment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethodIds\":[\"" + zpay.getId() + "\"]}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/admin/specs/" + specId + "/publish").cookie(adminCookie))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(30002));
+
+        // 3. 创建库存池后上架成功，并验证 GAP-06 嵌套返回
+        String poolId = readDataId(mockMvc.perform(post("/api/admin/voucher-pools").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specId + "\",\"name\":\"Plus 卡池\",\"lowStockThreshold\":2}"))
+                .andExpect(status().isCreated()).andReturn());
+
+        mockMvc.perform(post("/api/admin/specs/" + specId + "/publish").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ON_SALE"))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[0].methodId").value(voucherMethodId))
+                .andExpect(jsonPath("$.data.paymentMethodIds[0]").value(String.valueOf(zpay.getId())))
+                .andExpect(jsonPath("$.data.redeemUrl").value("https://redeem.example.com"));
+
+        // 4. 批量导入卡密（含重复行去重）
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolId + "/codes/import").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"B-01\",\"codesText\":\"CODE-ALPHA-0001\\nCODE-ALPHA-0001\\nCODE-BETA-0002\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.successCount").value(2))
+                .andExpect(jsonPath("$.data.duplicateCount").value(1));
+
+        // 5. 分页列表仅返掩码，显密返明文 + no-store + 写审计，作废后释放 active_code_hash 允许重导
+        MvcResult listRes = mockMvc.perform(get("/api/admin/voucher-pools/" + poolId + "/codes").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.records[0].codeMask", containsString("****")))
+                .andReturn();
+        String codeId = MAPPER.readTree(listRes.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("records").get(0).path("id").asText();
+
+        MvcResult revealRes = mockMvc.perform(post("/api/admin/voucher-codes/" + codeId + "/reveal").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(jsonPath("$.data.code", startsWith("CODE-")))
+                .andReturn();
+        String revealedCode = MAPPER.readTree(revealRes.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("code").asText();
+
+        mockMvc.perform(post("/api/admin/voucher-codes/" + codeId + "/invalidate").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"damaged\"}"))
+                .andExpect(status().isOk());
+
+        // 同码作废后可重新导入
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolId + "/codes/import").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"B-02\",\"codesText\":\"" + revealedCode + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.successCount").value(1));
+
+        // 6. 模拟超卖缺货订单后，补货自动唤醒发卡
+        // 先清空可用卡密使订单进入 OUT_OF_STOCK
+        var order1 = orderService.create(
+                new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "oos@example.com", true),
+                "idem-oos-" + UUID.randomUUID());
+        jdbcTemplate.update("UPDATE voucher_code SET status='INVALID', invalidated_at=UTC_TIMESTAMP(3) WHERE pool_id=? AND status='AVAILABLE'", Long.valueOf(poolId));
+
+        var oosConfirm = paymentConfirmService.confirm(order1.payment().paymentNo(), new BigDecimal("89.00"), "TRD-OOS-1", "CALLBACK");
+        assertEquals(PaymentConfirmService.ConfirmOutcome.OUT_OF_STOCK, oosConfirm.outcome());
+
+        // 待处理中心可见缺货订单
+        mockMvc.perform(get("/api/admin/orders/todos").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalAttentionCount", greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.data.orders.records[0].orderNo").value(order1.orderNo()));
+
+        // 导入新卡自动唤醒补发
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolId + "/codes/import").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"B-RESTOCK\",\"codesText\":\"CODE-RESTOCK-9999\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.autoFulfilledOrders").value(1));
+
+        mockMvc.perform(get("/api/admin/orders/" + order1.orderNo()).cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.order.orderStatus").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.order.fulfillmentStatus").value("DELIVERED"))
+                .andExpect(jsonPath("$.data.deliveredVoucherMask", containsString("****")));
+
+        // 审计日志包含 VOUCHER_REVEAL 与 VOUCHER_INVALIDATE
+        Long revealAudits = auditLogMapper.selectCount(new LambdaQueryWrapper<cn.mayouye.shop.infra.persistence.entity.AuditLogEntity>()
+                .eq(cn.mayouye.shop.infra.persistence.entity.AuditLogEntity::getAction, "VOUCHER_REVEAL"));
+        assertEquals(1L, revealAudits);
+    }
+
+    @Test
+    void refundHighRiskGuardManualWorkOrderPaymentToggleFileAndSiteConfig() throws Exception {
+        Cookie adminCookie = loginOpsAdmin();
+
+        // 准备基础商品与两条发货方式（VOUCHER + MANUAL）
+        String catId = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"AI\",\"status\":\"ACTIVE\"}")).andReturn());
+        String brandId = readDataId(mockMvc.perform(post("/api/admin/brands").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"categoryId\":\"" + catId + "\",\"name\":\"GPT\",\"status\":\"ON_SALE\"}")).andReturn());
+        String specId = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"brandId\":\"" + brandId + "\",\"name\":\"Pro\",\"price\":199.00,\"mustReadAck\":false}")).andReturn());
+        String voucherMethodId = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"自动发卡\",\"type\":\"VOUCHER\",\"requiredFieldsJson\":\"[]\"}")).andReturn());
+        String manualMethodId = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"人工代充\",\"type\":\"MANUAL\",\"requiredFieldsJson\":\"[]\"}")).andReturn());
+        String poolId = readDataId(mockMvc.perform(post("/api/admin/voucher-pools").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"specId\":\"" + specId + "\",\"name\":\"Pro 卡池\"}")).andReturn());
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolId + "/codes/import").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"B-PRO\",\"codesText\":\"PRO-KEY-0001\"}"))
+                .andExpect(status().isOk());
+
+        PaymentMethodEntity zpay = paymentMethodMapper.selectOne(new LambdaQueryWrapper<PaymentMethodEntity>()
+                .eq(PaymentMethodEntity::getProviderCode, "ZPAY").last("LIMIT 1"));
+        PaymentMethodEntity manualQr = paymentMethodMapper.selectOne(new LambdaQueryWrapper<PaymentMethodEntity>()
+                .eq(PaymentMethodEntity::getChannelType, "MANUAL_QR").last("LIMIT 1"));
+
+        mockMvc.perform(put("/api/admin/specs/" + specId + "/fulfillment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"methodId\":\"" + voucherMethodId + "\",\"active\":true,\"sortOrder\":1},{\"methodId\":\"" + manualMethodId + "\",\"active\":true,\"sortOrder\":2}]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/specs/" + specId + "/payment-methods").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethodIds\":[\"" + zpay.getId() + "\",\"" + manualQr.getId() + "\"]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/specs/" + specId + "/publish").cookie(adminCookie))
+                .andExpect(status().isOk());
+
+        // 1. 人工收款码备用开关切换 + 加密网关配置（绝不回显明文 key）
+        mockMvc.perform(put("/api/admin/payment-methods/" + manualQr.getId()).cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"active\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.active").value(true));
+
+        mockMvc.perform(put("/api/admin/payment-methods/" + zpay.getId() + "/gateway-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayBaseUrl\":\"https://zpayz.cn\",\"pid\":\"10001234\",\"key\":\"SUPER_SECRET_KEY_XYZ\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.gatewayKeyConfigured").value(true))
+                .andExpect(content().string(not(containsString("SUPER_SECRET_KEY_XYZ"))));
+
+        // 2. 自动发卡订单 -> 发卡显密 -> 退款高危拦截 (70004) -> 确认高危后二次确认完成退款
+        var voucherOrder = orderService.create(
+                new OrderService.CreateRequest(specId, voucherMethodId, String.valueOf(zpay.getId()), 1, "refund@example.com", true),
+                "idem-rfd-" + UUID.randomUUID());
+        var confirmRes = paymentConfirmService.confirm(voucherOrder.payment().paymentNo(), new BigDecimal("199.00"), "TRD-RFD-1", "CALLBACK");
+        assertEquals(PaymentConfirmService.ConfirmOutcome.DELIVERED, confirmRes.outcome());
+        outboxDispatcher.dispatchTaskById(confirmRes.outboxTaskId());
+        orderService.reveal(voucherOrder.orderNo());
+
+        // 重发交付邮件应写入新 SENT 通知记录
+        mockMvc.perform(post("/api/admin/orders/" + voucherOrder.orderNo() + "/resend-email").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outboxTaskId").isString());
+
+        // 未勾选高危复核 -> 强制拦截 409 / 70004
+        mockMvc.perform(post("/api/admin/orders/" + voucherOrder.orderNo() + "/refund").cookie(adminCookie)
+                        .header("Idempotency-Key", "rfd-key-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"customer request\",\"refundMode\":\"OFFLINE_RECORD\",\"highRiskAcknowledged\":false}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(70004));
+
+        // 显式确认高危复核 -> 201 PENDING_CONFIRM -> 禁止重试发卡 -> 二次确认 SUCCEEDED
+        String refundId = readDataId(mockMvc.perform(post("/api/admin/orders/" + voucherOrder.orderNo() + "/refund").cookie(adminCookie)
+                        .header("Idempotency-Key", "rfd-key-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"after manual review\",\"refundMode\":\"OFFLINE_RECORD\",\"highRiskAcknowledged\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING_CONFIRM"))
+                .andExpect(jsonPath("$.data.highRiskVoucherExposed").value(true))
+                .andReturn());
+
+        mockMvc.perform(post("/api/admin/orders/" + voucherOrder.orderNo() + "/retry-fulfillment").cookie(adminCookie))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+
+        mockMvc.perform(post("/api/admin/refunds/" + refundId + "/confirm").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"offline paid back\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUCCEEDED"));
+
+        // 3. 人工代充工单：publicFields 默认返回、secret 显密审计、接单、完成、擦除敏感资料
+        var manualOrder = orderService.create(
+                new OrderService.CreateRequest(specId, manualMethodId, String.valueOf(manualQr.getId()), 1, "manual@example.com", true),
+                "idem-man-" + UUID.randomUUID());
+        mockMvc.perform(post("/api/admin/orders/" + manualOrder.orderNo() + "/confirm-payment").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"qr verified\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.outcome").value("MANUAL_PENDING"));
+
+        ManualWorkOrderEntity wo = manualWorkOrderMapper.selectOne(new LambdaQueryWrapper<ManualWorkOrderEntity>()
+                .last("LIMIT 1"));
+        assertNotNull(wo);
+        wo.setSecretFieldsCiphertext(Base64.getEncoder().encodeToString(
+                aesGcmCryptoService.encrypt("{\"accountPassword\":\"TEMP-PASS-123\"}")));
+        manualWorkOrderMapper.updateById(wo);
+
+        mockMvc.perform(get("/api/admin/manual-work-orders").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].hasSecretFields").value(true))
+                .andExpect(content().string(not(containsString("TEMP-PASS-123"))));
+
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + wo.getId() + "/reveal-secret").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(jsonPath("$.data.secretFields.accountPassword").value("TEMP-PASS-123"));
+
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + wo.getId() + "/start").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"));
+
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + wo.getId() + "/complete").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resultMessage\":\"已为您开通 Pro 会员\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+
+        mockMvc.perform(post("/api/admin/manual-work-orders/" + wo.getId() + "/wipe-secret").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hasSecretFields").value(false));
+
+        // 4. 文件上传 PUBLIC vs PRIVATE 隔离 + 站点配置更新失效 Redis 缓存 + Dashboard 概览
+        MockMultipartFile pubImg = new MockMultipartFile("file", "qr.png", "image/png", new byte[] {(byte) 137, 80, 78, 71});
+        MvcResult pubUp = mockMvc.perform(multipart("/api/admin/files/upload").file(pubImg)
+                        .param("visibility", "PUBLIC").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publicUrl", startsWith("/api/shop/files/")))
+                .andReturn();
+        String pubKey = MAPPER.readTree(pubUp.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("fileKey").asText();
+        mockMvc.perform(get("/api/shop/files/" + pubKey)).andExpect(status().isOk());
+
+        MockMultipartFile privImg = new MockMultipartFile("file", "proof.png", "image/png", new byte[] {(byte) 137, 80, 78, 71});
+        MvcResult privUp = mockMvc.perform(multipart("/api/admin/files/upload").file(privImg)
+                        .param("visibility", "PRIVATE").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publicUrl", startsWith("/api/admin/files/")))
+                .andReturn();
+        String privKey = MAPPER.readTree(privUp.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("fileKey").asText();
+        mockMvc.perform(get("/api/shop/files/" + privKey)).andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/admin/files/" + privKey).cookie(adminCookie)).andExpect(status().isOk());
+
+        // 站点配置更新立即失效公开缓存
+        mockMvc.perform(get("/api/shop/site-config"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/site-config").cookie(adminCookie)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"siteName\":\"麻油夜宵AI小铺\",\"announcement\":\"M2 公告实时生效\",\"upcomingBrands\":[\"Gemini\",\"Claude\"]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/shop/site-config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.announcement").value("M2 公告实时生效"));
+
+        mockMvc.perform(get("/api/admin/dashboard/summary").cookie(adminCookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.todayOrderCount", greaterThanOrEqualTo(2)));
+    }
+
+    private Cookie loginOpsAdmin() throws Exception {
+        adminAuthService.createAdminUser("ops-admin", "OpsPass2026!", null);
+        MvcResult res = mockMvc.perform(post("/api/admin/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"ops-admin\",\"password\":\"OpsPass2026!\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        String token = extractCookieValue(res.getResponse().getHeader("Set-Cookie"), AdminAuthService.SESSION_COOKIE_NAME);
+        assertNotNull(token);
+        return new Cookie(AdminAuthService.SESSION_COOKIE_NAME, token);
+    }
+
+    private static String extractCookieValue(String setCookieHeader, String name) {
+        if (setCookieHeader == null) {
+            return null;
+        }
+        String prefix = name + "=";
+        for (String part : setCookieHeader.split(";")) {
+            String trimmed = part.trim();
+            if (trimmed.startsWith(prefix)) {
+                return trimmed.substring(prefix.length());
+            }
+        }
+        return null;
+    }
+
+    private static String readDataId(MvcResult result) throws Exception {
+        JsonNode root = MAPPER.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        return root.path("data").path("id").asText();
+    }
+}

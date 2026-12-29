@@ -61,6 +61,7 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
             JsonNode payload = OBJECT_MAPPER.readTree(task.getPayloadJson());
             long orderId = payload.path("orderId").asLong();
             String templateCode = payload.path("templateCode").asText("ORDER_DELIVERED");
+            boolean forceResend = payload.path("forceResend").asBoolean(false);
             if (orderId <= 0) {
                 throw new IllegalArgumentException("Invalid orderId in outbox payload");
             }
@@ -74,21 +75,23 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
                 }
             }
 
-            // 发信级幂等校验：同订单同模板已 SENT 不重复发送
-            Long alreadySent = notificationRecordMapper.selectCount(new LambdaQueryWrapper<NotificationRecordEntity>()
-                    .eq(NotificationRecordEntity::getOrderId, orderId)
-                    .eq(NotificationRecordEntity::getChannel, "EMAIL")
-                    .eq(NotificationRecordEntity::getTemplateCode, templateCode)
-                    .eq(NotificationRecordEntity::getStatus, "SENT"));
-            if (alreadySent != null && alreadySent > 0) {
-                return;
+            // 发信级幂等校验：自动发信同订单同模板已 SENT 不重复发送；管理员显式重发允许补发
+            if (!forceResend) {
+                Long alreadySent = notificationRecordMapper.selectCount(new LambdaQueryWrapper<NotificationRecordEntity>()
+                        .eq(NotificationRecordEntity::getOrderId, orderId)
+                        .eq(NotificationRecordEntity::getChannel, "EMAIL")
+                        .eq(NotificationRecordEntity::getTemplateCode, templateCode)
+                        .eq(NotificationRecordEntity::getStatus, "SENT"));
+                if (alreadySent != null && alreadySent > 0) {
+                    return;
+                }
             }
 
             ShopOrderEntity order = shopOrderMapper.selectById(orderId);
             if (order == null) {
                 throw new IllegalStateException("Order not found for email task: orderId=" + orderId);
             }
-            if ("ORDER_DELIVERED".equals(templateCode) && order.getDeliveryEmailSentAt() != null) {
+            if (!forceResend && "ORDER_DELIVERED".equals(templateCode) && order.getDeliveryEmailSentAt() != null) {
                 return;
             }
 
