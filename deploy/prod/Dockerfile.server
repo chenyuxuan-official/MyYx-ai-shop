@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1.7
+FROM maven:3.9.9-eclipse-temurin-21 AS build
+WORKDIR /workspace
+COPY server/pom.xml server/pom.xml
+COPY server/shop-common/pom.xml server/shop-common/pom.xml
+COPY server/shop-infra/pom.xml server/shop-infra/pom.xml
+COPY server/shop-payment-gateway/pom.xml server/shop-payment-gateway/pom.xml
+COPY server/shop-core/pom.xml server/shop-core/pom.xml
+COPY server/shop-app/pom.xml server/shop-app/pom.xml
+RUN mvn -B -f server/pom.xml -pl shop-app -am dependency:go-offline
+COPY server server
+RUN mvn -B -f server/pom.xml -pl shop-app -am clean package -DskipTests
+
+FROM eclipse-temurin:21-jre-jammy AS runtime
+WORKDIR /app
+RUN apt-get update     && apt-get install -y --no-install-recommends curl     && rm -rf /var/lib/apt/lists/*     && groupadd --system --gid 10001 shop     && useradd --system --uid 10001 --gid shop --home-dir /nonexistent --shell /usr/sbin/nologin shop
+COPY --from=build /workspace/server/shop-app/target/shop-app-*.jar /app/shop-app.jar
+RUN mkdir -p /var/lib/shop/uploads && chown -R shop:shop /var/lib/shop && chown shop:shop /app/shop-app.jar
+USER shop:shop
+ENV JAVA_TOOL_OPTIONS="-Xms128m -Xmx256m -XX:MaxMetaspaceSize=112m -XX:ReservedCodeCacheSize=48m -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError"
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
+ENTRYPOINT ["java", "-jar", "/app/shop-app.jar"]

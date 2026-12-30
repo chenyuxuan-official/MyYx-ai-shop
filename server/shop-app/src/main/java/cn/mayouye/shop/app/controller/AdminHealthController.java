@@ -6,6 +6,7 @@ import cn.mayouye.shop.infra.redis.RedisGuardService;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,14 +20,18 @@ public class AdminHealthController {
     private final JdbcTemplate jdbcTemplate;
     private final RedisGuardService redisGuardService;
     private final OutboxTaskMapper outboxTaskMapper;
+    private final String mailProvider;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AdminHealthController(
             JdbcTemplate jdbcTemplate,
             RedisGuardService redisGuardService,
-            OutboxTaskMapper outboxTaskMapper) {
+            OutboxTaskMapper outboxTaskMapper,
+            @Value("${shop.mail.provider:mock}") String mailProvider) {
         this.jdbcTemplate = jdbcTemplate;
         this.redisGuardService = redisGuardService;
         this.outboxTaskMapper = outboxTaskMapper;
+        this.mailProvider = mailProvider;
     }
 
     public record AdminHealthVO(
@@ -51,7 +56,8 @@ public class AdminHealthController {
         String redisStatus = redisGuardService.pingRedis() ? "UP" : "DEGRADED";
         String overall = "UP".equals(dbStatus) ? "UP" : "DOWN";
         return ApiResult.ok(
-                new AdminHealthVO(overall, dbStatus, redisStatus, "MOCK_LOG", backlog),
+                new AdminHealthVO(overall, dbStatus, redisStatus,
+                        "resend".equalsIgnoreCase(mailProvider) ? "RESEND" : "MOCK_LOG", backlog),
                 TraceIdFilter.currentTraceId());
     }
 }

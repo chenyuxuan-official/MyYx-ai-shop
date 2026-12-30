@@ -2,7 +2,9 @@ package cn.mayouye.shop.app;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -82,6 +84,13 @@ class CheckoutEmailCodeIntegrationTest {
     private Long specId;
     private Long voucherMethodId;
     private Long mockPaymentMethodId;
+
+    @Test
+    void publicHealthIsUnauthenticatedAndReportsDatabaseUp() throws Exception {
+        mockMvc.perform(get("/api/health"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"status\":\"UP\"}"));
+    }
 
     @BeforeEach
     void setUp() {
@@ -227,7 +236,7 @@ class CheckoutEmailCodeIntegrationTest {
     @Test
     void httpSendCooldownIsPerEmailReportsRemainingAndDoesNotConsumeHourlyQuota() throws Exception {
         mockMvc.perform(post("/api/shop/orders/email-code/send")
-                        .header("X-Forwarded-For", ip)
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + email + "\"}"))
                 .andExpect(status().isOk())
@@ -238,7 +247,7 @@ class CheckoutEmailCodeIntegrationTest {
         // 60s 内同邮箱再次请求（重复 6 次）必须全部被 60s 冷却拦截，且不得消耗每小时 5 次配额
         for (int i = 0; i < 6; i++) {
             mockMvc.perform(post("/api/shop/orders/email-code/send")
-                            .header("X-Forwarded-For", ip)
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"email\":\"" + email + "\"}"))
                     .andExpect(status().isTooManyRequests())
@@ -248,7 +257,7 @@ class CheckoutEmailCodeIntegrationTest {
 
         // 不同邮箱不受该邮箱 60s 冷却影响
         mockMvc.perform(post("/api/shop/orders/email-code/send")
-                        .header("X-Forwarded-For", otherIp)
+                        .with(req -> { req.setRemoteAddr(otherIp); return req; })
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"" + otherEmail + "\"}"))
                 .andExpect(status().isOk())
@@ -266,6 +275,31 @@ class CheckoutEmailCodeIntegrationTest {
         assertEquals(ErrorCode.TOO_MANY_REQUESTS, hourlyEx.errorCode());
         assertTrue(hourlyEx.getMessage().contains("每小时"));
         assertEquals(0, redis.getCheckoutSendCooldownRemainingSec(hash), "Hourly rejection must clear cooldown key");
+    }
+
+    @Test
+    void forgedForwardedForHeaderCannotBypassIpHourlyLimit() throws Exception {
+        String actualIp = "198.51.100.77";
+        ipsToClean.add(actualIp);
+        for (int i = 0; i < 20; i++) {
+            String address = "xff-bypass-" + i + "@example.com";
+            emailsToClean.add(address);
+            mockMvc.perform(post("/api/shop/orders/email-code/send")
+                            .with(req -> { req.setRemoteAddr(actualIp); return req; })
+                            .header("X-Forwarded-For", "203.0.113." + (i + 1))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + address + "\"}"))
+                    .andExpect(status().isOk());
+        }
+        String extra = "xff-bypass-extra@example.com";
+        emailsToClean.add(extra);
+        mockMvc.perform(post("/api/shop/orders/email-code/send")
+                        .with(req -> { req.setRemoteAddr(actualIp); return req; })
+                        .header("X-Forwarded-For", "192.0.2.99")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + extra + "\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value(ErrorCode.TOO_MANY_REQUESTS.code()));
     }
 
     @Test

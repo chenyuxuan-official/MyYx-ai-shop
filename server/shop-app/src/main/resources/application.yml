@@ -1,9 +1,18 @@
 server:
   port: 8080
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
 
 spring:
   application:
     name: mayouye-shop
+  servlet:
+    multipart:
+      max-file-size: 6MB
+      max-request-size: 10MB
   jackson:
     time-zone: UTC
   datasource:
@@ -59,6 +68,9 @@ shop:
       base-url: ${SHOP_MAIL_RESEND_BASE_URL:https://api.resend.com}
       api-key: ${RESEND_API_KEY:}
       from: ${RESEND_FROM_EMAIL:}
+  bootstrap:
+    admin-username: ${SHOP_BOOTSTRAP_ADMIN_USERNAME:}
+    admin-password: ${SHOP_BOOTSTRAP_ADMIN_PASSWORD:}
   payment:
     mock-enabled: ${SHOP_PAYMENT_MOCK_ENABLED:false}
     callback-base-url: ${SHOP_CALLBACK_BASE_URL:https://shop.example.com}

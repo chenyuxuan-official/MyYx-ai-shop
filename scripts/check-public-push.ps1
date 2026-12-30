@@ -165,7 +165,7 @@ function Scan-FileLines {
                 $val = $m.Value
                 if ($rule.MaskType -eq 'email') {
                     $dom = ($val.Split('@', 2)[1]).ToLowerInvariant()
-                    if ($SafeEmailDomains -contains $dom) { continue }
+                    if (($SafeEmailDomains -contains $dom) -or $dom.EndsWith('.example.com') -or $dom.EndsWith('.example.org') -or $dom.EndsWith('.example.net')) { continue }
                 }
                 if ($rule.MaskType -eq 'assign') {
                     $captured = $m.Groups[1].Value

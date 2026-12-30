@@ -18,6 +18,10 @@ secrets.local*
 .env.*
 !.env.example
 .envrc
+deploy/prod/dist/
+deploy/prod/ssl/
+deploy/prod/nginx/mayou-shop.conf
+deploy/prod/.env.prod*
 *.pem
 *.key
 *.p12

@@ -1,0 +1,35 @@
+# 生产 Nginx 模板。将占位路径替换为宿主机实际 dist 与 Origin CA 证书路径。
+# Cloudflare Origin Rule 将两个 hostname 的回源端口统一改写为 9444。
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+server {
+    listen 9444 ssl;
+    http2 on;
+    server_name shop.example.com;
+    root /srv/mayouye-shop/dist/web-store;
+    index index.html;
+    ssl_certificate /etc/nginx/ssl/mayouye-shop-origin.crt;
+    ssl_certificate_key /etc/nginx/ssl/mayouye-shop-origin.key;
+    include /etc/nginx/snippets/mayouye-shop-cloudflare-realip.conf;
+    client_max_body_size 10m;
+    location ^~ /api/admin/ { return 404; }
+    location /assets/ { try_files $uri =404; expires 7d; add_header Cache-Control "public, max-age=604800, immutable"; }
+    location /api/ { proxy_pass http://backend:8080; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; }
+    location / { try_files $uri $uri/ /index.html; }
+}
+
+server {
+    listen 9444 ssl;
+    http2 on;
+    server_name shop-admin.example.com;
+    root /srv/mayouye-shop/dist/web-admin;
+    index index.html;
+    ssl_certificate /etc/nginx/ssl/mayouye-shop-origin.crt;
+    ssl_certificate_key /etc/nginx/ssl/mayouye-shop-origin.key;
+    include /etc/nginx/snippets/mayouye-shop-cloudflare-realip.conf;
+    client_max_body_size 10m;
+    location ^~ /api/callbacks/ { return 404; }
+    location /assets/ { try_files $uri =404; expires 7d; add_header Cache-Control "public, max-age=604800, immutable"; }
+    location /api/ { proxy_pass http://backend:8080; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; }
+    location / { try_files $uri $uri/ /index.html; }
+}
