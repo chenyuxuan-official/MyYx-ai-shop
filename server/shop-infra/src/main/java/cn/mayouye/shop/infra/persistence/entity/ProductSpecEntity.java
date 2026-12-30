@@ -24,6 +24,7 @@ public class ProductSpecEntity {
     private String redeemGuide;
     private String demoVideoUrl;
     private String status;
+    private Instant archivedAt;
     private Integer sortOrder;
     private Instant createdAt;
     private Instant updatedAt;
@@ -58,6 +59,8 @@ public class ProductSpecEntity {
     public void setDemoVideoUrl(String demoVideoUrl) { this.demoVideoUrl = demoVideoUrl; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+    public Instant getArchivedAt() { return archivedAt; }
+    public void setArchivedAt(Instant archivedAt) { this.archivedAt = archivedAt; }
     public Integer getSortOrder() { return sortOrder; }
     public void setSortOrder(Integer sortOrder) { this.sortOrder = sortOrder; }
     public Instant getCreatedAt() { return createdAt; }

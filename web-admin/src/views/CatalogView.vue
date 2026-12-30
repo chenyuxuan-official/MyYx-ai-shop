@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type {
   AdminCategoryVO,
@@ -17,6 +17,7 @@ import {
   createCategory,
   createSpec,
   deleteCategory,
+  deleteSpec,
   getSpecDetail,
   listCategories,
   listPaymentMethods,
@@ -29,7 +30,7 @@ import {
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
 import { currentRoute, navigateTo } from '../router';
-import { formatAmount, formatShanghaiTime } from '../utils/format';
+import { formatAmount, formatShanghaiTime, getSpecStatusMeta } from '../utils/format';
 
 type ActiveTab = 'specs' | 'categories';
 type FulfillmentChoice = 'AUTO_CARD' | 'MANUAL_TOPUP';
@@ -52,7 +53,18 @@ const paymentMethods = ref<PaymentMethodAdminVO[]>([]);
 // 列表筛选
 const selectedCategoryId = ref<string>('ALL');
 const keyword = ref('');
+const showArchived = ref(false);
 const togglingSpecId = ref<string>('');
+const deletingSpecId = ref<string>('');
+const deletingCategoryId = ref<string>('');
+
+function isArchivedSpec(spec: SpecSummaryVO): boolean {
+  return spec.status === 'ARCHIVED';
+}
+
+function specRowClassName({ row }: { row: SpecSummaryVO }): string {
+  return isArchivedSpec(row) ? 'is-archived-row' : '';
+}
 
 const categoryNameMap = computed(() => {
   const map = new Map<string, string>();
@@ -107,8 +119,10 @@ const filteredSpecs = computed(() => {
   });
 });
 
+const activeSpecs = computed(() => specs.value.filter((s) => !isArchivedSpec(s)));
+
 const publishedSpecCount = computed(
-  () => specs.value.filter((s) => s.status === 'PUBLISHED' || s.status === 'ON_SALE').length,
+  () => activeSpecs.value.filter((s) => s.status === 'PUBLISHED' || s.status === 'ON_SALE').length,
 );
 
 const totalAutoCardAvailable = computed(() =>
@@ -117,8 +131,9 @@ const totalAutoCardAvailable = computed(() =>
 
 const manualSpecCount = computed(
   () =>
-    specs.value.filter((s) => resolveFulfillmentKind(resolvePrimaryFulfillment(s.fulfillmentMethods)) === 'MANUAL_TOPUP')
-      .length,
+    activeSpecs.value.filter(
+      (s) => resolveFulfillmentKind(resolvePrimaryFulfillment(s.fulfillmentMethods)) === 'MANUAL_TOPUP',
+    ).length,
 );
 
 function syncTabFromRoute(): void {
@@ -134,29 +149,36 @@ function handleSwitchTab(tab: ActiveTab): void {
   });
 }
 
+let loadSeq = 0;
+
 async function loadAll(): Promise<void> {
+  const seq = ++loadSeq;
   loading.value = true;
   try {
     const [catList, specList, poolList, payList] = await Promise.all([
       listCategories(),
-      listSpecs(),
+      listSpecs(undefined, showArchived.value),
       listVoucherPools(),
       listPaymentMethods(),
     ]);
+    if (seq !== loadSeq) return;
     categories.value = catList;
     specs.value = specList;
     voucherPools.value = poolList;
     paymentMethods.value = payList;
   } catch (err) {
+    if (seq !== loadSeq) return;
     ElMessage.error(getErrorMessage(err, '加载商品与分类数据失败'));
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) {
+      loading.value = false;
+    }
   }
 }
 
-// ==================== 商品上下架 ====================
+// ==================== 商品上下架 / 分级删除 ====================
 async function handleTogglePublish(spec: SpecSummaryVO, nextOn: boolean): Promise<void> {
-  if (!spec.id) return;
+  if (!spec.id || isArchivedSpec(spec)) return;
   togglingSpecId.value = spec.id;
   try {
     if (nextOn) {
@@ -171,6 +193,49 @@ async function handleTogglePublish(spec: SpecSummaryVO, nextOn: boolean): Promis
     ElMessage.error(getErrorMessage(err, nextOn ? '上架失败，请检查配置' : '下架失败'));
   } finally {
     togglingSpecId.value = '';
+  }
+}
+
+async function handleDeleteSpec(spec: SpecSummaryVO): Promise<void> {
+  if (!spec.id || isArchivedSpec(spec) || deletingSpecId.value) return;
+  const specName = spec.name || spec.id;
+  try {
+    await ElMessageBox.confirm(
+      h('div', { style: 'line-height: 1.65; color: var(--admin-text-secondary, #4a443d);' }, [
+        h('p', { style: 'margin: 0 0 8px; font-weight: 600; color: var(--admin-text-primary, #1c1917);' }, `确认删除商品「${specName}」？系统将按以下规则分级处理：`),
+        h('ul', { style: 'margin: 0; padding-left: 18px;' }, [
+          h('li', { style: 'margin-bottom: 4px;' }, '无历史订单：将彻底物理删除该商品及其空卡密池与相关配置；'),
+          h('li', { style: 'margin-bottom: 4px;' }, '有历史订单：将自动归档隐藏且不影响对账，顾客端不可见且不可下单；'),
+          h('li', null, '卡密库存保护：若卡密池仍有未发或锁定卡密，系统会自动拦截，需先前往「卡密管理」作废后再删除。'),
+        ]),
+      ]),
+      '删除商品',
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+
+  deletingSpecId.value = spec.id;
+  try {
+    const res = await deleteSpec(spec.id);
+    if (res.action === 'DELETED') {
+      ElMessage.success(res.message || `商品「${specName}」已彻底删除`);
+    } else if (res.action === 'ARCHIVED') {
+      ElMessage.success(res.message || `商品「${specName}」已归档隐藏`);
+    } else {
+      ElMessage.success(res.message || `商品「${specName}」处理完成`);
+    }
+    await loadAll();
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '删除商品失败'));
+  } finally {
+    deletingSpecId.value = '';
   }
 }
 
@@ -363,7 +428,7 @@ function openCreateSpec(): void {
 }
 
 async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
-  if (!spec.id) return;
+  if (!spec.id || isArchivedSpec(spec)) return;
   resetSpecForm();
   editingSpecId.value = spec.id;
   specDrawerVisible.value = true;
@@ -588,25 +653,40 @@ async function submitCategory(): Promise<void> {
 }
 
 async function handleDeleteCategory(cat: AdminCategoryVO): Promise<void> {
-  if (!cat.id) return;
+  if (!cat.id || deletingCategoryId.value) return;
+  const catName = cat.name || cat.id;
   try {
     await ElMessageBox.confirm(
-      `确认删除分类「${cat.name}」？若分类下仍有商品，系统将自动拦截保护。`,
+      `确认删除分类「${catName}」？若分类下已无商品（含已归档商品），将彻底物理删除；若仍有关联商品，将自动停用下线且不影响历史记录。`,
       '删除商品分类',
-      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+      {
+        type: 'warning',
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
     );
   } catch {
     return;
   }
+  deletingCategoryId.value = cat.id;
   try {
-    await deleteCategory(cat.id);
-    ElMessage.success('分类已删除');
-    if (selectedCategoryId.value === cat.id) {
-      selectedCategoryId.value = 'ALL';
+    const res = await deleteCategory(cat.id);
+    if (res.action === 'DELETED') {
+      ElMessage.success(res.message || `空分类「${catName}」已彻底删除`);
+      if (selectedCategoryId.value === cat.id) {
+        selectedCategoryId.value = 'ALL';
+      }
+    } else if (res.action === 'OFFLINED') {
+      ElMessage.success(res.message || `分类「${catName}」仍有关联商品，已自动停用下线`);
+    } else {
+      ElMessage.success(res.message || '分类处理完成');
     }
     await loadAll();
   } catch (err) {
     ElMessage.error(getErrorMessage(err, '删除分类失败'));
+  } finally {
+    deletingCategoryId.value = '';
   }
 }
 
@@ -633,7 +713,7 @@ onMounted(() => {
           @click="handleSwitchTab('specs')"
         >
           <span>商品列表</span>
-          <span class="tab-count mono-text">{{ specs.length }}</span>
+          <span class="tab-count mono-text">{{ activeSpecs.length }}</span>
         </button>
         <button
           type="button"
@@ -677,7 +757,7 @@ onMounted(() => {
             <div class="metric-label">在售商品</div>
             <div class="metric-value mono-text">
               {{ publishedSpecCount }}
-              <span class="metric-total">/ {{ specs.length }}</span>
+              <span class="metric-total">/ {{ activeSpecs.length }}</span>
             </div>
           </div>
           <span class="metric-badge">{{ categories.length }} 个分类</span>
@@ -732,26 +812,50 @@ onMounted(() => {
           </button>
         </div>
 
-        <el-input
-          v-model="keyword"
-          placeholder="搜索商品名称、分类或编码..."
-          clearable
-          style="width: 240px"
-        />
+        <div class="filter-controls">
+          <label class="archived-toggle">
+            <el-switch v-model="showArchived" size="small" @change="loadAll" />
+            <span>显示已归档</span>
+          </label>
+          <el-input
+            v-model="keyword"
+            placeholder="搜索商品名称、分类或编码..."
+            clearable
+            style="width: 240px"
+          />
+        </div>
       </div>
 
       <!-- 商品表格 -->
       <el-card shadow="never" class="section-card">
-        <el-table v-loading="loading" :data="filteredSpecs" style="width: 100%">
+        <el-table
+          v-loading="loading"
+          :data="filteredSpecs"
+          :row-class-name="specRowClassName"
+          style="width: 100%"
+        >
           <el-table-column label="商品名称 / 分类" min-width="260">
             <template #default="{ row }">
               <div class="spec-name-cell">
-                <div class="spec-name">{{ row.name }}</div>
+                <div class="spec-name-row">
+                  <span class="spec-name">{{ row.name }}</span>
+                  <el-tag
+                    v-if="isArchivedSpec(row)"
+                    :type="getSpecStatusMeta('ARCHIVED').type"
+                    size="small"
+                    effect="plain"
+                  >
+                    {{ getSpecStatusMeta('ARCHIVED').label }}
+                  </el-tag>
+                </div>
                 <div class="spec-sub-row">
                   <span class="cat-badge">
                     {{ (row.categoryId && categoryNameMap.get(row.categoryId)) || '未分类' }}
                   </span>
-                  <span v-if="row.upstreamCode" class="muted-text mono-text">
+                  <span v-if="isArchivedSpec(row) && row.archivedAt" class="muted-text mono-text">
+                    归档于 {{ formatShanghaiTime(row.archivedAt, false) }}
+                  </span>
+                  <span v-else-if="row.upstreamCode" class="muted-text mono-text">
                     {{ row.upstreamCode }}
                   </span>
                   <span v-else-if="row.description" class="muted-text spec-desc-clip">
@@ -782,8 +886,9 @@ onMounted(() => {
 
           <el-table-column label="库存 / 额度状态" min-width="175">
             <template #default="{ row }">
+              <span v-if="isArchivedSpec(row)" class="muted-text">已归档停售</span>
               <template
-                v-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
+                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
               >
                 <div class="stock-row">
                   <span
@@ -836,19 +941,47 @@ onMounted(() => {
 
           <el-table-column label="上下架" width="110">
             <template #default="{ row }">
+              <el-tag
+                v-if="isArchivedSpec(row)"
+                :type="getSpecStatusMeta('ARCHIVED').type"
+                size="small"
+                effect="plain"
+              >
+                {{ getSpecStatusMeta('ARCHIVED').label }}
+              </el-tag>
               <el-switch
+                v-else
                 :model-value="row.status === 'PUBLISHED' || row.status === 'ON_SALE'"
                 :loading="togglingSpecId === row.id"
+                :disabled="deletingSpecId === row.id"
                 @change="(val: string | number | boolean) => handleTogglePublish(row, Boolean(val))"
               />
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="100" fixed="right">
+          <el-table-column label="操作" width="140" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" text type="primary" @click="openEditSpec(row)">
-                编辑
-              </el-button>
+              <span v-if="isArchivedSpec(row)" class="muted-text">已归档</span>
+              <div v-else class="row-actions">
+                <el-button
+                  size="small"
+                  text
+                  type="primary"
+                  :disabled="deletingSpecId === row.id"
+                  @click="openEditSpec(row)"
+                >
+                  编辑
+                </el-button>
+                <el-button
+                  size="small"
+                  text
+                  type="danger"
+                  :loading="deletingSpecId === row.id"
+                  @click="handleDeleteSpec(row)"
+                >
+                  删除
+                </el-button>
+              </div>
             </template>
           </el-table-column>
 
@@ -897,7 +1030,13 @@ onMounted(() => {
               <el-button size="small" text type="primary" @click="openEditCategory(row)">
                 编辑
               </el-button>
-              <el-button size="small" text type="danger" @click="handleDeleteCategory(row)">
+              <el-button
+                size="small"
+                text
+                type="danger"
+                :loading="deletingCategoryId === row.id"
+                @click="handleDeleteCategory(row)"
+              >
                 删除
               </el-button>
             </template>
@@ -1476,16 +1615,61 @@ onMounted(() => {
   font-weight: 600;
 }
 
+.filter-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.archived-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-bg-surface);
+  color: var(--admin-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+}
+
 .spec-name-cell {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 
+.spec-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
 .spec-name {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--admin-text-primary);
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+:deep(.el-table__row.is-archived-row) {
+  background-color: var(--admin-bg-subtle);
+  opacity: 0.72;
+}
+
+:deep(.el-table__row.is-archived-row .spec-name) {
+  color: var(--admin-text-muted);
 }
 
 .spec-sub-row {

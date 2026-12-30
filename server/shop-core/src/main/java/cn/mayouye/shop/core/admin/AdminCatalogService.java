@@ -7,16 +7,20 @@ import cn.mayouye.shop.infra.persistence.entity.FulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.ProductBrandEntity;
 import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
+import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecFulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecPaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
 import cn.mayouye.shop.infra.persistence.mapper.CategoryMapper;
 import cn.mayouye.shop.infra.persistence.mapper.FulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ProductBrandMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
+import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecPaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -155,6 +159,7 @@ public class AdminCatalogService {
             String redeemUrl,
             String demoVideoUrl,
             String status,
+            Instant archivedAt,
             int sortOrder,
             Instant createdAt,
             Instant updatedAt) {}
@@ -176,11 +181,22 @@ public class AdminCatalogService {
             String redeemGuide,
             String demoVideoUrl,
             String status,
+            Instant archivedAt,
             int sortOrder,
             List<SpecFulfillmentBindingVO> fulfillmentMethods,
             List<String> paymentMethodIds,
             Instant createdAt,
             Instant updatedAt) {}
+
+    public record SpecDeleteResultVO(
+            String id,
+            String action,
+            String message) {}
+
+    public record CategoryDeleteResultVO(
+            String id,
+            String action,
+            String message) {}
 
     public record SpecCommand(
             String brandId,
@@ -222,6 +238,8 @@ public class AdminCatalogService {
     private final PaymentMethodMapper paymentMethodMapper;
     private final SpecPaymentMethodMapper specPaymentMethodMapper;
     private final VoucherPoolMapper voucherPoolMapper;
+    private final VoucherCodeMapper voucherCodeMapper;
+    private final ShopOrderMapper shopOrderMapper;
     private final AdminAuditService auditService;
 
     public AdminCatalogService(
@@ -233,6 +251,8 @@ public class AdminCatalogService {
             PaymentMethodMapper paymentMethodMapper,
             SpecPaymentMethodMapper specPaymentMethodMapper,
             VoucherPoolMapper voucherPoolMapper,
+            VoucherCodeMapper voucherCodeMapper,
+            ShopOrderMapper shopOrderMapper,
             AdminAuditService auditService) {
         this.categoryMapper = categoryMapper;
         this.productBrandMapper = productBrandMapper;
@@ -242,6 +262,8 @@ public class AdminCatalogService {
         this.paymentMethodMapper = paymentMethodMapper;
         this.specPaymentMethodMapper = specPaymentMethodMapper;
         this.voucherPoolMapper = voucherPoolMapper;
+        this.voucherCodeMapper = voucherCodeMapper;
+        this.shopOrderMapper = shopOrderMapper;
         this.auditService = auditService;
     }
 
@@ -302,16 +324,68 @@ public class AdminCatalogService {
     }
 
     @Transactional
-    public void deleteCategory(Long id, Long adminId, String ip) {
+    public CategoryDeleteResultVO deleteCategory(Long id, Long adminId, String ip) {
         CategoryEntity e = lockCategory(id);
         if (e == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "分类不存在");
         }
+        List<ProductBrandEntity> brands = productBrandMapper.selectList(
+                new LambdaQueryWrapper<ProductBrandEntity>()
+                        .eq(ProductBrandEntity::getCategoryId, id)
+                        .last("FOR UPDATE"));
+        List<Long> brandIds = brands.stream().map(ProductBrandEntity::getId).toList();
+        long totalSpecs = 0L;
+        long activeSpecs = 0L;
+        if (!brandIds.isEmpty()) {
+            Long totalCnt = productSpecMapper.selectCount(new LambdaQueryWrapper<ProductSpecEntity>()
+                    .in(ProductSpecEntity::getBrandId, brandIds));
+            totalSpecs = totalCnt == null ? 0L : totalCnt;
+            if (totalSpecs > 0) {
+                Long activeCnt = productSpecMapper.selectCount(new LambdaQueryWrapper<ProductSpecEntity>()
+                        .in(ProductSpecEntity::getBrandId, brandIds)
+                        .ne(ProductSpecEntity::getStatus, "ARCHIVED"));
+                activeSpecs = activeCnt == null ? 0L : activeCnt;
+            }
+        }
+        if (totalSpecs == 0L) {
+            if (!brandIds.isEmpty()) {
+                productBrandMapper.delete(new LambdaQueryWrapper<ProductBrandEntity>()
+                        .eq(ProductBrandEntity::getCategoryId, id));
+            }
+            categoryMapper.deleteById(id);
+            auditService.record(
+                    adminId,
+                    "CATEGORY_DELETE",
+                    "CATEGORY",
+                    String.valueOf(id),
+                    Map.of("name", e.getName(), "action", "DELETED"),
+                    ip);
+            return new CategoryDeleteResultVO(String.valueOf(id), "DELETED", "空分类已彻底删除");
+        }
+
+        Instant now = Instant.now();
         e.setStatus("OFFLINE");
-        e.setUpdatedAt(Instant.now());
+        e.setUpdatedAt(now);
         categoryMapper.updateById(e);
         ensureDefaultBrand(e);
-        auditService.record(adminId, "CATEGORY_OFFLINE", "CATEGORY", String.valueOf(id), Map.of("name", e.getName()), ip);
+        for (ProductBrandEntity brand : brands) {
+            if (!Integer.valueOf(1).equals(brand.getCategoryDefault()) && !"OFFLINE".equals(brand.getStatus())) {
+                brand.setStatus("OFFLINE");
+                brand.setUpdatedAt(now);
+                productBrandMapper.updateById(brand);
+            }
+        }
+        String message = activeSpecs > 0
+                ? "该分类下仍有未删除商品，已自动停用下线"
+                : "该分类下存在已归档历史商品记录，已自动停用下线（不影响历史对账）";
+        auditService.record(
+                adminId,
+                "CATEGORY_OFFLINE",
+                "CATEGORY",
+                String.valueOf(id),
+                Map.of("name", e.getName(), "action", "OFFLINED", "totalSpecs", totalSpecs, "activeSpecs", activeSpecs),
+                ip);
+        return new CategoryDeleteResultVO(String.valueOf(id), "OFFLINED", message);
     }
 
     // ==================== Brand ====================
@@ -414,11 +488,18 @@ public class AdminCatalogService {
     // ==================== Spec ====================
 
     public List<SpecSummaryVO> listSpecs(String brandId) {
+        return listSpecs(brandId, false);
+    }
+
+    public List<SpecSummaryVO> listSpecs(String brandId, boolean includeArchived) {
         LambdaQueryWrapper<ProductSpecEntity> query = new LambdaQueryWrapper<ProductSpecEntity>()
                 .orderByAsc(ProductSpecEntity::getSortOrder)
                 .orderByAsc(ProductSpecEntity::getId);
         if (brandId != null && !brandId.isBlank()) {
             query.eq(ProductSpecEntity::getBrandId, parseId(brandId, "brandId"));
+        }
+        if (!includeArchived) {
+            query.ne(ProductSpecEntity::getStatus, "ARCHIVED");
         }
         var specs = productSpecMapper.selectList(query);
         if (specs.isEmpty()) return List.of();
@@ -462,6 +543,7 @@ public class AdminCatalogService {
                 spec.getRedeemGuide(),
                 nullToEmpty(spec.getDemoVideoUrl()),
                 spec.getStatus(),
+                spec.getArchivedAt(),
                 spec.getSortOrder() == null ? 0 : spec.getSortOrder(),
                 fmList,
                 pmIds,
@@ -540,12 +622,16 @@ public class AdminCatalogService {
 
     @Transactional
     public SpecDetailVO updateSpec(Long id, SpecCommand cmd, Long adminId, String ip) {
-        ProductSpecEntity e = productSpecMapper.selectById(id);
+        Long resolvedBrandId = (present(cmd.brandId()) || present(cmd.productId()) || present(cmd.categoryId()))
+                ? resolveBrandId(cmd)
+                : null;
+        ProductSpecEntity e = lockSpec(id);
         if (e == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
         }
-        if (present(cmd.brandId()) || present(cmd.productId()) || present(cmd.categoryId())) {
-            e.setBrandId(resolveBrandId(cmd));
+        rejectArchivedSpec(e);
+        if (resolvedBrandId != null) {
+            e.setBrandId(resolvedBrandId);
         }
         if (cmd.name() != null && !cmd.name().isBlank()) {
             e.setName(cmd.name().trim());
@@ -604,10 +690,11 @@ public class AdminCatalogService {
 
     @Transactional
     public SpecDetailVO publishSpec(Long id, Long adminId, String ip) {
-        ProductSpecEntity spec = productSpecMapper.selectById(id);
+        ProductSpecEntity spec = lockSpec(id);
         if (spec == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
         }
+        rejectArchivedSpec(spec);
         validatePublishedFulfillment(id);
         List<SpecPaymentMethodEntity> activePayments = specPaymentMethodMapper.selectList(
                 new LambdaQueryWrapper<SpecPaymentMethodEntity>()
@@ -663,10 +750,11 @@ public class AdminCatalogService {
 
     @Transactional
     public SpecDetailVO offlineSpec(Long id, Long adminId, String ip) {
-        ProductSpecEntity spec = productSpecMapper.selectById(id);
+        ProductSpecEntity spec = lockSpec(id);
         if (spec == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
         }
+        rejectArchivedSpec(spec);
         spec.setStatus("OFFLINE");
         spec.setUpdatedAt(Instant.now());
         productSpecMapper.updateById(spec);
@@ -675,11 +763,99 @@ public class AdminCatalogService {
     }
 
     @Transactional
-    public SpecDetailVO updateSpecFulfillmentMethods(
-            Long specId, List<SpecFulfillmentBindingCommand> bindings, Long adminId, String ip) {
-        if (productSpecMapper.selectById(specId) == null) {
+    public SpecDeleteResultVO deleteSpec(Long id, Long adminId, String ip) {
+        ProductSpecEntity spec = lockSpec(id);
+        if (spec == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
         }
+        List<VoucherPoolEntity> pools = voucherPoolMapper.selectList(new LambdaQueryWrapper<VoucherPoolEntity>()
+                .eq(VoucherPoolEntity::getSpecId, id)
+                .last("FOR UPDATE"));
+        specFulfillmentMethodMapper.selectList(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                .eq(SpecFulfillmentMethodEntity::getSpecId, id)
+                .last("FOR UPDATE"));
+
+        if ("ARCHIVED".equals(spec.getStatus())) {
+            pausePools(pools, Instant.now());
+            return new SpecDeleteResultVO(String.valueOf(id), "ARCHIVED", "该商品已处于归档隐藏状态");
+        }
+
+        long blockingCodes = 0L;
+        for (VoucherPoolEntity pool : pools) {
+            Long cnt = voucherCodeMapper.selectCount(new LambdaQueryWrapper<VoucherCodeEntity>()
+                    .eq(VoucherCodeEntity::getPoolId, pool.getId())
+                    .notIn(VoucherCodeEntity::getStatus, List.of("DELIVERED", "INVALID")));
+            blockingCodes += (cnt == null ? 0L : cnt);
+        }
+        if (blockingCodes > 0L) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_ORDER_STATE,
+                    "该商品卡密池仍有 " + blockingCodes + " 条未发放/锁定卡密，请先前往卡密管理作废清空后再删除");
+        }
+
+        Long orderCount = shopOrderMapper.selectCount(new LambdaQueryWrapper<ShopOrderEntity>()
+                .eq(ShopOrderEntity::getSpecId, id));
+        long deliveredCodes = 0L;
+        for (VoucherPoolEntity pool : pools) {
+            Long cnt = voucherCodeMapper.selectCount(new LambdaQueryWrapper<VoucherCodeEntity>()
+                    .eq(VoucherCodeEntity::getPoolId, pool.getId())
+                    .and(w -> w.eq(VoucherCodeEntity::getStatus, "DELIVERED")
+                            .or()
+                            .isNotNull(VoucherCodeEntity::getOrderId)));
+            deliveredCodes += (cnt == null ? 0L : cnt);
+        }
+        boolean hasHistoricalOrders = (orderCount != null && orderCount > 0L) || deliveredCodes > 0L;
+
+        if (!hasHistoricalOrders) {
+            for (VoucherPoolEntity pool : pools) {
+                voucherCodeMapper.delete(new LambdaQueryWrapper<VoucherCodeEntity>()
+                        .eq(VoucherCodeEntity::getPoolId, pool.getId())
+                        .eq(VoucherCodeEntity::getStatus, "INVALID")
+                        .isNull(VoucherCodeEntity::getOrderId));
+                voucherPoolMapper.deleteById(pool.getId());
+            }
+            specFulfillmentMethodMapper.delete(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                    .eq(SpecFulfillmentMethodEntity::getSpecId, id));
+            specPaymentMethodMapper.delete(new LambdaQueryWrapper<SpecPaymentMethodEntity>()
+                    .eq(SpecPaymentMethodEntity::getSpecId, id));
+            productSpecMapper.deleteById(id);
+            auditService.record(
+                    adminId,
+                    "SPEC_DELETE",
+                    "PRODUCT_SPEC",
+                    String.valueOf(id),
+                    Map.of("action", "DELETED", "name", spec.getName(), "brandId", String.valueOf(spec.getBrandId())),
+                    ip);
+            return new SpecDeleteResultVO(String.valueOf(id), "DELETED", "商品已彻底删除");
+        }
+
+        Instant now = Instant.now();
+        spec.setStatus("ARCHIVED");
+        spec.setArchivedAt(now);
+        spec.setUpdatedAt(now);
+        productSpecMapper.updateById(spec);
+        pausePools(pools, now);
+        auditService.record(
+                adminId,
+                "SPEC_ARCHIVE",
+                "PRODUCT_SPEC",
+                String.valueOf(id),
+                Map.of("action", "ARCHIVED", "name", spec.getName(), "orderCount", orderCount == null ? 0L : orderCount),
+                ip);
+        return new SpecDeleteResultVO(
+                String.valueOf(id),
+                "ARCHIVED",
+                "该商品存在历史订单，已自动归档隐藏（不影响历史订单与对账）");
+    }
+
+    @Transactional
+    public SpecDetailVO updateSpecFulfillmentMethods(
+            Long specId, List<SpecFulfillmentBindingCommand> bindings, Long adminId, String ip) {
+        ProductSpecEntity spec = lockSpec(specId);
+        if (spec == null) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
+        }
+        rejectArchivedSpec(spec);
         // The original binding endpoint knows nothing about per-SKU forms, descriptions or quotas.
         var existing = specFulfillmentMethodMapper.selectList(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
                         .eq(SpecFulfillmentMethodEntity::getSpecId, specId).last("FOR UPDATE"))
@@ -703,9 +879,11 @@ public class AdminCatalogService {
     @Transactional
     public SpecDetailVO updateSpecPaymentMethods(
             Long specId, List<String> paymentMethodIds, Long adminId, String ip) {
-        if (productSpecMapper.selectById(specId) == null) {
+        ProductSpecEntity spec = lockSpec(specId);
+        if (spec == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
         }
+        rejectArchivedSpec(spec);
         specPaymentMethodMapper.delete(new LambdaQueryWrapper<SpecPaymentMethodEntity>()
                 .eq(SpecPaymentMethodEntity::getSpecId, specId));
         int sort = 10;
@@ -860,14 +1038,37 @@ public class AdminCatalogService {
                 nullToEmpty(e.getRedeemUrl()),
                 nullToEmpty(e.getDemoVideoUrl()),
                 e.getStatus(),
+                e.getArchivedAt(),
                 e.getSortOrder() == null ? 0 : e.getSortOrder(),
                 e.getCreatedAt(),
                 e.getUpdatedAt());
     }
 
+    private static void rejectArchivedSpec(ProductSpecEntity spec) {
+        if ("ARCHIVED".equals(spec.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "已归档商品不允许编辑、修改配置或上下架");
+        }
+    }
+
+    private void pausePools(List<VoucherPoolEntity> pools, Instant now) {
+        for (VoucherPoolEntity pool : pools) {
+            if (!"PAUSED".equals(pool.getStatus())) {
+                pool.setStatus("PAUSED");
+                pool.setUpdatedAt(now);
+                voucherPoolMapper.updateById(pool);
+            }
+        }
+    }
+
     private String categoryIdForBrand(Long brandId) {
         ProductBrandEntity brand = productBrandMapper.selectById(brandId);
         return brand == null || brand.getCategoryId() == null ? null : String.valueOf(brand.getCategoryId());
+    }
+
+    private ProductSpecEntity lockSpec(Long id) {
+        return productSpecMapper.selectOne(new LambdaQueryWrapper<ProductSpecEntity>()
+                .eq(ProductSpecEntity::getId, id)
+                .last("FOR UPDATE"));
     }
 
     private CategoryEntity lockCategory(Long id) {

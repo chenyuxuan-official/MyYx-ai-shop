@@ -226,6 +226,32 @@
             }
           }
         }
+      },
+      "delete" : {
+        "tags" : [ "Admin Catalog" ],
+        "summary" : "分级删除商品规格（拦截未发卡密；无历史订单物理删除，有历史订单归档隐藏）",
+        "operationId" : "deleteSpec",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultSpecDeleteResultVO"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/admin/specs/{id}/payment-methods" : {
@@ -541,7 +567,7 @@
       },
       "delete" : {
         "tags" : [ "Admin Catalog" ],
-        "summary" : "下线分类",
+        "summary" : "删除分类（空分类彻底物理删除，有商品或归档商品自动停用下线）",
         "operationId" : "deleteCategory",
         "parameters" : [ {
           "name" : "id",
@@ -558,7 +584,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultVoid"
+                  "$ref" : "#/components/schemas/ApiResultCategoryDeleteResultVO"
                 }
               }
             }
@@ -871,8 +897,17 @@
     "/api/admin/voucher-pools" : {
       "get" : {
         "tags" : [ "Admin Inventory" ],
-        "summary" : "获取卡密库存池列表与实时余量统计",
+        "summary" : "获取卡密库存池列表与实时余量统计（默认隐藏已归档商品的库存池）",
         "operationId" : "listPools",
+        "parameters" : [ {
+          "name" : "includeArchived",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          }
+        } ],
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -1020,7 +1055,7 @@
     "/api/admin/specs" : {
       "get" : {
         "tags" : [ "Admin Catalog" ],
-        "summary" : "获取规格列表",
+        "summary" : "获取规格列表（默认隐藏已归档商品，传 includeArchived=true 可包含归档商品）",
         "operationId" : "listSpecs",
         "parameters" : [ {
           "name" : "brandId",
@@ -1028,6 +1063,14 @@
           "required" : false,
           "schema" : {
             "type" : "string"
+          }
+        }, {
+          "name" : "includeArchived",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
           }
         } ],
         "responses" : {
@@ -3112,6 +3155,10 @@
           },
           "status" : {
             "type" : "string"
+          },
+          "archivedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           },
           "sortOrder" : {
             "type" : "integer",
@@ -5497,6 +5544,10 @@
           "status" : {
             "type" : "string"
           },
+          "archivedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
           "sortOrder" : {
             "type" : "integer",
             "format" : "int32"
@@ -6797,6 +6848,78 @@
           "pages" : {
             "type" : "integer",
             "format" : "int32"
+          }
+        }
+      },
+      "ApiResultSpecDeleteResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SpecDeleteResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SpecDeleteResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultCategoryDeleteResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/CategoryDeleteResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "CategoryDeleteResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "action" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
           }
         }
       }

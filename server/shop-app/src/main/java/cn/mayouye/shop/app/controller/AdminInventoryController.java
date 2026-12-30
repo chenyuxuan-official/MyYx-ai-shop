@@ -42,10 +42,11 @@ public class AdminInventoryController {
 
     public record InvalidateCodeBody(String reason) {}
 
-    @Operation(summary = "获取卡密库存池列表与实时余量统计")
+    @Operation(summary = "获取卡密库存池列表与实时余量统计（默认隐藏已归档商品的库存池）")
     @GetMapping("/voucher-pools")
-    public ApiResult<List<AdminInventoryService.VoucherPoolVO>> listPools() {
-        return ApiResult.ok(inventoryService.listPools(), TraceIdFilter.currentTraceId());
+    public ApiResult<List<AdminInventoryService.VoucherPoolVO>> listPools(
+            @RequestParam(required = false, defaultValue = "false") boolean includeArchived) {
+        return ApiResult.ok(inventoryService.listPools(includeArchived), TraceIdFilter.currentTraceId());
     }
 
     @Operation(summary = "创建卡密库存池")

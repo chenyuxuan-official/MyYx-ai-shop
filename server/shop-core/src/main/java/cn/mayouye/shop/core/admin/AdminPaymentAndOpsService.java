@@ -1083,13 +1083,16 @@ public class AdminPaymentAndOpsService {
         int lowStockPools = 0;
         List<SpecStockLevelVO> specStockLevels = new ArrayList<>(activePools.size());
         for (VoucherPoolEntity pool : activePools) {
+            ProductSpecEntity spec = pool.getSpecId() == null ? null : specMap.get(pool.getSpecId());
+            if (spec != null && "ARCHIVED".equals(spec.getStatus())) {
+                continue;
+            }
             int avail = (int) voucherCodeMapper.countAvailableByPoolId(pool.getId());
             int threshold = pool.getLowStockThreshold() == null ? 5 : pool.getLowStockThreshold();
             if (avail <= threshold) {
                 lowStockPools++;
             }
             String stockLevel = avail <= 0 ? "EMPTY" : (avail <= threshold ? "LOW" : "HEALTHY");
-            ProductSpecEntity spec = pool.getSpecId() == null ? null : specMap.get(pool.getSpecId());
             ProductBrandEntity brand = (spec == null || spec.getBrandId() == null)
                     ? null
                     : brandMap.get(spec.getBrandId());

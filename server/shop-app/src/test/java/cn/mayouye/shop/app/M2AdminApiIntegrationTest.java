@@ -1016,6 +1016,235 @@ class M2AdminApiIntegrationTest {
                 .andExpect(jsonPath("$.data.orders.records", hasSize(2)));
     }
 
+    @Test
+    void specTieredDeleteGuardsUnissuedCardsPhysicalDeletesOrderlessAndArchivesOrdered() throws Exception {
+        defaults.run(null);
+        Cookie admin = loginOpsAdmin();
+        String zpayId = jdbcTemplate.queryForObject(
+                "SELECT id FROM payment_method WHERE provider_code = 'ZPAY' LIMIT 1", String.class);
+
+        // ===== 场景 A：无历史订单商品 -> 未发/锁定卡密拦截 -> 作废后物理删除 -> 空分类彻底物理删除 =====
+        String emptyCatId = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"临时测试分类\"}"))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+        String orderlessSpecId = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of(
+                                "categoryId", emptyCatId,
+                                "name", "无单测试商品",
+                                "price", 9.90,
+                                "fulfillmentMethods", java.util.List.of(Map.of("fulfillmentType", "AUTO_CARD"))))))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+        mockMvc.perform(put("/api/admin/specs/" + orderlessSpecId + "/payment-methods").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethodIds\":[\"" + zpayId + "\"]}"))
+                .andExpect(status().isOk());
+
+        String poolAId = jdbcTemplate.queryForObject(
+                "SELECT id FROM voucher_pool WHERE spec_id = ?", String.class, Long.valueOf(orderlessSpecId));
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolAId + "/codes/import").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"DEL-A\",\"codesText\":\"UNISSUED-CARD-001\"}"))
+                .andExpect(status().isOk());
+
+        // A1. 存在 AVAILABLE 卡密 -> 409 拦截删除
+        mockMvc.perform(delete("/api/admin/specs/" + orderlessSpecId).cookie(admin))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003))
+                .andExpect(jsonPath("$.message", containsString("未发放/锁定卡密")));
+
+        // A2. 存在 LOCKED 卡密同样拦截（防绕过）
+        Long codeAId = jdbcTemplate.queryForObject(
+                "SELECT id FROM voucher_code WHERE pool_id = ? LIMIT 1", Long.class, Long.valueOf(poolAId));
+        jdbcTemplate.update("UPDATE voucher_code SET status = 'LOCKED' WHERE id = ?", codeAId);
+        mockMvc.perform(delete("/api/admin/specs/" + orderlessSpecId).cookie(admin))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+
+        // A3. 恢复 AVAILABLE 并作废为 INVALID -> 物理删除成功，零孤儿记录
+        jdbcTemplate.update("UPDATE voucher_code SET status = 'AVAILABLE' WHERE id = ?", codeAId);
+        mockMvc.perform(post("/api/admin/voucher-codes/" + codeAId + "/invalidate").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"clear before delete\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/admin/specs/" + orderlessSpecId).cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(orderlessSpecId))
+                .andExpect(jsonPath("$.data.action").value("DELETED"));
+
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM product_spec WHERE id = ?", Integer.class, Long.valueOf(orderlessSpecId)));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM voucher_pool WHERE spec_id = ?", Integer.class, Long.valueOf(orderlessSpecId)));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM voucher_code WHERE pool_id = ?", Integer.class, Long.valueOf(poolAId)));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM spec_fulfillment_method WHERE spec_id = ?", Integer.class, Long.valueOf(orderlessSpecId)));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM spec_payment_method WHERE spec_id = ?", Integer.class, Long.valueOf(orderlessSpecId)));
+
+        // A4. 删完商品后空分类可彻底物理删除（含自动生成的默认 brand，不报 FK 500）
+        mockMvc.perform(delete("/api/admin/categories/" + emptyCatId).cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(emptyCatId))
+                .andExpect(jsonPath("$.data.action").value("DELETED"));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM category WHERE id = ?", Integer.class, Long.valueOf(emptyCatId)));
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM product_brand WHERE category_id = ?", Integer.class, Long.valueOf(emptyCatId)));
+
+        // ===== 场景 B：有历史订单商品（0.01 元测试单）-> 清空余卡后归档隐藏 -> 顾客端不可见不可下单，历史订单与对账完整可读 =====
+        String orderedCatId = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"真单测试分类\"}"))
+                .andExpect(status().isCreated())
+                .andReturn());
+
+        MvcResult createdB = mockMvc.perform(post("/api/admin/specs").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(MAPPER.writeValueAsString(Map.of(
+                                "categoryId", orderedCatId,
+                                "name", "0.01 测试商品",
+                                "price", 0.01,
+                                "fulfillmentMethods", java.util.List.of(Map.of("fulfillmentType", "AUTO_CARD"))))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String orderedSpecId = readDataId(createdB);
+        String autoMethodId = MAPPER.readTree(createdB.getResponse().getContentAsByteArray())
+                .path("data").path("fulfillmentMethods").get(0).path("methodId").asText();
+
+        mockMvc.perform(put("/api/admin/specs/" + orderedSpecId + "/payment-methods").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"paymentMethodIds\":[\"" + zpayId + "\"]}"))
+                .andExpect(status().isOk());
+
+        String poolBId = jdbcTemplate.queryForObject(
+                "SELECT id FROM voucher_pool WHERE spec_id = ?", String.class, Long.valueOf(orderedSpecId));
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolBId + "/codes/import").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"DEL-B\",\"codesText\":\"ORDERED-CARD-001\\nLEFTOVER-CARD-002\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/specs/" + orderedSpecId + "/publish").cookie(admin))
+                .andExpect(status().isOk());
+
+        // 下单并支付成功（消费 1 张卡密，剩余 1 张未发卡密）
+        String buyerEmail = "archive-buyer@example.com";
+        var orderRes = orderService.create(
+                new OrderService.CreateRequest(
+                        orderedSpecId, autoMethodId, zpayId, 1, buyerEmail, true, Map.of(), seedCheckoutCode(buyerEmail)),
+                "archive-order-" + UUID.randomUUID());
+        paymentConfirmService.confirm(orderRes.payment().paymentNo(), new BigDecimal("0.01"), "TRD-ARC-001", "CALLBACK");
+
+        // B1. 仍有 1 张未发卡密 -> 拦截 409
+        mockMvc.perform(delete("/api/admin/specs/" + orderedSpecId).cookie(admin))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+
+        // 作废剩余 1 张未发卡密
+        Long leftoverCodeId = jdbcTemplate.queryForObject(
+                "SELECT id FROM voucher_code WHERE pool_id = ? AND status = 'AVAILABLE' LIMIT 1",
+                Long.class,
+                Long.valueOf(poolBId));
+        mockMvc.perform(post("/api/admin/voucher-codes/" + leftoverCodeId + "/invalidate").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"clear leftover before archive\"}"))
+                .andExpect(status().isOk());
+
+        // B2. 删除有单商品 -> 自动归档 ARCHIVED，卡密池暂停 PAUSED，再次删除幂等返回 ARCHIVED
+        mockMvc.perform(delete("/api/admin/specs/" + orderedSpecId).cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(orderedSpecId))
+                .andExpect(jsonPath("$.data.action").value("ARCHIVED"));
+        mockMvc.perform(delete("/api/admin/specs/" + orderedSpecId).cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.action").value("ARCHIVED"));
+
+        assertEquals("ARCHIVED", jdbcTemplate.queryForObject(
+                "SELECT status FROM product_spec WHERE id = ?", String.class, Long.valueOf(orderedSpecId)));
+        assertNotNull(jdbcTemplate.queryForObject(
+                "SELECT archived_at FROM product_spec WHERE id = ?", Object.class, Long.valueOf(orderedSpecId)));
+        assertEquals("PAUSED", jdbcTemplate.queryForObject(
+                "SELECT status FROM voucher_pool WHERE id = ?", String.class, Long.valueOf(poolBId)));
+
+        // B3. 顾客端彻底不可见且禁止下单
+        mockMvc.perform(get("/api/catalog").param("categoryId", orderedCatId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get("/api/shop/products").param("categoryId", orderedCatId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get("/api/shop/specs/" + orderedSpecId + "/options"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(30001));
+
+        String buyer2 = "archive-blocked@example.com";
+        var blockedReq = new OrderService.CreateRequest(
+                orderedSpecId, autoMethodId, zpayId, 1, buyer2, true, Map.of(), seedCheckoutCode(buyer2));
+        assertEquals(ErrorCode.PRODUCT_OFF_SALE, assertThrows(BusinessException.class,
+                () -> orderService.create(blockedReq, "archive-blocked-" + UUID.randomUUID())).errorCode());
+
+        // B4. 管理端默认列表隐藏归档商品与卡密池，includeArchived=true 可见；禁止编辑/上架/下架/导入卡密；仪表盘不误报低库存
+        mockMvc.perform(get("/api/admin/specs").cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get("/api/admin/specs").param("includeArchived", "true").cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].id").value(orderedSpecId))
+                .andExpect(jsonPath("$.data[0].status").value("ARCHIVED"))
+                .andExpect(jsonPath("$.data[0].archivedAt", notNullValue()));
+        mockMvc.perform(get("/api/admin/voucher-pools").cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        mockMvc.perform(get("/api/admin/voucher-pools").param("includeArchived", "true").cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)));
+        mockMvc.perform(get("/api/admin/dashboard/summary").cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lowStockPoolCount").value(0))
+                .andExpect(jsonPath("$.data.specStockLevels").isEmpty());
+
+        mockMvc.perform(put("/api/admin/specs/" + orderedSpecId).cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"尝试篡改归档商品\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        mockMvc.perform(post("/api/admin/specs/" + orderedSpecId + "/publish").cookie(admin))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        mockMvc.perform(post("/api/admin/specs/" + orderedSpecId + "/offline").cookie(admin))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        mockMvc.perform(put("/api/admin/voucher-pools/" + poolBId).cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"尝试改名归档池\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+        mockMvc.perform(post("/api/admin/voucher-pools/" + poolBId + "/codes/import").cookie(admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"batchNo\":\"DEL-B2\",\"codesText\":\"SHOULD-FAIL-001\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(40003));
+
+        // B5. 历史订单查询、详情与买家显密完全不受影响
+        mockMvc.perform(get("/api/admin/orders/" + orderRes.orderNo()).cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.order.specNameSnapshot").value("0.01 测试商品"))
+                .andExpect(jsonPath("$.data.order.totalAmount").value("0.01"))
+                .andExpect(jsonPath("$.data.deliveredVoucherMask", not(emptyOrNullString())));
+        assertEquals("0.01 测试商品", orderService.detail(orderRes.orderNo()).specNameSnapshot());
+        assertEquals("ORDERED-CARD-001", orderService.reveal(orderRes.orderNo()).voucherCode());
+
+        // B6. 删除含归档商品的分类：安全降级停用下线（OFFLINED），绝不报 FK 500
+        mockMvc.perform(delete("/api/admin/categories/" + orderedCatId).cookie(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(orderedCatId))
+                .andExpect(jsonPath("$.data.action").value("OFFLINED"));
+        assertEquals("OFFLINE", jdbcTemplate.queryForObject(
+                "SELECT status FROM category WHERE id = ?", String.class, Long.valueOf(orderedCatId)));
+        assertEquals("OFFLINE", jdbcTemplate.queryForObject(
+                "SELECT status FROM product_brand WHERE category_id = ? LIMIT 1", String.class, Long.valueOf(orderedCatId)));
+    }
+
     private Cookie loginOpsAdmin() throws Exception {
         adminAuthService.createAdminUser("ops-admin", "OpsPass2026!", null);
         MvcResult res = mockMvc.perform(post("/api/admin/auth/login")

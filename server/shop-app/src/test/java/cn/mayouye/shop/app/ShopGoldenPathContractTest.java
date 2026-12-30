@@ -478,6 +478,8 @@ class ShopGoldenPathContractTest {
                 .andExpect(jsonPath("$.paths['/api/admin/auth/login'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/auth/totp/verify'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/specs/{id}'].get").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/specs/{id}'].delete").exists())
+                .andExpect(jsonPath("$.paths['/api/admin/categories/{id}'].delete").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/voucher-pools/{id}/codes/import'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/orders/todos'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/admin/orders/{orderNo}/refund'].post").exists())

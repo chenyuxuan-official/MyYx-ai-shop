@@ -253,6 +253,7 @@ export function getSpecStatusMeta(status?: string): StatusMeta {
   if (status === 'ON_SALE') return { label: '已上架', type: 'success' };
   if (status === 'OFFLINE') return { label: '已下架', type: 'info' };
   if (status === 'DRAFT') return { label: '草稿', type: 'warning' };
+  if (status === 'ARCHIVED') return { label: '已归档', type: 'info' };
   return { label: status || '-', type: 'info' };
 }
 

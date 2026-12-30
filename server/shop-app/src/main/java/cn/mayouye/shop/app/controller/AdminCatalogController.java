@@ -123,12 +123,14 @@ public class AdminCatalogController {
                 TraceIdFilter.currentTraceId());
     }
 
-    @Operation(summary = "下线分类")
+    @Operation(summary = "删除分类（空分类彻底物理删除，有商品或归档商品自动停用下线）")
     @DeleteMapping("/categories/{id}")
-    public ApiResult<Void> deleteCategory(@PathVariable Long id, HttpServletRequest request) {
+    public ApiResult<AdminCatalogService.CategoryDeleteResultVO> deleteCategory(
+            @PathVariable Long id, HttpServletRequest request) {
         var p = AdminAuthInterceptor.currentPrincipal(request);
-        catalogService.deleteCategory(id, p.adminId(), AdminAuthInterceptor.resolveClientIp(request));
-        return ApiResult.ok(TraceIdFilter.currentTraceId());
+        return ApiResult.ok(
+                catalogService.deleteCategory(id, p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),
+                TraceIdFilter.currentTraceId());
     }
 
     // ==================== Brands ====================
@@ -180,11 +182,12 @@ public class AdminCatalogController {
 
     // ==================== Specs ====================
 
-    @Operation(summary = "获取规格列表")
+    @Operation(summary = "获取规格列表（默认隐藏已归档商品，传 includeArchived=true 可包含归档商品）")
     @GetMapping("/specs")
     public ApiResult<List<AdminCatalogService.SpecSummaryVO>> listSpecs(
-            @RequestParam(required = false) String brandId) {
-        return ApiResult.ok(catalogService.listSpecs(brandId), TraceIdFilter.currentTraceId());
+            @RequestParam(required = false) String brandId,
+            @RequestParam(required = false, defaultValue = "false") boolean includeArchived) {
+        return ApiResult.ok(catalogService.listSpecs(brandId, includeArchived), TraceIdFilter.currentTraceId());
     }
 
     @Operation(summary = "新建商品规格（含外部兑换指引）")
@@ -229,6 +232,16 @@ public class AdminCatalogController {
         var p = AdminAuthInterceptor.currentPrincipal(request);
         return ApiResult.ok(
                 catalogService.offlineSpec(id, p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),
+                TraceIdFilter.currentTraceId());
+    }
+
+    @Operation(summary = "分级删除商品规格（拦截未发卡密；无历史订单物理删除，有历史订单归档隐藏）")
+    @DeleteMapping("/specs/{id}")
+    public ApiResult<AdminCatalogService.SpecDeleteResultVO> deleteSpec(
+            @PathVariable Long id, HttpServletRequest request) {
+        var p = AdminAuthInterceptor.currentPrincipal(request);
+        return ApiResult.ok(
+                catalogService.deleteSpec(id, p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),
                 TraceIdFilter.currentTraceId());
     }
 

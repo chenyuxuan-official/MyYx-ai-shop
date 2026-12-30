@@ -459,6 +459,13 @@ public class OrderService {
         // 6. 原子事务写 shop_order + payment_record + order_status_log；并发同幂等键冲突自动回查胜出单
         try {
             return requiresNewTx.execute(status -> {
+                // Share-lock product_spec first (same global lock order as deleteSpec) to prevent ordering archived/deleted specs.
+                ProductSpecEntity lockedSpec = productSpecMapper.selectOne(new LambdaQueryWrapper<ProductSpecEntity>()
+                        .eq(ProductSpecEntity::getId, specId)
+                        .last("FOR SHARE"));
+                if (lockedSpec == null || !"ON_SALE".equals(lockedSpec.getStatus())) {
+                    throw new BusinessException(ErrorCode.PRODUCT_OFF_SALE);
+                }
                 // Serialize manual admissions before the first snapshot read in this new transaction.
                 if ("MANUAL".equals(fm.getType())) {
                     var locked = specFulfillmentMethodMapper.selectOne(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()

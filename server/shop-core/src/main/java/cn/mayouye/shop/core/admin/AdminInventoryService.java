@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -132,9 +133,36 @@ public class AdminInventoryService {
     }
 
     public List<VoucherPoolVO> listPools() {
+        return listPools(false);
+    }
+
+    public List<VoucherPoolVO> listPools(boolean includeArchived) {
         List<VoucherPoolEntity> pools = voucherPoolMapper.selectList(
                 new LambdaQueryWrapper<VoucherPoolEntity>().orderByDesc(VoucherPoolEntity::getId));
-        return pools.stream().map(this::toPoolVO).toList();
+        if (pools.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> specIds = pools.stream()
+                .map(VoucherPoolEntity::getSpecId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        Map<Long, ProductSpecEntity> specMap = specIds.isEmpty()
+                ? Map.of()
+                : productSpecMapper.selectBatchIds(specIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(
+                                ProductSpecEntity::getId,
+                                java.util.function.Function.identity(),
+                                (a, b) -> a));
+        return pools.stream()
+                .filter(pool -> {
+                    if (includeArchived) {
+                        return true;
+                    }
+                    ProductSpecEntity spec = specMap.get(pool.getSpecId());
+                    return spec == null || !"ARCHIVED".equals(spec.getStatus());
+                })
+                .map(pool -> toPoolVO(pool, specMap.get(pool.getSpecId())))
+                .toList();
     }
 
     @Transactional
@@ -143,8 +171,14 @@ public class AdminInventoryService {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "库存池名称不能为空");
         }
         Long specId = parseId(cmd.specId(), "specId");
-        if (productSpecMapper.selectById(specId) == null) {
+        ProductSpecEntity spec = productSpecMapper.selectOne(new LambdaQueryWrapper<ProductSpecEntity>()
+                .eq(ProductSpecEntity::getId, specId)
+                .last("FOR UPDATE"));
+        if (spec == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "关联商品规格不存在");
+        }
+        if ("ARCHIVED".equals(spec.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "已归档商品不允许创建卡密库存池");
         }
         Long exists = voucherPoolMapper.selectCount(new LambdaQueryWrapper<VoucherPoolEntity>()
                 .eq(VoucherPoolEntity::getSpecId, specId));
@@ -167,7 +201,19 @@ public class AdminInventoryService {
 
     @Transactional
     public VoucherPoolVO updatePool(Long id, VoucherPoolCommand cmd, Long adminId, String ip) {
-        VoucherPoolEntity pool = voucherPoolMapper.selectById(id);
+        VoucherPoolEntity snapshot = voucherPoolMapper.selectById(id);
+        if (snapshot == null) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "库存池不存在");
+        }
+        ProductSpecEntity spec = productSpecMapper.selectOne(new LambdaQueryWrapper<ProductSpecEntity>()
+                .eq(ProductSpecEntity::getId, snapshot.getSpecId())
+                .last("FOR UPDATE"));
+        if (spec != null && "ARCHIVED".equals(spec.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "已归档商品不允许修改卡密库存池");
+        }
+        VoucherPoolEntity pool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
+                .eq(VoucherPoolEntity::getId, id)
+                .last("FOR UPDATE"));
         if (pool == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "库存池不存在");
         }
@@ -195,6 +241,10 @@ public class AdminInventoryService {
         if (pool == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "库存池不存在");
         }
+        ProductSpecEntity spec = productSpecMapper.selectById(pool.getSpecId());
+        if (spec != null && "ARCHIVED".equals(spec.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "已归档商品不允许导入卡密");
+        }
         if (rawCodesText == null || rawCodesText.isBlank()) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "导入内容不能为空");
         }
@@ -218,8 +268,10 @@ public class AdminInventoryService {
             try {
                 voucherInventoryService.importVoucherCode(poolId, effectiveBatch, code, adminId);
                 success++;
-            } catch (DataIntegrityViolationException dupEx) {
+            } catch (DuplicateKeyException dupEx) {
                 duplicate++;
+            } catch (BusinessException bizEx) {
+                throw bizEx;
             } catch (RuntimeException ex) {
                 failedLines.add(i + 1);
             }
@@ -479,7 +531,10 @@ public class AdminInventoryService {
     }
 
     private VoucherPoolVO toPoolVO(VoucherPoolEntity pool) {
-        ProductSpecEntity spec = productSpecMapper.selectById(pool.getSpecId());
+        return toPoolVO(pool, productSpecMapper.selectById(pool.getSpecId()));
+    }
+
+    private VoucherPoolVO toPoolVO(VoucherPoolEntity pool, ProductSpecEntity spec) {
         long available = voucherCodeMapper.countAvailableByPoolId(pool.getId());
         Long delivered = voucherCodeMapper.selectCount(new LambdaQueryWrapper<VoucherCodeEntity>()
                 .eq(VoucherCodeEntity::getPoolId, pool.getId())

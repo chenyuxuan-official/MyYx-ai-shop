@@ -8,6 +8,7 @@ import type {
   BrandVO,
   CancelOrderBody,
   CategoryBody,
+  CategoryDeleteResultVO,
   CompleteManualBody,
   ConfirmPaymentBody,
   ConfirmPaymentResultVO,
@@ -41,6 +42,7 @@ import type {
   ResendEmailVO,
   SiteConfigVO,
   SpecBody,
+  SpecDeleteResultVO,
   SpecDetailVO,
   SpecFulfillmentBindBody,
   SpecPaymentBindBody,
@@ -252,8 +254,10 @@ export function wipeManualSecret(id: string): Promise<ManualWorkOrderVO> {
 }
 
 // ==================== Vouchers ====================
-export function listVoucherPools(): Promise<VoucherPoolVO[]> {
-  return apiRequest<VoucherPoolVO[]>('/api/admin/voucher-pools');
+export function listVoucherPools(includeArchived?: boolean): Promise<VoucherPoolVO[]> {
+  return apiRequest<VoucherPoolVO[]>('/api/admin/voucher-pools', {
+    query: { includeArchived },
+  });
 }
 
 export function createVoucherPool(body: VoucherPoolBody): Promise<VoucherPoolVO> {
@@ -331,8 +335,8 @@ export function updateCategory(id: string, body: CategoryBody): Promise<AdminCat
   });
 }
 
-export function deleteCategory(id: string): Promise<Record<string, never>> {
-  return apiRequest<Record<string, never>>(`/api/admin/categories/${encodeURIComponent(id)}`, {
+export function deleteCategory(id: string): Promise<CategoryDeleteResultVO> {
+  return apiRequest<CategoryDeleteResultVO>(`/api/admin/categories/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 }
@@ -358,8 +362,16 @@ export function deleteBrand(id: string): Promise<Record<string, never>> {
   });
 }
 
-export function listSpecs(brandId?: string): Promise<SpecSummaryVO[]> {
-  return apiRequest<SpecSummaryVO[]>('/api/admin/specs', { query: { brandId } });
+export function listSpecs(brandId?: string, includeArchived?: boolean): Promise<SpecSummaryVO[]> {
+  return apiRequest<SpecSummaryVO[]>('/api/admin/specs', {
+    query: { brandId, includeArchived },
+  });
+}
+
+export function deleteSpec(id: string): Promise<SpecDeleteResultVO> {
+  return apiRequest<SpecDeleteResultVO>(`/api/admin/specs/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
 }
 
 export function getSpecDetail(id: string): Promise<SpecDetailVO> {

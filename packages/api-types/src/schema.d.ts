@@ -69,7 +69,8 @@ export interface paths {
         /** 更新商品规格与兑换指引 */
         put: operations["updateSpec"];
         post?: never;
-        delete?: never;
+        /** 分级删除商品规格（拦截未发卡密；无历史订单物理删除，有历史订单归档隐藏） */
+        delete: operations["deleteSpec"];
         options?: never;
         head?: never;
         patch?: never;
@@ -206,7 +207,7 @@ export interface paths {
         /** 更新分类 */
         put: operations["updateCategory"];
         post?: never;
-        /** 下线分类 */
+        /** 删除分类（空分类彻底物理删除，有商品或归档商品自动停用下线） */
         delete: operations["deleteCategory"];
         options?: never;
         head?: never;
@@ -358,7 +359,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取卡密库存池列表与实时余量统计 */
+        /** 获取卡密库存池列表与实时余量统计（默认隐藏已归档商品的库存池） */
         get: operations["listPools"];
         put?: never;
         /** 创建卡密库存池 */
@@ -427,7 +428,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取规格列表 */
+        /** 获取规格列表（默认隐藏已归档商品，传 includeArchived=true 可包含归档商品） */
         get: operations["listSpecs"];
         put?: never;
         /** 新建商品规格（含外部兑换指引） */
@@ -1412,6 +1413,8 @@ export interface components {
             redeemGuide?: string;
             demoVideoUrl?: string;
             status?: string;
+            /** Format: date-time */
+            archivedAt?: string;
             /** Format: int32 */
             sortOrder?: number;
             fulfillmentMethods?: components["schemas"]["SpecFulfillmentBindingVO"][];
@@ -2304,6 +2307,8 @@ export interface components {
             redeemUrl?: string;
             demoVideoUrl?: string;
             status?: string;
+            /** Format: date-time */
+            archivedAt?: string;
             /** Format: int32 */
             sortOrder?: number;
             /** Format: date-time */
@@ -2807,6 +2812,34 @@ export interface components {
             /** Format: int32 */
             pages?: number;
         };
+        ApiResultSpecDeleteResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SpecDeleteResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        SpecDeleteResultVO: {
+            id?: string;
+            action?: string;
+            message?: string;
+        };
+        ApiResultCategoryDeleteResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["CategoryDeleteResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        CategoryDeleteResultVO: {
+            id?: string;
+            action?: string;
+            message?: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -2966,6 +2999,28 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultSpecDetailVO"];
+                };
+            };
+        };
+    };
+    deleteSpec: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultSpecDeleteResultVO"];
                 };
             };
         };
@@ -3213,7 +3268,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResultVoid"];
+                    "*/*": components["schemas"]["ApiResultCategoryDeleteResultVO"];
                 };
             };
         };
@@ -3460,7 +3515,9 @@ export interface operations {
     };
     listPools: {
         parameters: {
-            query?: never;
+            query?: {
+                includeArchived?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -3580,6 +3637,7 @@ export interface operations {
         parameters: {
             query?: {
                 brandId?: string;
+                includeArchived?: boolean;
             };
             header?: never;
             path?: never;
