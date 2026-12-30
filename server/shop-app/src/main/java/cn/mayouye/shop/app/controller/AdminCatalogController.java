@@ -51,6 +51,8 @@ public class AdminCatalogController {
 
     public record SpecBody(
             String brandId,
+            String productId,
+            String categoryId,
             String name,
             String description,
             String intro,
@@ -63,7 +65,8 @@ public class AdminCatalogController {
             String redeemBtnText,
             String redeemGuide,
             String demoVideoUrl,
-            Integer sortOrder) {}
+            Integer sortOrder,
+            List<AdminCatalogService.InlineFulfillmentCommand> fulfillmentMethods) {}
 
     public record FulfillmentMethodBody(
             String name,
@@ -300,8 +303,9 @@ public class AdminCatalogController {
 
     private AdminCatalogService.SpecCommand toSpecCommand(SpecBody b) {
         return new AdminCatalogService.SpecCommand(
-                b.brandId(), b.name(), b.description(), b.intro(), b.price(), b.costPrice(),
+                b.brandId(), b.productId(), b.categoryId(), b.name(), b.description(), b.intro(), b.price(), b.costPrice(),
                 b.upstreamCode(), b.mustRead(), b.mustReadAck(), b.redeemUrl(), b.redeemBtnText(),
-                b.redeemGuide(), b.demoVideoUrl(), b.sortOrder());
+                b.redeemGuide(), b.demoVideoUrl(), b.sortOrder(),
+                b.fulfillmentMethods());
     }
 }

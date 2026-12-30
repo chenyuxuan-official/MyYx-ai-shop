@@ -163,9 +163,9 @@ public class CatalogService {
                 stockStatus = resolveVoucherStockStatus(spec.getId());
                 available = !"OUT_OF_STOCK".equals(stockStatus);
             } else {
-                if ("LIMITED".equals(sfm.getManualStockMode())) {
-                    int qty = sfm.getManualStockQty() == null ? 0 : Math.max(0, sfm.getManualStockQty());
-                    manualRemaining = qty;
+                manualRemaining = specFulfillmentMethodMapper.remaining(sfm);
+                if (manualRemaining != null) {
+                    int qty = manualRemaining;
                     available = qty > 0;
                     stockStatus = qty <= 0 ? "OUT_OF_STOCK" : (qty <= 5 ? "LOW_STOCK" : "IN_STOCK");
                 } else {
@@ -178,13 +178,13 @@ public class CatalogService {
                     String.valueOf(fm.getId()),
                     fm.getName(),
                     fm.getType(),
-                    fm.getDescription() == null ? "" : fm.getDescription(),
+                    sfm.descriptionFor(fm),
                     formatMoney(delta),
                     formatMoney(effectivePrice),
                     available,
                     stockStatus,
                     manualRemaining,
-                    parseRequiredFields(fm.getRequiredFieldsJson())));
+                    parseRequiredFields(sfm.fieldsFor(fm))));
         }
 
         List<SpecPaymentMethodEntity> spmList = specPaymentMethodMapper.selectList(
@@ -286,25 +286,20 @@ public class CatalogService {
     }
 
     private String resolveSpecStockStatus(Long specId) {
-        String voucherStatus = resolveVoucherStockStatus(specId);
-        if (!"OUT_OF_STOCK".equals(voucherStatus)) {
-            return voucherStatus;
-        }
-        // 若自动发卡暂无库存但规格启用了可用的人工代充，仍展示现货/接单可用状态
         List<SpecFulfillmentMethodEntity> bindings = specFulfillmentMethodMapper.selectList(
                 new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
                         .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
                         .eq(SpecFulfillmentMethodEntity::getIsActive, 1));
         for (SpecFulfillmentMethodEntity b : bindings) {
             FulfillmentMethodEntity fm = fulfillmentMethodMapper.selectById(b.getMethodId());
-            if (fm != null && Integer.valueOf(1).equals(fm.getIsActive()) && "MANUAL".equals(fm.getType())) {
-                if (!"LIMITED".equals(b.getManualStockMode())) {
-                    return "IN_STOCK";
-                }
-                int qty = b.getManualStockQty() == null ? 0 : b.getManualStockQty();
-                if (qty > 0) {
-                    return qty <= 5 ? "LOW_STOCK" : "IN_STOCK";
-                }
+            if (fm == null || !Integer.valueOf(1).equals(fm.getIsActive())) continue;
+            if ("VOUCHER".equals(fm.getType())) {
+                String status = resolveVoucherStockStatus(specId);
+                if (!"OUT_OF_STOCK".equals(status)) return status;
+            } else if ("MANUAL".equals(fm.getType())) {
+                Integer qty = specFulfillmentMethodMapper.remaining(b);
+                if (qty == null) return "IN_STOCK";
+                if (qty > 0) return qty <= 5 ? "LOW_STOCK" : "IN_STOCK";
             }
         }
         return "OUT_OF_STOCK";

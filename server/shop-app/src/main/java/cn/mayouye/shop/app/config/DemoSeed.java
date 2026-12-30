@@ -67,7 +67,7 @@ public class DemoSeed implements ApplicationRunner {
                     SELECT s.id, m.id, 2
                     FROM product_spec s
                     JOIN product_brand b ON b.id = s.brand_id
-                    JOIN fulfillment_method m ON m.type = 'MANUAL' AND m.name = '人工代充'
+                    JOIN fulfillment_method m ON m.type = 'MANUAL' AND m.name = '人工代充' AND m.builtin_code IS NULL
                     WHERE b.subtitle = 'GPT · M1 DEMO'
                       AND NOT EXISTS (
                           SELECT 1 FROM spec_fulfillment_method sf

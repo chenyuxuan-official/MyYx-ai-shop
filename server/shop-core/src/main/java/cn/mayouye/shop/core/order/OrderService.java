@@ -412,15 +412,15 @@ public class OrderService {
                 throw new BusinessException(ErrorCode.OUT_OF_STOCK);
             }
         } else if ("MANUAL".equals(fm.getType())) {
-            if ("LIMITED".equals(sfm.getManualStockMode())
-                    && (sfm.getManualStockQty() == null || sfm.getManualStockQty() <= 0)) {
+            Integer remaining = specFulfillmentMethodMapper.remaining(sfm);
+            if (remaining != null && remaining <= 0) {
                 throw new BusinessException(ErrorCode.OUT_OF_STOCK);
             }
         }
 
         // 4.5 人工代充动态表单字段校验与分级拆分（publicFields vs AES-GCM secretFields）
         ManualFieldsPrepared preparedManualFields = "MANUAL".equals(fm.getType())
-                ? prepareManualFields(fm.getRequiredFieldsJson(), request.customerFields())
+                ? prepareManualFields(sfm.fieldsFor(fm), request.customerFields())
                 : null;
 
         // 5. 服务端重算单价快照：product_spec.price + COALESCE(price_delta_override, price_delta)
@@ -459,6 +459,19 @@ public class OrderService {
         // 6. 原子事务写 shop_order + payment_record + order_status_log；并发同幂等键冲突自动回查胜出单
         try {
             return requiresNewTx.execute(status -> {
+                // Serialize manual admissions before the first snapshot read in this new transaction.
+                if ("MANUAL".equals(fm.getType())) {
+                    var locked = specFulfillmentMethodMapper.selectOne(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                            .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
+                            .eq(SpecFulfillmentMethodEntity::getMethodId, fulfillmentMethodId).last("FOR UPDATE"));
+                    if (locked == null || !Integer.valueOf(1).equals(locked.getIsActive())
+                            || !java.util.Objects.equals(locked.fieldsFor(fm), sfm.fieldsFor(fm))
+                            || !java.util.Objects.equals(locked.getPriceDeltaOverride(), sfm.getPriceDeltaOverride())) {
+                        throw new BusinessException(ErrorCode.METHOD_UNAVAILABLE);
+                    }
+                    Integer remaining = specFulfillmentMethodMapper.remaining(locked);
+                    if (remaining != null && remaining <= 0) throw new BusinessException(ErrorCode.OUT_OF_STOCK);
+                }
                 ShopOrderEntity order = new ShopOrderEntity();
                 order.setOrderNo(orderNo);
                 order.setIdempotencyKey(normalizedIdemKey);

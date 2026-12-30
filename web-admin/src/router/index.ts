@@ -51,11 +51,9 @@ function resolveLegacyRedirect(
   }
 
   if (normalized === '/settings/fulfillment') {
-    const nextParams = new URLSearchParams(search);
-    nextParams.set('tab', 'fulfillment-templates');
     return {
       pathname: '/catalog',
-      search: `?${nextParams.toString()}`,
+      search: '',
       redirected: true,
     };
   }
@@ -127,7 +125,7 @@ function matchPath(pathname: string, search: string): RouteMatch {
       path: '/vouchers',
       params: {},
       query,
-      title: '卡密库存池',
+      title: '卡密管理',
       menuKey: '/vouchers',
     };
   }
@@ -137,7 +135,7 @@ function matchPath(pathname: string, search: string): RouteMatch {
       path: '/catalog',
       params: {},
       query,
-      title: '商品管理',
+      title: '商品与分类',
       menuKey: '/catalog',
     };
   }

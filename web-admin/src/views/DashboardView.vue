@@ -230,7 +230,7 @@ const breakdownItems = computed<BreakdownDisplayItem[]>(() => {
     {
       key: 'VOUCHER',
       label: voucher?.label || '自动发卡',
-      color: '#2563eb',
+      color: '#c67d24',
       totalOrderCount: vCount,
       paidOrderCount: voucher?.paidOrderCount ?? 0,
       paidAmountText: formatAmount(voucher?.paidAmount ?? (voucher?.paidAmountCents ?? 0) / 100),
@@ -660,8 +660,8 @@ onMounted(() => {
           >
             <defs>
               <linearGradient id="revAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#2563eb" stop-opacity="0.22" />
-                <stop offset="100%" stop-color="#2563eb" stop-opacity="0.02" />
+                <stop offset="0%" stop-color="#c67d24" stop-opacity="0.22" />
+                <stop offset="100%" stop-color="#c67d24" stop-opacity="0.02" />
               </linearGradient>
             </defs>
 
@@ -696,7 +696,7 @@ onMounted(() => {
               :width="pt.barW"
               :height="pt.barH"
               rx="4"
-              :fill="hoveredTrendIndex === pt.index ? '#93c5fd' : '#dbeafe'"
+              :fill="hoveredTrendIndex === pt.index ? '#e0a95c' : '#f5e4c8'"
             />
 
             <!-- 面积与折线（实收金额） -->
@@ -704,7 +704,7 @@ onMounted(() => {
             <polyline
               :points="trendChart.polyline"
               fill="none"
-              stroke="#2563eb"
+              stroke="#c67d24"
               stroke-width="2.4"
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -729,7 +729,7 @@ onMounted(() => {
                 :cy="pt.revenueY"
                 :r="hoveredTrendIndex === pt.index ? 5 : 3.4"
                 :fill="hoveredTrendIndex === pt.index ? '#1d4ed8' : '#ffffff'"
-                stroke="#2563eb"
+                stroke="#c67d24"
                 stroke-width="2"
               />
               <text
@@ -1222,7 +1222,7 @@ onMounted(() => {
 }
 
 .kpi-card.kpi-blue {
-  border-top: 3px solid #2563eb;
+  border-top: 3px solid #c67d24;
 }
 
 .kpi-card.kpi-danger {
@@ -1272,8 +1272,8 @@ onMounted(() => {
 }
 
 .kpi-icon.is-blue {
-  background: #eff6ff;
-  color: #2563eb;
+  background: #fdf3e3;
+  color: #c67d24;
 }
 
 .kpi-icon.is-danger {
@@ -1318,7 +1318,7 @@ onMounted(() => {
 }
 
 .kpi-arrow {
-  color: #2563eb;
+  color: #c67d24;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -1367,7 +1367,7 @@ onMounted(() => {
   width: 14px;
   height: 3px;
   border-radius: 2px;
-  background: #2563eb;
+  background: #c67d24;
   display: inline-block;
 }
 
@@ -1445,7 +1445,7 @@ onMounted(() => {
 
 .breakdown-row:hover {
   border-color: #93c5fd;
-  background: #eff6ff;
+  background: #fdf3e3;
 }
 
 .breakdown-row-top {
@@ -1464,7 +1464,7 @@ onMounted(() => {
 }
 
 .breakdown-pct {
-  color: #2563eb;
+  color: #c67d24;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1594,7 +1594,7 @@ onMounted(() => {
 }
 
 .stock-action-hint {
-  color: #2563eb;
+  color: #c67d24;
   font-weight: 600;
 }
 
@@ -1648,7 +1648,7 @@ onMounted(() => {
 .triage-card.tone-blue:not(.is-zero),
 .triage-card.tone-blue.is-active {
   border-color: #60a5fa;
-  background: #eff6ff;
+  background: #fdf3e3;
 }
 
 .triage-card.tone-red:not(.is-zero),
@@ -1697,7 +1697,7 @@ onMounted(() => {
 }
 
 .triage-card.tone-blue .triage-badge.has-count {
-  background: #2563eb;
+  background: #c67d24;
   color: #ffffff;
 }
 

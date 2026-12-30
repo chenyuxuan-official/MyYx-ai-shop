@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue';
+import { defineAsyncComponent, onMounted, watch } from 'vue';
 import { registerAuthHandlers } from './api/client';
 import AdminLayout from './components/AdminLayout.vue';
 import { currentRoute, navigateTo } from './router';
@@ -9,15 +9,16 @@ import {
   initAdminSession,
   markTotpRequired,
 } from './stores/auth';
-import CatalogView from './views/CatalogView.vue';
-import DashboardView from './views/DashboardView.vue';
-import LoginView from './views/LoginView.vue';
-import OpsRefundsView from './views/OpsRefundsView.vue';
-import OrderDetailView from './views/OrderDetailView.vue';
-import OrdersView from './views/OrdersView.vue';
-import PaymentSettingsView from './views/PaymentSettingsView.vue';
-import SiteSettingsView from './views/SiteSettingsView.vue';
-import VouchersView from './views/VouchersView.vue';
+
+const LoginView = defineAsyncComponent(() => import('./views/LoginView.vue'));
+const DashboardView = defineAsyncComponent(() => import('./views/DashboardView.vue'));
+const OrdersView = defineAsyncComponent(() => import('./views/OrdersView.vue'));
+const OrderDetailView = defineAsyncComponent(() => import('./views/OrderDetailView.vue'));
+const VouchersView = defineAsyncComponent(() => import('./views/VouchersView.vue'));
+const CatalogView = defineAsyncComponent(() => import('./views/CatalogView.vue'));
+const PaymentSettingsView = defineAsyncComponent(() => import('./views/PaymentSettingsView.vue'));
+const SiteSettingsView = defineAsyncComponent(() => import('./views/SiteSettingsView.vue'));
+const OpsRefundsView = defineAsyncComponent(() => import('./views/OpsRefundsView.vue'));
 
 registerAuthHandlers({
   onUnauthorized: () => {
@@ -47,23 +48,33 @@ onMounted(() => {
 
 <template>
   <div v-if="!authState.bootstrapped" class="boot-screen">
-    <div class="boot-card">正在校验管理员会话...</div>
+    <div class="boot-card">
+      <span class="boot-mark">宵</span>
+      <span>正在校验管理员会话...</span>
+    </div>
   </div>
 
   <LoginView v-else-if="currentRoute.name === 'login' || !authState.authenticated" />
 
   <AdminLayout v-else>
-    <DashboardView v-if="currentRoute.name === 'dashboard'" />
-    <OrdersView v-else-if="currentRoute.name === 'orders'" />
-    <OrderDetailView
-      v-else-if="currentRoute.name === 'order-detail'"
-      :order-no="currentRoute.params.orderNo ?? ''"
-    />
-    <VouchersView v-else-if="currentRoute.name === 'vouchers'" />
-    <CatalogView v-else-if="currentRoute.name === 'catalog'" />
-    <PaymentSettingsView v-else-if="currentRoute.name === 'settings-payments'" />
-    <SiteSettingsView v-else-if="currentRoute.name === 'settings-site'" />
-    <OpsRefundsView v-else-if="currentRoute.name === 'ops-refunds'" />
+    <Suspense>
+      <template #default>
+        <DashboardView v-if="currentRoute.name === 'dashboard'" />
+        <OrdersView v-else-if="currentRoute.name === 'orders'" />
+        <OrderDetailView
+          v-else-if="currentRoute.name === 'order-detail'"
+          :order-no="currentRoute.params.orderNo ?? ''"
+        />
+        <VouchersView v-else-if="currentRoute.name === 'vouchers'" />
+        <CatalogView v-else-if="currentRoute.name === 'catalog'" />
+        <PaymentSettingsView v-else-if="currentRoute.name === 'settings-payments'" />
+        <SiteSettingsView v-else-if="currentRoute.name === 'settings-site'" />
+        <OpsRefundsView v-else-if="currentRoute.name === 'ops-refunds'" />
+      </template>
+      <template #fallback>
+        <div class="view-loading-card">正在加载页面模块...</div>
+      </template>
+    </Suspense>
   </AdminLayout>
 </template>
 
@@ -73,15 +84,42 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f3f5f8;
+  background: var(--admin-bg-canvas);
 }
 
 .boot-card {
-  padding: 18px 28px;
-  border-radius: 10px;
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
+  padding: 18px 26px;
+  border-radius: 12px;
+  background: var(--admin-bg-surface);
+  border: 1px solid var(--admin-border);
   font-size: 14px;
-  color: #475569;
+  color: var(--admin-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 4px 16px rgba(28, 25, 23, 0.06);
+}
+
+.boot-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(145deg, #26221e, #141210);
+  color: #f0b854;
+  font-size: 14px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.view-loading-card {
+  padding: 36px 24px;
+  text-align: center;
+  border-radius: 14px;
+  background: var(--admin-bg-surface);
+  border: 1px solid var(--admin-border);
+  color: var(--admin-text-muted);
+  font-size: 13px;
 }
 </style>

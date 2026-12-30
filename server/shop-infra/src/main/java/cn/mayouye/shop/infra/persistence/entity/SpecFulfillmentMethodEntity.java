@@ -27,4 +27,28 @@ public class SpecFulfillmentMethodEntity {
     public void setIsActive(Integer isActive) { this.isActive = isActive; }
     public Integer getSortOrder() { return sortOrder; }
     public void setSortOrder(Integer sortOrder) { this.sortOrder = sortOrder; }
+
+    private String descriptionOverride;
+    public String getDescriptionOverride() { return descriptionOverride; }
+    public void setDescriptionOverride(String value) { this.descriptionOverride = value; }
+
+    private String fieldsOverride;
+    public String getFieldsOverride() { return fieldsOverride; }
+    public void setFieldsOverride(String value) { this.fieldsOverride = value; }
+
+    private Integer dailyLimit;
+    public Integer getDailyLimit() { return dailyLimit; }
+    public void setDailyLimit(Integer value) { this.dailyLimit = value; }
+
+    private Integer totalLimit;
+    public Integer getTotalLimit() { return totalLimit; }
+    public void setTotalLimit(Integer value) { this.totalLimit = value; }
+
+    public String fieldsFor(FulfillmentMethodEntity method) {
+        return fieldsOverride == null ? method.getRequiredFieldsJson() : fieldsOverride;
+    }
+
+    public String descriptionFor(FulfillmentMethodEntity method) {
+        return descriptionOverride == null ? method.getDescription() : descriptionOverride;
+    }
 }

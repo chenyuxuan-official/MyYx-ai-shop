@@ -1932,6 +1932,33 @@
         }
       }
     },
+    "/api/shop/products/{brandId}" : {
+      "get" : {
+        "tags" : [ "Shop Catalog" ],
+        "summary" : "获取上架品牌详情及所属上架规格",
+        "operationId" : "getProductBrand",
+        "parameters" : [ {
+          "name" : "brandId",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultProductBrandVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/shop/products" : {
       "get" : {
         "tags" : [ "Shop Catalog" ],
@@ -1966,17 +1993,24 @@
         }
       }
     },
-    "/api/shop/products/{brandId}" : {
+    "/api/catalog" : {
       "get" : {
         "tags" : [ "Shop Catalog" ],
-        "summary" : "获取上架品牌详情及所属上架规格",
-        "operationId" : "getProductBrand",
+        "summary" : "获取上架品牌与规格概要列表",
+        "operationId" : "listProducts_1",
         "parameters" : [ {
-          "name" : "brandId",
-          "in" : "path",
-          "required" : true,
+          "name" : "categoryId",
+          "in" : "query",
+          "required" : false,
           "schema" : {
             "type" : "string"
+          }
+        }, {
+          "name" : "featured",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
           }
         } ],
         "responses" : {
@@ -1985,7 +2019,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultProductBrandVO"
+                  "$ref" : "#/components/schemas/ApiResultListProductBrandVO"
                 }
               }
             }
@@ -2903,10 +2937,59 @@
           }
         }
       },
+      "InlineFulfillmentCommand" : {
+        "type" : "object",
+        "properties" : {
+          "fulfillmentType" : {
+            "type" : "string",
+            "enum" : [ "AUTO_CARD", "MANUAL_TOPUP" ]
+          },
+          "templateId" : {
+            "type" : "string"
+          },
+          "dailyLimit" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "totalLimit" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "priceDeltaOverride" : {
+            "type" : "number"
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "requiredFieldsJson" : {
+            "type" : "string"
+          },
+          "manualStockMode" : {
+            "type" : "string"
+          },
+          "manualStockQty" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "sortOrder" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "SpecBody" : {
         "type" : "object",
         "properties" : {
           "brandId" : {
+            "type" : "string"
+          },
+          "productId" : {
+            "type" : "string"
+          },
+          "categoryId" : {
             "type" : "string"
           },
           "name" : {
@@ -2948,6 +3031,12 @@
           "sortOrder" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "fulfillmentMethods" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/InlineFulfillmentCommand"
+            }
           }
         }
       },
@@ -2980,6 +3069,9 @@
             "type" : "string"
           },
           "brandId" : {
+            "type" : "string"
+          },
+          "categoryId" : {
             "type" : "string"
           },
           "name" : {
@@ -3052,6 +3144,27 @@
         "properties" : {
           "methodId" : {
             "type" : "string"
+          },
+          "templateId" : {
+            "type" : "string"
+          },
+          "fulfillmentType" : {
+            "type" : "string",
+            "enum" : [ "AUTO_CARD", "MANUAL_TOPUP" ]
+          },
+          "description" : {
+            "type" : "string"
+          },
+          "requiredFieldsJson" : {
+            "type" : "string"
+          },
+          "dailyLimit" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "totalLimit" : {
+            "type" : "integer",
+            "format" : "int32"
           },
           "methodName" : {
             "type" : "string"
@@ -4841,7 +4954,7 @@
           }
         }
       },
-      "ApiResultListProductBrandVO" : {
+      "ApiResultProductBrandVO" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -4852,10 +4965,7 @@
             "type" : "string"
           },
           "data" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/ProductBrandVO"
-            }
+            "$ref" : "#/components/schemas/ProductBrandVO"
           },
           "traceId" : {
             "type" : "string"
@@ -4942,7 +5052,7 @@
           }
         }
       },
-      "ApiResultProductBrandVO" : {
+      "ApiResultListProductBrandVO" : {
         "type" : "object",
         "properties" : {
           "code" : {
@@ -4953,7 +5063,10 @@
             "type" : "string"
           },
           "data" : {
-            "$ref" : "#/components/schemas/ProductBrandVO"
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ProductBrandVO"
+            }
           },
           "traceId" : {
             "type" : "string"
@@ -5347,6 +5460,15 @@
           },
           "brandId" : {
             "type" : "string"
+          },
+          "categoryId" : {
+            "type" : "string"
+          },
+          "fulfillmentMethods" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SpecFulfillmentBindingVO"
+            }
           },
           "name" : {
             "type" : "string"

@@ -46,6 +46,7 @@ export type BrandBody = Schemas['BrandBody'];
 export type SpecSummaryVO = Schemas['SpecSummaryVO'];
 export type SpecDetailVO = Schemas['SpecDetailVO'];
 export type SpecBody = Schemas['SpecBody'];
+export type InlineFulfillmentCommand = Schemas['InlineFulfillmentCommand'];
 export type FulfillmentMethodVO = Schemas['FulfillmentMethodVO'];
 export type FulfillmentMethodBody = Schemas['FulfillmentMethodBody'];
 export type SpecFulfillmentBindingVO = Schemas['SpecFulfillmentBindingVO'];

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import cn.mayouye.shop.common.BusinessException;
+import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.core.admin.AdminAuthService;
 import cn.mayouye.shop.core.order.OrderService;
 import cn.mayouye.shop.core.payment.PaymentConfirmService;
@@ -222,6 +224,142 @@ class M2AdminApiIntegrationTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(jsonPath("$.code").value(20004));
         adminAuthService.clearLoginGuardForTest("lock-admin", null);
+    }
+
+    @Autowired private cn.mayouye.shop.app.config.DefaultFulfillmentInitializer defaults;
+
+    @Test
+    void emptyCatalogGetsStableDefaults() {
+        String sql = "SELECT id,name,type FROM fulfillment_method ORDER BY sort_order";
+        assertTrue(jdbcTemplate.queryForList(sql).isEmpty());
+        defaults.run(null);
+        var rows = jdbcTemplate.queryForList(sql);
+        assertEquals(2, rows.size());
+        assertEquals("VOUCHER", rows.getFirst().get("type"));
+        assertEquals("MANUAL", rows.getLast().get("type"));
+        assertEquals("自动发卡", rows.getFirst().get("name"));
+        assertEquals("人工代充", rows.getLast().get("name"));
+        defaults.run(null);
+        assertEquals(rows, jdbcTemplate.queryForList(sql));
+    }
+
+    @Test
+    void legacyProductAndTemplateIdsRemainExplicitAndFailedEditsRollback() throws Exception {
+        Cookie admin = loginOpsAdmin();
+        String cat = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"AI\"}"))
+                .andExpect(status().isCreated()).andReturn());
+        String product = readDataId(mockMvc.perform(post("/api/admin/brands").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content(MAPPER.writeValueAsString(Map.of("categoryId", cat, "name", "Custom"))))
+                .andExpect(status().isCreated()).andReturn());
+        String template = readDataId(mockMvc.perform(post("/api/admin/fulfillment-methods").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Custom\",\"type\":\"MANUAL\",\"description\":\"original\"}"))
+                .andExpect(status().isCreated()).andReturn());
+        defaults.run(null);
+        String body = MAPPER.writeValueAsString(Map.of("productId", product, "name", "Legacy", "price", 10,
+                "fulfillmentMethods", java.util.List.of(Map.of("templateId", template))));
+        String id = readDataId(mockMvc.perform(post("/api/admin/specs").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.brandId").value(product))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[0].templateId").value(template)).andReturn());
+        String path = "/api/admin/specs/" + id;
+        mockMvc.perform(put(path).cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(MAPPER.writeValueAsString(Map.of("categoryId", cat, "fulfillmentMethods",
+                        java.util.List.of(Map.of("fulfillmentType","MANUAL_TOPUP","description","override"))))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.brandId").value(not(product)))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[0].templateId").value(not(template)));
+        mockMvc.perform(put(path).cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(MAPPER.writeValueAsString(Map.of("name","invalid","fulfillmentMethods",
+                        java.util.List.of(Map.of("fulfillmentType","AUTO_CARD","templateId",template))))))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get(path).cookie(admin)).andExpect(jsonPath("$.data.name").value("Legacy"))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[0].description").value("override"));
+        assertEquals("original", jdbcTemplate.queryForObject("SELECT description FROM fulfillment_method WHERE id=?",String.class,template));
+        assertEquals("", jdbcTemplate.queryForObject("SELECT description FROM fulfillment_method WHERE builtin_code='MANUAL_TOPUP'",String.class));
+    }
+
+    @Test
+    void directCategoryInlineMethodsCanBePublishedAndOrdered() throws Exception {
+        defaults.run(null);
+        Cookie admin = loginOpsAdmin();
+        String cat = readDataId(mockMvc.perform(post("/api/admin/categories").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Gemini\"}"))
+                .andExpect(status().isCreated()).andReturn());
+        String fields = "[{\"key\":\"account\",\"label\":\"账号\",\"required\":true,\"secret\":true}]";
+        String body = MAPPER.writeValueAsString(Map.of("categoryId", cat, "name", "Plus", "price", 10,
+                "fulfillmentMethods", java.util.List.of(
+                        Map.of("fulfillmentType","AUTO_CARD","sortOrder",1),
+                        Map.of("fulfillmentType","MANUAL_TOPUP","description","人工说明","sortOrder",2,
+                                "requiredFieldsJson",fields,"priceDeltaOverride",2,"dailyLimit",1,"totalLimit",3))));
+        MvcResult created = mockMvc.perform(post("/api/admin/specs").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.categoryId").value(cat))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[1].dailyLimit").value(1)).andReturn();
+        String id = readDataId(created);
+        var methods = MAPPER.readTree(created.getResponse().getContentAsByteArray()).path("data").path("fulfillmentMethods");
+        String auto = methods.get(0).path("methodId").asText();
+        String manual = methods.get(1).path("methodId").asText();
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM voucher_pool WHERE spec_id=?", Integer.class, Long.valueOf(id)));
+        mockMvc.perform(get("/api/admin/specs").cookie(admin))
+                .andExpect(jsonPath("$.data[0].fulfillmentMethods[1].totalLimit").value(3))
+                .andExpect(jsonPath("$.data[0].categoryId").value(cat));
+        String pm = jdbcTemplate.queryForObject("SELECT id FROM payment_method WHERE provider_code='ZPAY' LIMIT 1", String.class);
+        mockMvc.perform(put("/api/admin/specs/"+id+"/payment-methods").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"paymentMethodIds\":[\""+pm+"\"]}"))
+                .andExpect(status().isOk());
+        String pool = jdbcTemplate.queryForObject("SELECT id FROM voucher_pool WHERE spec_id=?", String.class, Long.valueOf(id));
+        mockMvc.perform(post("/api/admin/voucher-pools/"+pool+"/codes/import").cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"batchNo\":\"B01\",\"codesText\":\"TEST-CARD-00001\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/admin/specs/"+id+"/publish").cookie(admin)).andExpect(status().isOk());
+        mockMvc.perform(put("/api/admin/categories/"+cat).cookie(admin)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Gemini Pro\"}")).andExpect(status().isOk());
+        for (String route : java.util.List.of("/api/catalog", "/api/shop/products")) {
+            mockMvc.perform(get(route).param("categoryId",cat)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0].name").value("Gemini Pro"))
+                    .andExpect(jsonPath("$.data[0].specs[0].id").value(id));
+        }
+        mockMvc.perform(put("/api/admin/specs/"+id).cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"fulfillmentMethods\":[]}")).andExpect(status().isBadRequest());
+        String options = "/api/shop/specs/"+id+"/options";
+        mockMvc.perform(get(options)).andExpect(jsonPath("$.data.fulfillmentMethods[0].type").value("VOUCHER"))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[1].type").value("MANUAL"))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[1].description").value("人工说明"))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[1].requiredFields[0].secret").value(true))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[1].effectivePrice").value("12.00"));
+        for (String method : java.util.List.of(auto, manual)) {
+            String email = "direct"+method+"@example.com";
+            var result = orderService.create(new OrderService.CreateRequest(id,method,pm,1,email,true,
+                    method.equals(auto) ? Map.of() : Map.of("account","test"),seedCheckoutCode(email)), "direct-"+UUID.randomUUID());
+            assertEquals(method.equals(auto) ? "VOUCHER" : "MANUAL",
+                    jdbcTemplate.queryForObject("SELECT fulfillment_type FROM shop_order WHERE order_no=?",String.class,result.orderNo()));
+        }
+        mockMvc.perform(get(options)).andExpect(jsonPath("$.data.fulfillmentMethods[1].available").value(false));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM manual_work_order
+                WHERE secret_fields_ciphertext IS NOT NULL AND JSON_LENGTH(public_fields_json)=0
+                """, Integer.class));
+        String email = "quota@example.com";
+        var request = new OrderService.CreateRequest(id, manual, pm, 1, email, true,
+                Map.of("account","sample"), seedCheckoutCode(email));
+        assertEquals(ErrorCode.OUT_OF_STOCK, assertThrows(BusinessException.class,
+                () -> orderService.create(request, "quota-"+UUID.randomUUID())).errorCode());
+        jdbcTemplate.update("UPDATE shop_order SET created_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE spec_id=?", id);
+        mockMvc.perform(get(options)).andExpect(jsonPath("$.data.fulfillmentMethods[1].manualRemaining").value(1));
+        mockMvc.perform(put("/api/admin/specs/"+id).cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(body.replace("\"totalLimit\":3", "\"totalLimit\":1"))).andExpect(status().isOk());
+        mockMvc.perform(get(options)).andExpect(jsonPath("$.data.fulfillmentMethods[1].available").value(false));
+        jdbcTemplate.update("UPDATE shop_order SET order_status='CANCELLED' WHERE spec_id=?", id);
+        mockMvc.perform(get(options)).andExpect(jsonPath("$.data.fulfillmentMethods[1].available").value(true));
+        mockMvc.perform(put("/api/admin/specs/"+id).cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(MAPPER.writeValueAsString(Map.of("fulfillmentMethods", java.util.List.of(
+                        Map.of("fulfillmentType", "MANUAL_TOPUP", "description", "切换人工"))))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.fulfillmentMethods.length()").value(1))
+                .andExpect(jsonPath("$.data.fulfillmentMethods[0].fulfillmentType").value("MANUAL_TOPUP"));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM spec_fulfillment_method WHERE spec_id=?", Integer.class, Long.valueOf(id)));
+        mockMvc.perform(delete("/api/admin/categories/"+cat).cookie(admin)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/catalog").param("categoryId",cat)).andExpect(jsonPath("$.data").isEmpty());
+        assertEquals(1,jdbcTemplate.queryForObject("SELECT COUNT(*) FROM product_brand WHERE category_id=? AND status='OFFLINE'",Integer.class,cat));
     }
 
     @Test

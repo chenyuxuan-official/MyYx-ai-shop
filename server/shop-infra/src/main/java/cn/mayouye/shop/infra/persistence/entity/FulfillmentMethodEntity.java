@@ -40,4 +40,8 @@ public class FulfillmentMethodEntity {
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    private String builtinCode;
+    public String getBuiltinCode() { return builtinCode; }
+    public void setBuiltinCode(String value) { this.builtinCode = value; }
 }

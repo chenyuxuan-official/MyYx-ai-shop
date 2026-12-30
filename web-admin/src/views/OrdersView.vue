@@ -464,7 +464,7 @@ onMounted(() => {
 
 .segment-btn.is-active {
   background: #ffffff;
-  color: #2563eb;
+  color: #c67d24;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 

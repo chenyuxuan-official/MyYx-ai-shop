@@ -166,7 +166,7 @@ function backToPassword(): void {
   <div class="login-page">
     <div class="login-card">
       <div class="login-header">
-        <div class="login-badge">麻</div>
+        <div class="login-badge">宵</div>
         <div>
           <h1 class="login-title">麻油夜宵AI小铺 · 管理后台</h1>
           <p class="login-subtitle">
@@ -263,7 +263,7 @@ function backToPassword(): void {
 <style scoped>
 .login-page {
   min-height: 100vh;
-  background: radial-gradient(circle at top right, #1e293b, #0f172a 65%);
+  background: radial-gradient(circle at top right, #f3ede2, #faf7f2 62%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -274,9 +274,10 @@ function backToPassword(): void {
   width: 100%;
   max-width: 420px;
   background: #ffffff;
-  border-radius: 14px;
+  border: 1px solid #e7dfd3;
+  border-radius: 16px;
   padding: 32px 28px;
-  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+  box-shadow: 0 18px 42px rgba(28, 25, 23, 0.08);
 }
 
 .login-header {
@@ -289,34 +290,36 @@ function backToPassword(): void {
 .login-badge {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #111827;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #26221e, #141210);
+  border: 1px solid rgba(229, 169, 60, 0.35);
+  color: #f0b854;
   font-size: 20px;
   font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(28, 25, 23, 0.18);
 }
 
 .login-title {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: #0f172a;
+  color: #1c1917;
 }
 
 .login-subtitle {
   margin: 4px 0 0;
   font-size: 12px;
-  color: #64748b;
+  color: #8c8275;
 }
 
 .totp-hint {
   margin: 0 0 14px;
   font-size: 13px;
-  color: #475569;
+  color: #575049;
 }
 
 .totp-grid {
@@ -331,16 +334,16 @@ function backToPassword(): void {
   text-align: center;
   font-size: 22px;
   font-weight: 700;
-  border: 1px solid #cbd5e1;
+  border: 1px solid #d5c8b3;
   border-radius: 8px;
   outline: none;
-  color: #0f172a;
-  background: #f8fafc;
+  color: #1c1917;
+  background: #faf7f2;
 }
 
 .totp-cell:focus {
-  border-color: #2563eb;
+  border-color: #c67d24;
   background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  box-shadow: 0 0 0 3px rgba(198, 125, 36, 0.16);
 }
 </style>

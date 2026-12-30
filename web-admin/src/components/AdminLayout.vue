@@ -12,6 +12,7 @@ interface NavItem {
   path: string;
   label: string;
   shortLabel: string;
+  icon: 'dashboard' | 'orders' | 'catalog' | 'vouchers' | 'payments' | 'site' | 'ops';
   badge?: boolean;
 }
 
@@ -19,24 +20,36 @@ const navGroups: Array<{ group: string; items: NavItem[] }> = [
   {
     group: '高频运营',
     items: [
-      { path: '/dashboard', label: '运营总览', shortLabel: '总览', badge: true },
-      { path: '/orders', label: '订单管理', shortLabel: '订单' },
-      { path: '/vouchers', label: '卡密库存池', shortLabel: '卡密' },
+      { path: '/dashboard', label: '运营总览', shortLabel: '总览', icon: 'dashboard', badge: true },
+      { path: '/orders', label: '订单管理', shortLabel: '订单', icon: 'orders' },
     ],
   },
   {
     group: '商品管理',
-    items: [{ path: '/catalog', label: '商品管理', shortLabel: '商品' }],
+    items: [
+      { path: '/catalog', label: '商品与分类', shortLabel: '商品', icon: 'catalog' },
+      { path: '/vouchers', label: '卡密管理', shortLabel: '卡密', icon: 'vouchers' },
+    ],
   },
   {
     group: '渠道与运维',
     items: [
-      { path: '/settings/payments', label: '支付配置', shortLabel: '支付' },
-      { path: '/settings/site', label: '站点配置', shortLabel: '站点' },
-      { path: '/ops/refunds', label: '退款与运维', shortLabel: '运维' },
+      { path: '/settings/payments', label: '支付配置', shortLabel: '支付', icon: 'payments' },
+      { path: '/settings/site', label: '站点配置', shortLabel: '站点', icon: 'site' },
+      { path: '/ops/refunds', label: '退款与运维', shortLabel: '运维', icon: 'ops' },
     ],
   },
 ];
+
+const currentGroupName = computed(() => {
+  const activeKey = currentRoute.value.menuKey;
+  for (const group of navGroups) {
+    if (group.items.some((item) => item.path === activeKey)) {
+      return group.group;
+    }
+  }
+  return '工作台';
+});
 
 const healthDotClass = computed(() => {
   const status = authState.health?.status;
@@ -96,12 +109,12 @@ async function handleLogoutAll(): Promise<void> {
 
 <template>
   <el-container class="admin-shell">
-    <el-aside :width="collapsed ? '68px' : '220px'" class="admin-aside">
+    <el-aside :width="collapsed ? '68px' : '224px'" class="admin-aside">
       <div class="aside-brand" @click="navigateTo('/dashboard')">
-        <span class="brand-mark">麻</span>
+        <span class="brand-mark">宵</span>
         <div v-if="!collapsed" class="brand-text">
           <div class="brand-name">麻油夜宵AI小铺</div>
-          <div class="brand-sub">Admin Console</div>
+          <div class="brand-sub">管理后台</div>
         </div>
       </div>
 
@@ -113,14 +126,96 @@ async function handleLogoutAll(): Promise<void> {
             :key="item.path"
             type="button"
             class="nav-item"
-            :class="{ 'is-active': currentRoute.menuKey === item.path }"
+            :class="{ 'is-active': currentRoute.menuKey === item.path, 'is-collapsed': collapsed }"
             :title="item.label"
             @click="handleMenuSelect(item.path)"
           >
-            <span class="nav-item-label">{{ collapsed ? item.shortLabel : item.label }}</span>
+            <span class="nav-item-left">
+              <svg
+                v-if="item.icon === 'dashboard'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'orders'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+                <rect x="9" y="3" width="6" height="4" rx="1" />
+                <path d="M9 12h6M9 16h4" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'catalog'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                <line x1="12" y1="22.08" x2="12" y2="12" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'vouchers'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <rect x="2" y="5" width="20" height="14" rx="2" />
+                <line x1="2" y1="10" x2="22" y2="10" />
+                <line x1="6" y1="15" x2="10" y2="15" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'payments'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'site'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <svg
+                v-else
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              </svg>
+              <span v-if="!collapsed" class="nav-item-label">{{ item.label }}</span>
+            </span>
             <span
               v-if="item.badge && authState.pendingAttentionCount > 0"
-              class="nav-badge"
+              class="nav-badge mono-text"
             >
               {{ authState.pendingAttentionCount > 99 ? '99+' : authState.pendingAttentionCount }}
             </span>
@@ -129,15 +224,17 @@ async function handleLogoutAll(): Promise<void> {
       </nav>
 
       <div class="aside-footer">
-        <el-button text size="small" class="collapse-btn" @click="collapsed = !collapsed">
-          {{ collapsed ? '展开' : '折叠导航' }}
-        </el-button>
+        <button type="button" class="collapse-btn" @click="collapsed = !collapsed">
+          {{ collapsed ? '展开' : '收起侧栏' }}
+        </button>
       </div>
     </el-aside>
 
     <el-container class="admin-body">
       <el-header class="admin-topbar">
         <div class="topbar-left">
+          <span class="crumb-group">{{ currentGroupName }}</span>
+          <span class="crumb-sep">/</span>
           <h1 class="page-heading">{{ currentRoute.title }}</h1>
         </div>
 
@@ -148,8 +245,12 @@ async function handleLogoutAll(): Promise<void> {
             :class="{ 'has-alert': authState.pendingAttentionCount > 0 }"
             @click="navigateTo('/dashboard')"
           >
+            <span
+              v-if="authState.pendingAttentionCount > 0"
+              class="health-dot is-down"
+            />
             <span>待处理异常</span>
-            <strong class="pill-count">{{ authState.pendingAttentionCount }}</strong>
+            <strong class="pill-count mono-text">{{ authState.pendingAttentionCount }}</strong>
           </button>
 
           <button
@@ -171,9 +272,10 @@ async function handleLogoutAll(): Promise<void> {
           </el-button>
 
           <el-dropdown trigger="click">
-            <el-button size="small" plain>
-              {{ authState.admin?.username ?? '管理员' }} ▾
-            </el-button>
+            <button type="button" class="avatar-pill">
+              <span class="avatar-dot">店</span>
+              <span>{{ authState.admin?.username ?? '管理员' }} ▾</span>
+            </button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item disabled>
@@ -183,7 +285,7 @@ async function handleLogoutAll(): Promise<void> {
                   退出当前设备
                 </el-dropdown-item>
                 <el-dropdown-item @click="handleLogoutAll">
-                  <span style="color: #d93025">强制下线全部设备</span>
+                  <span style="color: #dc2626">强制下线全部设备</span>
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -201,7 +303,7 @@ async function handleLogoutAll(): Promise<void> {
 <style scoped>
 .admin-shell {
   min-height: 100vh;
-  background: #f3f5f8;
+  background: var(--admin-bg-canvas);
 }
 
 .admin-aside {
@@ -210,67 +312,80 @@ async function handleLogoutAll(): Promise<void> {
   align-self: flex-start;
   height: 100vh;
   flex-shrink: 0;
-  background: #141923;
-  color: #e5eaf3;
+  background: var(--admin-bg-aside);
+  color: var(--admin-text-primary);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   transition: width 0.2s ease;
-  border-right: 1px solid #1f2735;
+  border-right: 1px solid var(--admin-border);
 }
 
 .aside-brand {
-  height: 58px;
+  height: 60px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   padding: 0 16px;
-  border-bottom: 1px solid #222b3a;
+  border-bottom: 1px solid var(--admin-border);
   cursor: pointer;
 }
 
 .brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #141923;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #26221e, #141210);
+  border: 1px solid rgba(229, 169, 60, 0.35);
+  color: #f0b854;
   font-weight: 800;
-  font-size: 16px;
+  font-size: 17px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(28, 25, 23, 0.16);
+}
+
+.brand-text {
+  min-width: 0;
 }
 
 .brand-name {
   font-size: 14px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--admin-text-primary);
   line-height: 1.2;
+  white-space: nowrap;
 }
 
 .brand-sub {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--admin-text-muted);
   margin-top: 2px;
 }
 
 .aside-nav {
   flex: 1;
-  padding: 12px 10px;
+  padding: 16px 12px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .nav-group {
-  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .nav-group-title {
   font-size: 11px;
-  color: #64748b;
-  padding: 4px 10px 6px;
+  font-weight: 600;
+  color: var(--admin-text-muted);
+  padding: 0 10px 6px;
   letter-spacing: 0.04em;
 }
 
@@ -278,36 +393,73 @@ async function handleLogoutAll(): Promise<void> {
   width: 100%;
   border: none;
   background: transparent;
-  color: #cbd5e1;
+  color: var(--admin-text-secondary);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 9px 12px;
-  border-radius: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
   font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  margin-bottom: 4px;
   text-align: left;
+  position: relative;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
+.nav-item.is-collapsed {
+  justify-content: center;
+  padding: 0;
+}
+
+.nav-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.nav-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--admin-text-muted);
+  flex-shrink: 0;
+}
+
 .nav-item:hover {
-  background: #1e2636;
-  color: #ffffff;
+  background: var(--admin-bg-hover);
+  color: var(--admin-text-primary);
 }
 
 .nav-item.is-active {
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--admin-bg-surface);
+  color: var(--admin-text-primary);
   font-weight: 600;
+  box-shadow: 0 1px 3px rgba(28, 25, 23, 0.07), inset 0 0 0 1px var(--admin-border);
+}
+
+.nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--admin-accent);
+}
+
+.nav-item.is-active .nav-icon {
+  color: var(--admin-accent);
 }
 
 .nav-badge {
-  min-width: 20px;
-  height: 18px;
+  min-width: 19px;
+  height: 19px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #ef4444;
+  background: #dc2626;
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
@@ -318,14 +470,26 @@ async function handleLogoutAll(): Promise<void> {
 
 .aside-footer {
   flex-shrink: 0;
-  padding: 10px;
-  border-top: 1px solid #222b3a;
-  text-align: center;
+  padding: 12px;
+  border-top: 1px solid var(--admin-border);
 }
 
 .collapse-btn {
-  color: #94a3b8;
   width: 100%;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-bg-surface);
+  color: var(--admin-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.collapse-btn:hover {
+  background: var(--admin-bg-hover);
+  color: var(--admin-text-primary);
 }
 
 .admin-body {
@@ -339,9 +503,10 @@ async function handleLogoutAll(): Promise<void> {
   top: 0;
   z-index: 20;
   flex-shrink: 0;
-  height: 58px;
-  background: #ffffff;
-  border-bottom: 1px solid #e5e7eb;
+  height: 60px;
+  background: rgba(250, 247, 242, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--admin-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -349,11 +514,31 @@ async function handleLogoutAll(): Promise<void> {
   gap: 16px;
 }
 
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crumb-group {
+  font-size: 12px;
+  color: var(--admin-text-muted);
+  white-space: nowrap;
+}
+
+.crumb-sep {
+  color: var(--admin-border-strong);
+}
+
 .page-heading {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--admin-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-right {
@@ -364,27 +549,30 @@ async function handleLogoutAll(): Promise<void> {
 }
 
 .topbar-pill {
-  border: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #334155;
+  height: 30px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-bg-surface);
+  color: var(--admin-text-secondary);
   border-radius: 999px;
-  padding: 5px 12px;
+  padding: 0 11px;
   font-size: 12px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .topbar-pill:hover {
-  border-color: #cbd5e1;
-  background: #f1f5f9;
+  border-color: var(--admin-border-strong);
+  background: var(--admin-bg-subtle);
 }
 
 .topbar-pill.has-alert {
   border-color: #fecaca;
   background: #fef2f2;
   color: #b91c1c;
+  font-weight: 600;
 }
 
 .pill-count {
@@ -392,18 +580,18 @@ async function handleLogoutAll(): Promise<void> {
 }
 
 .health-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   display: inline-block;
 }
 
 .health-dot.is-up {
-  background: #16a34a;
+  background: #198754;
 }
 
 .health-dot.is-degraded {
-  background: #f59e0b;
+  background: #d97706;
 }
 
 .health-dot.is-down {
@@ -411,7 +599,39 @@ async function handleLogoutAll(): Promise<void> {
 }
 
 .health-dot.is-unknown {
-  background: #94a3b8;
+  background: #a8a29e;
+}
+
+.avatar-pill {
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  background: var(--admin-bg-surface);
+  border: 1px solid var(--admin-border);
+  color: var(--admin-text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.avatar-pill:hover {
+  border-color: var(--admin-border-strong);
+}
+
+.avatar-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #1c1917;
+  color: #f0b854;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .admin-content {

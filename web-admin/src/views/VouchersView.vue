@@ -721,6 +721,6 @@ onMounted(() => {
 }
 
 :deep(.is-selected-pool-row td) {
-  background-color: #eff6ff !important;
+  background-color: #fdf3e3 !important;
 }
 </style>

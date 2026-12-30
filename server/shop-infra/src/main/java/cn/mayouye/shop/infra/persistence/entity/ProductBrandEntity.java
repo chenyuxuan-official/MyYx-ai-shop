@@ -45,4 +45,8 @@ public class ProductBrandEntity {
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    private Integer categoryDefault;
+    public Integer getCategoryDefault() { return categoryDefault; }
+    public void setCategoryDefault(Integer value) { this.categoryDefault = value; }
 }

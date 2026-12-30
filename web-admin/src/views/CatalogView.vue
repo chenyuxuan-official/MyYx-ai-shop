@@ -3,113 +3,536 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type {
   AdminCategoryVO,
-  BrandVO,
-  FulfillmentMethodVO,
+  InlineFulfillmentCommand,
   PaymentMethodAdminVO,
+  RequiredFieldVO,
+  SpecBody,
   SpecDetailVO,
-  SpecFulfillmentBindItem,
+  SpecFulfillmentBindingVO,
   SpecSummaryVO,
+  VoucherPoolVO,
 } from '@shop/api-types';
 import {
-  bindSpecFulfillmentMethods,
   bindSpecPaymentMethods,
-  createBrand,
   createCategory,
   createSpec,
-  deleteBrand,
   deleteCategory,
   getSpecDetail,
-  listBrands,
   listCategories,
-  listFulfillmentMethods,
   listPaymentMethods,
   listSpecs,
+  listVoucherPools,
   offlineSpec,
   publishSpec,
-  updateBrand,
   updateCategory,
   updateSpec,
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
 import { currentRoute, navigateTo } from '../router';
-import {
-  formatAmount,
-  getFulfillmentTypeMeta,
-  getPaymentChannelLabel,
-  getSpecStatusMeta,
-} from '../utils/format';
-import FulfillmentSettingsView from './FulfillmentSettingsView.vue';
+import { formatAmount, formatShanghaiTime } from '../utils/format';
 
-const VALID_TABS = new Set(['specs', 'brands', 'categories', 'fulfillment-templates']);
+type ActiveTab = 'specs' | 'categories';
+type FulfillmentChoice = 'AUTO_CARD' | 'MANUAL_TOPUP';
 
-const activeTab = ref('specs');
-const loading = ref(false);
-const categories = ref<AdminCategoryVO[]>([]);
-const brands = ref<BrandVO[]>([]);
-const specs = ref<SpecSummaryVO[]>([]);
-const allFulfillments = ref<FulfillmentMethodVO[]>([]);
-const allPayments = ref<PaymentMethodAdminVO[]>([]);
-
-const filterBrandId = ref('');
-
-function syncTabFromQuery(): void {
-  const tab = currentRoute.value.query.tab;
-  if (tab && VALID_TABS.has(tab)) {
-    activeTab.value = tab;
-  }
+interface BuyerFieldRow {
+  key: string;
+  label: string;
+  required: boolean;
+  secret: boolean;
+  placeholder: string;
 }
 
-function handleTabChange(name: string | number): void {
-  const tab = String(name);
+const activeTab = ref<ActiveTab>('specs');
+const loading = ref(false);
+const categories = ref<AdminCategoryVO[]>([]);
+const specs = ref<SpecSummaryVO[]>([]);
+const voucherPools = ref<VoucherPoolVO[]>([]);
+const paymentMethods = ref<PaymentMethodAdminVO[]>([]);
+
+// 列表筛选
+const selectedCategoryId = ref<string>('ALL');
+const keyword = ref('');
+const togglingSpecId = ref<string>('');
+
+const categoryNameMap = computed(() => {
+  const map = new Map<string, string>();
+  for (const cat of categories.value) {
+    if (cat.id) map.set(cat.id, cat.name || cat.id);
+  }
+  return map;
+});
+
+const voucherPoolBySpecId = computed(() => {
+  const map = new Map<string, VoucherPoolVO>();
+  for (const pool of voucherPools.value) {
+    if (pool.specId) map.set(pool.specId, pool);
+  }
+  return map;
+});
+
+function resolvePrimaryFulfillment(
+  list?: SpecFulfillmentBindingVO[],
+): SpecFulfillmentBindingVO | null {
+  if (!list || list.length === 0) return null;
+  return list.find((item) => item.active !== false) ?? list[0] ?? null;
+}
+
+function resolveFulfillmentKind(
+  binding: SpecFulfillmentBindingVO | null,
+): FulfillmentChoice | null {
+  if (!binding) return null;
+  if (binding.fulfillmentType === 'MANUAL_TOPUP' || binding.methodType === 'MANUAL') {
+    return 'MANUAL_TOPUP';
+  }
+  if (binding.fulfillmentType === 'AUTO_CARD' || binding.methodType === 'VOUCHER') {
+    return 'AUTO_CARD';
+  }
+  return null;
+}
+
+const filteredSpecs = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  return specs.value.filter((spec) => {
+    if (selectedCategoryId.value !== 'ALL' && spec.categoryId !== selectedCategoryId.value) {
+      return false;
+    }
+    if (!kw) return true;
+    const catName = spec.categoryId ? (categoryNameMap.value.get(spec.categoryId) ?? '') : '';
+    return (
+      (spec.name ?? '').toLowerCase().includes(kw) ||
+      (spec.description ?? '').toLowerCase().includes(kw) ||
+      (spec.upstreamCode ?? '').toLowerCase().includes(kw) ||
+      catName.toLowerCase().includes(kw)
+    );
+  });
+});
+
+const publishedSpecCount = computed(
+  () => specs.value.filter((s) => s.status === 'PUBLISHED' || s.status === 'ON_SALE').length,
+);
+
+const totalAutoCardAvailable = computed(() =>
+  voucherPools.value.reduce((sum, pool) => sum + (pool.availableCount ?? 0), 0),
+);
+
+const manualSpecCount = computed(
+  () =>
+    specs.value.filter((s) => resolveFulfillmentKind(resolvePrimaryFulfillment(s.fulfillmentMethods)) === 'MANUAL_TOPUP')
+      .length,
+);
+
+function syncTabFromRoute(): void {
+  const rawTab = currentRoute.value.query.tab;
+  activeTab.value = rawTab === 'categories' ? 'categories' : 'specs';
+}
+
+function handleSwitchTab(tab: ActiveTab): void {
   activeTab.value = tab;
   navigateTo('/catalog', {
     replace: true,
-    query: tab === 'specs' ? undefined : { tab },
+    query: tab === 'categories' ? { tab: 'categories' } : {},
   });
 }
 
 async function loadAll(): Promise<void> {
   loading.value = true;
   try {
-    const [cats, brs, sps, fms, pms] = await Promise.all([
+    const [catList, specList, poolList, payList] = await Promise.all([
       listCategories(),
-      listBrands(),
-      listSpecs(filterBrandId.value || undefined),
-      listFulfillmentMethods(),
+      listSpecs(),
+      listVoucherPools(),
       listPaymentMethods(),
     ]);
-    categories.value = cats;
-    brands.value = brs;
-    specs.value = sps;
-    allFulfillments.value = fms;
-    allPayments.value = pms;
+    categories.value = catList;
+    specs.value = specList;
+    voucherPools.value = poolList;
+    paymentMethods.value = payList;
   } catch (err) {
-    ElMessage.error(getErrorMessage(err, '加载商品管理数据失败'));
+    ElMessage.error(getErrorMessage(err, '加载商品与分类数据失败'));
   } finally {
     loading.value = false;
   }
 }
 
-async function reloadSpecs(): Promise<void> {
+// ==================== 商品上下架 ====================
+async function handleTogglePublish(spec: SpecSummaryVO, nextOn: boolean): Promise<void> {
+  if (!spec.id) return;
+  togglingSpecId.value = spec.id;
   try {
-    specs.value = await listSpecs(filterBrandId.value || undefined);
+    if (nextOn) {
+      await publishSpec(spec.id);
+      ElMessage.success(`「${spec.name}」已上架`);
+    } else {
+      await offlineSpec(spec.id);
+      ElMessage.success(`「${spec.name}」已下架`);
+    }
+    await loadAll();
   } catch (err) {
-    ElMessage.error(getErrorMessage(err, '刷新规格列表失败'));
+    ElMessage.error(getErrorMessage(err, nextOn ? '上架失败，请检查配置' : '下架失败'));
+  } finally {
+    togglingSpecId.value = '';
   }
 }
 
-function getBrandName(brandId?: string): string {
-  return brands.value.find((b) => b.id === brandId)?.name ?? brandId ?? '-';
+// ==================== 商品新建 / 编辑抽屉 ====================
+const specDrawerVisible = ref(false);
+const specDrawerLoading = ref(false);
+const specSaving = ref(false);
+const editingSpecId = ref<string | null>(null);
+const editingSpecStatus = ref<string>('DRAFT');
+const advancedPanels = ref<string[]>([]);
+
+const specForm = reactive({
+  categoryId: '',
+  name: '',
+  price: 0,
+  description: '',
+  sortOrder: 0,
+  // 进阶配置（折叠区）
+  costPrice: undefined as number | undefined,
+  upstreamCode: '',
+  mustRead: '',
+  mustReadAck: false,
+  redeemUrl: '',
+  redeemBtnText: '',
+  redeemGuide: '',
+  demoVideoUrl: '',
+  // 发货方式二选一
+  fulfillmentType: 'AUTO_CARD' as FulfillmentChoice,
+  autoDescription: '',
+  manualDescription: '',
+  manualDailyLimit: undefined as number | undefined,
+  manualTotalLimit: undefined as number | undefined,
+  // 支付渠道
+  paymentMethodIds: [] as string[],
+});
+
+const buyerFields = ref<BuyerFieldRow[]>([]);
+
+function parseRequiredFields(raw?: string): BuyerFieldRow[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as RequiredFieldVO[];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => ({
+      key: item.key ?? '',
+      label: item.label ?? '',
+      required: item.required !== false,
+      secret: Boolean(item.secret),
+      placeholder: item.placeholder ?? '',
+    }));
+  } catch {
+    return [];
+  }
 }
 
-function getCategoryName(categoryId?: string): string {
-  return categories.value.find((c) => c.id === categoryId)?.name ?? categoryId ?? '-';
+function serializeBuyerFields(): string {
+  const cleaned = buyerFields.value
+    .filter((f) => f.key.trim() !== '' || f.label.trim() !== '')
+    .map((f, idx) => {
+      const label = f.label.trim() || f.key.trim() || `字段${idx + 1}`;
+      const key = f.key.trim() || `field_${idx + 1}`;
+      return {
+        key,
+        label,
+        required: Boolean(f.required),
+        secret: Boolean(f.secret),
+        placeholder: f.placeholder.trim() || undefined,
+      };
+    });
+  return JSON.stringify(cleaned);
 }
 
-// ==================== Category CRUD ====================
+function findDuplicateBuyerFieldKey(): string | null {
+  const seen = new Set<string>();
+  const nonEmpty = buyerFields.value.filter(
+    (f) => f.key.trim() !== '' || f.label.trim() !== '',
+  );
+  for (let idx = 0; idx < nonEmpty.length; idx += 1) {
+    const key = nonEmpty[idx].key.trim() || `field_${idx + 1}`;
+    if (seen.has(key)) {
+      return key;
+    }
+    seen.add(key);
+  }
+  return null;
+}
+
+function addQuickBuyerField(preset: 'email' | 'password' | 'note' | 'custom'): void {
+  const presets: Record<typeof preset, BuyerFieldRow> = {
+    email: {
+      key: 'account_email',
+      label: '登录邮箱',
+      required: true,
+      secret: false,
+      placeholder: '请输入需代充账号的登录邮箱',
+    },
+    password: {
+      key: 'account_password',
+      label: '账号密码',
+      required: true,
+      secret: true,
+      placeholder: '敏感信息自动 AES-256 加密保存',
+    },
+    note: {
+      key: 'remark',
+      label: '备注说明',
+      required: false,
+      secret: false,
+      placeholder: '如有特殊要求可在此备注',
+    },
+    custom: {
+      key: '',
+      label: '',
+      required: true,
+      secret: false,
+      placeholder: '',
+    },
+  };
+  const next = presets[preset];
+  if (preset !== 'custom' && buyerFields.value.some((row) => row.key === next.key)) {
+    ElMessage.info(`已存在「${next.label}」字段`);
+    return;
+  }
+  buyerFields.value.push({ ...next });
+}
+
+function removeBuyerField(index: number): void {
+  buyerFields.value.splice(index, 1);
+}
+
+function getDefaultEnabledPaymentIds(): string[] {
+  return paymentMethods.value
+    .filter((pm) => pm.active && pm.id)
+    .map((pm) => pm.id as string);
+}
+
+function resetSpecForm(): void {
+  editingSpecId.value = null;
+  editingSpecStatus.value = 'DRAFT';
+  advancedPanels.value = [];
+
+  const activeCategory = categories.value.find((c) => c.status !== 'OFFLINE') ?? categories.value[0];
+  specForm.categoryId =
+    selectedCategoryId.value !== 'ALL' ? selectedCategoryId.value : (activeCategory?.id ?? '');
+  specForm.name = '';
+  specForm.price = 0;
+  specForm.description = '';
+  specForm.sortOrder = 0;
+  specForm.costPrice = undefined;
+  specForm.upstreamCode = '';
+  specForm.mustRead = '';
+  specForm.mustReadAck = false;
+  specForm.redeemUrl = '';
+  specForm.redeemBtnText = '';
+  specForm.redeemGuide = '';
+  specForm.demoVideoUrl = '';
+  specForm.fulfillmentType = 'AUTO_CARD';
+  specForm.autoDescription = '付款后秒发卡密与兑换指引，同步发送至收货邮箱';
+  specForm.manualDescription = '付款后店主人工接单处理，支持交付后一键擦除敏感资料';
+  specForm.manualDailyLimit = undefined;
+  specForm.manualTotalLimit = undefined;
+  specForm.paymentMethodIds = getDefaultEnabledPaymentIds();
+  buyerFields.value = [
+    {
+      key: 'account_email',
+      label: '登录邮箱',
+      required: true,
+      secret: false,
+      placeholder: '请输入需代充账号的登录邮箱',
+    },
+    {
+      key: 'account_password',
+      label: '账号密码',
+      required: true,
+      secret: true,
+      placeholder: '敏感信息自动 AES-256 加密保存',
+    },
+  ];
+}
+
+function openCreateSpec(): void {
+  if (categories.value.length === 0) {
+    ElMessage.warning('请先创建一个商品分类，再新建商品');
+    handleSwitchTab('categories');
+    openCreateCategory();
+    return;
+  }
+  resetSpecForm();
+  specDrawerVisible.value = true;
+}
+
+async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
+  if (!spec.id) return;
+  resetSpecForm();
+  editingSpecId.value = spec.id;
+  specDrawerVisible.value = true;
+  specDrawerLoading.value = true;
+  try {
+    const detail: SpecDetailVO = await getSpecDetail(spec.id);
+    editingSpecStatus.value = detail.status ?? 'DRAFT';
+    specForm.categoryId = detail.categoryId ?? spec.categoryId ?? '';
+    specForm.name = detail.name ?? '';
+    specForm.price = detail.price ? Number(detail.price) : 0;
+    specForm.description = detail.description ?? detail.intro ?? '';
+    specForm.sortOrder = detail.sortOrder ?? 0;
+
+    specForm.costPrice =
+      detail.costPrice !== undefined && detail.costPrice !== null && detail.costPrice !== ''
+        ? Number(detail.costPrice)
+        : undefined;
+    specForm.upstreamCode = detail.upstreamCode ?? '';
+    specForm.mustRead = detail.mustRead ?? '';
+    specForm.mustReadAck = Boolean(detail.mustReadAck);
+    specForm.redeemUrl = detail.redeemUrl ?? '';
+    specForm.redeemBtnText = detail.redeemBtnText ?? '';
+    specForm.redeemGuide = detail.redeemGuide ?? '';
+    specForm.demoVideoUrl = detail.demoVideoUrl ?? '';
+
+    const primary = resolvePrimaryFulfillment(detail.fulfillmentMethods);
+    const kind = resolveFulfillmentKind(primary) ?? 'AUTO_CARD';
+    specForm.fulfillmentType = kind;
+    if (kind === 'AUTO_CARD') {
+      specForm.autoDescription = primary?.description ?? '';
+    } else {
+      specForm.manualDescription = primary?.description ?? '';
+      specForm.manualDailyLimit =
+        primary?.dailyLimit !== undefined && primary?.dailyLimit !== null
+          ? Number(primary.dailyLimit)
+          : undefined;
+      specForm.manualTotalLimit =
+        primary?.totalLimit !== undefined && primary?.totalLimit !== null
+          ? Number(primary.totalLimit)
+          : undefined;
+      buyerFields.value = parseRequiredFields(primary?.requiredFieldsJson);
+    }
+
+    specForm.paymentMethodIds =
+      detail.paymentMethodIds && detail.paymentMethodIds.length > 0
+        ? [...detail.paymentMethodIds]
+        : getDefaultEnabledPaymentIds();
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '读取商品详情失败'));
+    specDrawerVisible.value = false;
+  } finally {
+    specDrawerLoading.value = false;
+  }
+}
+
+function buildSpecPayload(): SpecBody {
+  const inlineItem: InlineFulfillmentCommand =
+    specForm.fulfillmentType === 'AUTO_CARD'
+      ? {
+          fulfillmentType: 'AUTO_CARD',
+          description: specForm.autoDescription.trim() || undefined,
+          active: true,
+          sortOrder: 0,
+        }
+      : {
+          fulfillmentType: 'MANUAL_TOPUP',
+          description: specForm.manualDescription.trim() || undefined,
+          dailyLimit:
+            specForm.manualDailyLimit !== undefined && specForm.manualDailyLimit > 0
+              ? Math.floor(specForm.manualDailyLimit)
+              : undefined,
+          totalLimit:
+            specForm.manualTotalLimit !== undefined && specForm.manualTotalLimit > 0
+              ? Math.floor(specForm.manualTotalLimit)
+              : undefined,
+          requiredFieldsJson: serializeBuyerFields(),
+          active: true,
+          sortOrder: 0,
+        };
+
+  return {
+    categoryId: specForm.categoryId,
+    name: specForm.name.trim(),
+    price: Number(specForm.price),
+    description: specForm.description.trim() || undefined,
+    intro: specForm.description.trim() || undefined,
+    sortOrder: Number(specForm.sortOrder || 0),
+    costPrice:
+      specForm.costPrice !== undefined && !Number.isNaN(specForm.costPrice)
+        ? Number(specForm.costPrice)
+        : undefined,
+    upstreamCode: specForm.upstreamCode.trim() || undefined,
+    mustRead: specForm.mustRead.trim() || undefined,
+    mustReadAck: Boolean(specForm.mustReadAck),
+    redeemUrl: specForm.redeemUrl.trim() || undefined,
+    redeemBtnText: specForm.redeemBtnText.trim() || undefined,
+    redeemGuide: specForm.redeemGuide.trim() || undefined,
+    demoVideoUrl: specForm.demoVideoUrl.trim() || undefined,
+    fulfillmentMethods: [inlineItem],
+  };
+}
+
+async function submitSpec(publishImmediately: boolean): Promise<void> {
+  if (!specForm.categoryId) {
+    ElMessage.warning('请选择所属商品分类');
+    return;
+  }
+  if (!specForm.name.trim()) {
+    ElMessage.warning('请填写商品名称');
+    return;
+  }
+  if (specForm.price === undefined || specForm.price <= 0) {
+    ElMessage.warning('请填写大于 0 的商品售价');
+    return;
+  }
+  if (specForm.fulfillmentType === 'MANUAL_TOPUP') {
+    const duplicateKey = findDuplicateBuyerFieldKey();
+    if (duplicateKey) {
+      ElMessage.warning(`买家下单字段键「${duplicateKey}」重复，请修改后再保存`);
+      return;
+    }
+  }
+  if (publishImmediately && specForm.paymentMethodIds.length === 0) {
+    ElMessage.warning('立即上架前请至少勾选 1 种支付方式');
+    return;
+  }
+
+  specSaving.value = true;
+  try {
+    const payload = buildSpecPayload();
+    const saved = editingSpecId.value
+      ? await updateSpec(editingSpecId.value, payload)
+      : await createSpec(payload);
+
+    const specId = saved.id ?? editingSpecId.value;
+    if (!specId) {
+      throw new Error('后端未返回商品编号');
+    }
+
+    await bindSpecPaymentMethods(specId, {
+      paymentMethodIds: specForm.paymentMethodIds,
+    });
+
+    if (publishImmediately) {
+      try {
+        await publishSpec(specId);
+        ElMessage.success(editingSpecId.value ? '商品已更新并上架' : '商品已创建并立即上架');
+      } catch (pubErr) {
+        ElMessage.warning(
+          `商品已保存，但未能自动上架：${getErrorMessage(pubErr, '请检查支付或库存配置')}`,
+        );
+      }
+    } else {
+      ElMessage.success(editingSpecId.value ? '商品修改已保存' : '商品已存为草稿');
+    }
+
+    specDrawerVisible.value = false;
+    await loadAll();
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '保存商品失败'));
+  } finally {
+    specSaving.value = false;
+  }
+}
+
+// ==================== 商品分类 CRUD ====================
 const catDialogVisible = ref(false);
 const catSaving = ref(false);
-const editingCatId = ref<string | null>(null);
+const editingCategoryId = ref<string | null>(null);
 const catForm = reactive({
   name: '',
   iconUrl: '',
@@ -117,25 +540,25 @@ const catForm = reactive({
   status: 'ACTIVE',
 });
 
-function openCreateCat(): void {
-  editingCatId.value = null;
+function openCreateCategory(): void {
+  editingCategoryId.value = null;
   catForm.name = '';
   catForm.iconUrl = '';
-  catForm.sortOrder = 0;
+  catForm.sortOrder = categories.value.length;
   catForm.status = 'ACTIVE';
   catDialogVisible.value = true;
 }
 
-function openEditCat(cat: AdminCategoryVO): void {
-  editingCatId.value = cat.id ?? null;
+function openEditCategory(cat: AdminCategoryVO): void {
+  editingCategoryId.value = cat.id ?? null;
   catForm.name = cat.name ?? '';
   catForm.iconUrl = cat.iconUrl ?? '';
   catForm.sortOrder = cat.sortOrder ?? 0;
-  catForm.status = cat.status ?? 'ACTIVE';
+  catForm.status = cat.status === 'OFFLINE' ? 'OFFLINE' : 'ACTIVE';
   catDialogVisible.value = true;
 }
 
-async function submitCat(): Promise<void> {
+async function submitCategory(): Promise<void> {
   if (!catForm.name.trim()) {
     ElMessage.warning('请填写分类名称');
     return;
@@ -145,11 +568,11 @@ async function submitCat(): Promise<void> {
     const body = {
       name: catForm.name.trim(),
       iconUrl: catForm.iconUrl.trim() || undefined,
-      sortOrder: catForm.sortOrder,
+      sortOrder: Number(catForm.sortOrder || 0),
       status: catForm.status,
     };
-    if (editingCatId.value) {
-      await updateCategory(editingCatId.value, body);
+    if (editingCategoryId.value) {
+      await updateCategory(editingCategoryId.value, body);
       ElMessage.success('分类已更新');
     } else {
       await createCategory(body);
@@ -164,980 +587,1289 @@ async function submitCat(): Promise<void> {
   }
 }
 
-async function handleDeleteCat(cat: AdminCategoryVO): Promise<void> {
+async function handleDeleteCategory(cat: AdminCategoryVO): Promise<void> {
   if (!cat.id) return;
   try {
-    await ElMessageBox.confirm(`确认删除分类「${cat.name}」？`, '删除确认', { type: 'warning' });
+    await ElMessageBox.confirm(
+      `确认删除分类「${cat.name}」？若分类下仍有商品，系统将自动拦截保护。`,
+      '删除商品分类',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' },
+    );
   } catch {
     return;
   }
   try {
     await deleteCategory(cat.id);
     ElMessage.success('分类已删除');
+    if (selectedCategoryId.value === cat.id) {
+      selectedCategoryId.value = 'ALL';
+    }
     await loadAll();
   } catch (err) {
     ElMessage.error(getErrorMessage(err, '删除分类失败'));
   }
 }
 
-// ==================== Brand CRUD ====================
-const brandDialogVisible = ref(false);
-const brandSaving = ref(false);
-const editingBrandId = ref<string | null>(null);
-const brandForm = reactive({
-  categoryId: '',
-  name: '',
-  subtitle: '',
-  description: '',
-  logoUrl: '',
-  coverUrl: '',
-  featured: false,
-  sortOrder: 0,
-  status: 'ON_SALE',
-});
-
-function openCreateBrand(): void {
-  editingBrandId.value = null;
-  brandForm.categoryId = categories.value[0]?.id ?? '';
-  brandForm.name = '';
-  brandForm.subtitle = '';
-  brandForm.description = '';
-  brandForm.logoUrl = '';
-  brandForm.coverUrl = '';
-  brandForm.featured = false;
-  brandForm.sortOrder = 0;
-  brandForm.status = 'ON_SALE';
-  brandDialogVisible.value = true;
-}
-
-function openEditBrand(brand: BrandVO): void {
-  editingBrandId.value = brand.id ?? null;
-  brandForm.categoryId = brand.categoryId ?? '';
-  brandForm.name = brand.name ?? '';
-  brandForm.subtitle = brand.subtitle ?? '';
-  brandForm.description = brand.description ?? '';
-  brandForm.logoUrl = brand.logoUrl ?? '';
-  brandForm.coverUrl = brand.coverUrl ?? '';
-  brandForm.featured = Boolean(brand.featured);
-  brandForm.sortOrder = brand.sortOrder ?? 0;
-  brandForm.status = brand.status ?? 'ACTIVE';
-  brandDialogVisible.value = true;
-}
-
-async function submitBrand(): Promise<void> {
-  if (!brandForm.categoryId || !brandForm.name.trim()) {
-    ElMessage.warning('请选择所属分类并填写品牌名称');
-    return;
-  }
-  brandSaving.value = true;
-  try {
-    const body = {
-      categoryId: brandForm.categoryId,
-      name: brandForm.name.trim(),
-      subtitle: brandForm.subtitle.trim() || undefined,
-      description: brandForm.description.trim() || undefined,
-      logoUrl: brandForm.logoUrl.trim() || undefined,
-      coverUrl: brandForm.coverUrl.trim() || undefined,
-      featured: brandForm.featured,
-      sortOrder: brandForm.sortOrder,
-      status: brandForm.status,
-    };
-    if (editingBrandId.value) {
-      await updateBrand(editingBrandId.value, body);
-      ElMessage.success('品牌已更新');
-    } else {
-      await createBrand(body);
-      ElMessage.success('品牌已创建');
-    }
-    brandDialogVisible.value = false;
-    await loadAll();
-  } catch (err) {
-    ElMessage.error(getErrorMessage(err, '保存品牌失败'));
-  } finally {
-    brandSaving.value = false;
-  }
-}
-
-async function handleDeleteBrand(brand: BrandVO): Promise<void> {
-  if (!brand.id) return;
-  try {
-    await ElMessageBox.confirm(`确认删除品牌「${brand.name}」？`, '删除确认', { type: 'warning' });
-  } catch {
-    return;
-  }
-  try {
-    await deleteBrand(brand.id);
-    ElMessage.success('品牌已删除');
-    await loadAll();
-  } catch (err) {
-    ElMessage.error(getErrorMessage(err, '删除品牌失败'));
-  }
-}
-
-// ==================== Spec CRUD + 上架发货方式与支付绑定 ====================
-interface FulfillmentRowState {
-  methodId: string;
-  methodName: string;
-  methodType: string;
-  description: string;
-  defaultPriceDelta: string;
-  enabled: boolean;
-  priceDeltaOverrideText: string;
-  manualStockMode: string;
-  manualStockQty: number;
-  sortOrder: number;
-}
-
-const specDrawerVisible = ref(false);
-const specDrawerLoading = ref(false);
-const specSaving = ref(false);
-const editingSpecId = ref<string | null>(null);
-const highlightSection = ref<'' | 'fulfillment' | 'payment' | 'voucher'>('');
-const publishErrorText = ref('');
-
-const specForm = reactive({
-  brandId: '',
-  name: '',
-  description: '',
-  intro: '',
-  price: 0,
-  costPrice: 0,
-  upstreamCode: '',
-  mustRead: '',
-  mustReadAck: false,
-  redeemUrl: '',
-  redeemBtnText: '',
-  redeemGuide: '',
-  demoVideoUrl: '',
-  sortOrder: 0,
-});
-
-const fulfillmentRows = ref<FulfillmentRowState[]>([]);
-const defaultFulfillmentMethodId = ref('');
-const selectedPaymentIds = ref<string[]>([]);
-
-const hasVoucherEnabled = computed(() =>
-  fulfillmentRows.value.some((row) => row.enabled && row.methodType === 'VOUCHER'),
-);
-
-const enabledFulfillmentCount = computed(
-  () => fulfillmentRows.value.filter((row) => row.enabled).length,
-);
-
-function handleFulfillmentToggle(row: FulfillmentRowState): void {
-  const enabledRows = fulfillmentRows.value.filter((r) => r.enabled);
-  if (row.enabled && !defaultFulfillmentMethodId.value) {
-    defaultFulfillmentMethodId.value = row.methodId;
-  } else if (!row.enabled && defaultFulfillmentMethodId.value === row.methodId) {
-    defaultFulfillmentMethodId.value = enabledRows[0]?.methodId ?? '';
-  }
-}
-
-function buildFulfillmentRows(detail?: SpecDetailVO): FulfillmentRowState[] {
-  const existingMap = new Map(
-    (detail?.fulfillmentMethods ?? []).map((b) => [b.methodId ?? '', b]),
-  );
-  const rows = allFulfillments.value.map((fm, idx) => {
-    const bound = existingMap.get(fm.id ?? '');
-    return {
-      methodId: fm.id ?? '',
-      methodName: fm.name ?? '',
-      methodType: fm.type ?? 'VOUCHER',
-      description: fm.description ?? '',
-      defaultPriceDelta: fm.priceDelta ?? '0.00',
-      enabled: Boolean(bound && bound.active !== false),
-      priceDeltaOverrideText:
-        bound?.priceDeltaOverride !== undefined && bound.priceDeltaOverride !== null
-          ? String(bound.priceDeltaOverride)
-          : '',
-      manualStockMode: bound?.manualStockMode ?? 'UNLIMITED',
-      manualStockQty: bound?.manualStockQty ?? 0,
-      sortOrder: bound?.sortOrder ?? idx + 1,
-    };
-  });
-
-  // 默认方式为已启用项中 sortOrder 最小者
-  const enabledSorted = rows
-    .filter((r) => r.enabled)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-  defaultFulfillmentMethodId.value = enabledSorted[0]?.methodId ?? '';
-
-  return rows;
-}
-
-function openCreateSpec(): void {
-  editingSpecId.value = null;
-  highlightSection.value = '';
-  publishErrorText.value = '';
-  specForm.brandId = brands.value[0]?.id ?? '';
-  specForm.name = '';
-  specForm.description = '';
-  specForm.intro = '';
-  specForm.price = 0;
-  specForm.costPrice = 0;
-  specForm.upstreamCode = '';
-  specForm.mustRead = '';
-  specForm.mustReadAck = false;
-  specForm.redeemUrl = '';
-  specForm.redeemBtnText = '';
-  specForm.redeemGuide = '';
-  specForm.demoVideoUrl = '';
-  specForm.sortOrder = 0;
-  fulfillmentRows.value = buildFulfillmentRows();
-  selectedPaymentIds.value = allPayments.value
-    .filter((pm) => pm.active && pm.id)
-    .map((pm) => pm.id as string);
-  specDrawerVisible.value = true;
-}
-
-async function openEditSpec(
-  specId: string,
-  focusHighlight: '' | 'fulfillment' | 'payment' | 'voucher' = '',
-  errorHint = '',
-): Promise<void> {
-  editingSpecId.value = specId;
-  highlightSection.value = focusHighlight;
-  publishErrorText.value = errorHint;
-  specDrawerVisible.value = true;
-  specDrawerLoading.value = true;
-  try {
-    const detail = await getSpecDetail(specId);
-    specForm.brandId = detail.brandId ?? '';
-    specForm.name = detail.name ?? '';
-    specForm.description = detail.description ?? '';
-    specForm.intro = detail.intro ?? '';
-    specForm.price = Number(detail.price ?? 0);
-    specForm.costPrice = Number(detail.costPrice ?? 0);
-    specForm.upstreamCode = detail.upstreamCode ?? '';
-    specForm.mustRead = detail.mustRead ?? '';
-    specForm.mustReadAck = Boolean(detail.mustReadAck);
-    specForm.redeemUrl = detail.redeemUrl ?? '';
-    specForm.redeemBtnText = detail.redeemBtnText ?? '';
-    specForm.redeemGuide = detail.redeemGuide ?? '';
-    specForm.demoVideoUrl = detail.demoVideoUrl ?? '';
-    specForm.sortOrder = detail.sortOrder ?? 0;
-    fulfillmentRows.value = buildFulfillmentRows(detail);
-    selectedPaymentIds.value = [...(detail.paymentMethodIds ?? [])];
-  } catch (err) {
-    ElMessage.error(getErrorMessage(err, '加载规格详情失败'));
-    specDrawerVisible.value = false;
-  } finally {
-    specDrawerLoading.value = false;
-  }
-}
-
-async function submitSpecAll(): Promise<void> {
-  if (!specForm.brandId || !specForm.name.trim()) {
-    ElMessage.warning('请选择所属品牌并填写规格名称');
-    return;
-  }
-
-  const trimmedDemoVideoUrl = specForm.demoVideoUrl.trim();
-  if (trimmedDemoVideoUrl !== '' && !/^https?:\/\//i.test(trimmedDemoVideoUrl)) {
-    ElMessage.warning('演示视频跳转链接须以 http:// 或 https:// 开头');
-    return;
-  }
-
-  // 先在前端完成发货方式加价微调等全量校验，避免非法输入导致先落库 DRAFT 规格草稿
-  const enabledRows = fulfillmentRows.value.filter((row) => row.enabled);
-  const orderedRows = [...enabledRows].sort((a, b) => {
-    if (a.methodId === defaultFulfillmentMethodId.value) return -1;
-    if (b.methodId === defaultFulfillmentMethodId.value) return 1;
-    return a.sortOrder - b.sortOrder;
-  });
-
-  const fulfillmentItems: SpecFulfillmentBindItem[] = [];
-  for (let idx = 0; idx < orderedRows.length; idx += 1) {
-    const row = orderedRows[idx];
-    const trimmedDelta = row.priceDeltaOverrideText.trim();
-    let parsedDelta: number | undefined;
-    if (trimmedDelta !== '') {
-      const num = Number(trimmedDelta);
-      if (!Number.isFinite(num)) {
-        ElMessage.warning(`发货方式「${row.methodName}」的加价微调必须是合法数字`);
-        return;
-      }
-      parsedDelta = num;
-    }
-    fulfillmentItems.push({
-      methodId: row.methodId,
-      priceDeltaOverride: parsedDelta,
-      manualStockMode: row.methodType === 'MANUAL' ? row.manualStockMode : undefined,
-      manualStockQty:
-        row.methodType === 'MANUAL' && row.manualStockMode === 'LIMITED'
-          ? row.manualStockQty
-          : undefined,
-      active: true,
-      sortOrder: idx,
-    });
-  }
-
-  specSaving.value = true;
-  try {
-    const body = {
-      brandId: specForm.brandId,
-      name: specForm.name.trim(),
-      description: specForm.description.trim() || undefined,
-      intro: specForm.intro.trim() || undefined,
-      price: specForm.price,
-      costPrice: specForm.costPrice,
-      upstreamCode: specForm.upstreamCode.trim() || undefined,
-      mustRead: specForm.mustRead.trim() || undefined,
-      mustReadAck: specForm.mustReadAck,
-      redeemUrl: specForm.redeemUrl.trim() || undefined,
-      redeemBtnText: specForm.redeemBtnText.trim() || undefined,
-      redeemGuide: specForm.redeemGuide.trim() || undefined,
-      demoVideoUrl: trimmedDemoVideoUrl,
-      sortOrder: specForm.sortOrder,
-    };
-
-    let savedId = editingSpecId.value;
-    if (savedId) {
-      await updateSpec(savedId, body);
-    } else {
-      const created = await createSpec(body);
-      savedId = created.id ?? null;
-      editingSpecId.value = savedId;
-    }
-
-    if (savedId) {
-      // 串行完成发货方式绑定 + 支付方式绑定
-      await bindSpecFulfillmentMethods(savedId, { items: fulfillmentItems });
-      await bindSpecPaymentMethods(savedId, { paymentMethodIds: selectedPaymentIds.value });
-    }
-
-    ElMessage.success('规格及发货/支付配置已保存');
-    specDrawerVisible.value = false;
-    await reloadSpecs();
-  } catch (err) {
-    ElMessage.error(getErrorMessage(err, '保存规格失败'));
-  } finally {
-    specSaving.value = false;
-  }
-}
-
-async function handlePublishSpec(spec: SpecSummaryVO): Promise<void> {
-  if (!spec.id) return;
-  try {
-    await publishSpec(spec.id);
-    ElMessage.success(`规格「${spec.name}」已上架`);
-    await reloadSpecs();
-  } catch (err) {
-    const msg = getErrorMessage(err, '上架校验未通过');
-    ElMessage.error(msg);
-    if (msg.includes('卡密') || msg.includes('库存池')) {
-      void openEditSpec(spec.id, 'voucher', msg);
-    } else if (msg.includes('支付')) {
-      void openEditSpec(spec.id, 'payment', msg);
-    } else {
-      void openEditSpec(spec.id, 'fulfillment', msg);
-    }
-  }
-}
-
-async function handleOfflineSpec(spec: SpecSummaryVO): Promise<void> {
-  if (!spec.id) return;
-  try {
-    await offlineSpec(spec.id);
-    ElMessage.success(`规格「${spec.name}」已下架`);
-    await reloadSpecs();
-  } catch (err) {
-    ElMessage.error(getErrorMessage(err, '下架失败'));
-  }
-}
-
-function goFulfillmentTemplatesTab(): void {
-  specDrawerVisible.value = false;
-  handleTabChange('fulfillment-templates');
-}
-
 watch(
   () => currentRoute.value.query.tab,
-  () => {
-    if (currentRoute.value.name === 'catalog') {
-      syncTabFromQuery();
-    }
-  },
+  () => syncTabFromRoute(),
 );
 
 onMounted(() => {
-  syncTabFromQuery();
+  syncTabFromRoute();
   void loadAll();
 });
 </script>
 
 <template>
-  <div class="page-stack">
-    <el-tabs :model-value="activeTab" @tab-change="handleTabChange">
-      <!-- 规格管理 -->
-      <el-tab-pane label="商品规格" name="specs">
-        <el-card shadow="never" class="section-card">
-          <div class="filter-bar">
-            <el-select
-              v-model="filterBrandId"
-              placeholder="按品牌筛选"
-              clearable
-              style="width: 200px"
-              @change="reloadSpecs"
-            >
-              <el-option
-                v-for="b in brands"
-                :key="b.id"
-                :label="b.name || ''"
-                :value="b.id || ''"
-              />
-            </el-select>
-            <el-button @click="loadAll">刷新</el-button>
-            <el-button type="primary" @click="openCreateSpec">+ 新建规格</el-button>
-          </div>
+  <div class="catalog-page">
+    <!-- 顶部 2 Tab 切换栏（仅商品列表 / 商品分类） -->
+    <div class="catalog-tabs-bar">
+      <div class="tabs-group">
+        <button
+          type="button"
+          class="tab-pill"
+          :class="{ 'is-active': activeTab === 'specs' }"
+          @click="handleSwitchTab('specs')"
+        >
+          <span>商品列表</span>
+          <span class="tab-count mono-text">{{ specs.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="tab-pill"
+          :class="{ 'is-active': activeTab === 'categories' }"
+          @click="handleSwitchTab('categories')"
+        >
+          <span>商品分类</span>
+          <span class="tab-count mono-text">{{ categories.length }}</span>
+        </button>
+      </div>
 
-          <el-table v-loading="loading" :data="specs" stripe border style="width: 100%">
-            <el-table-column prop="name" label="规格名称" min-width="200">
-              <template #default="{ row }">
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
-                  <span>{{ row.name }}</span>
-                  <el-tag v-if="row.demoVideoUrl" size="small" type="warning" effect="plain">
-                    演示视频
-                  </el-tag>
+      <div class="tabs-actions">
+        <el-button size="default" :loading="loading" @click="loadAll">刷新</el-button>
+        <button
+          v-if="activeTab === 'specs'"
+          type="button"
+          class="cta-dark-btn"
+          @click="openCreateSpec"
+        >
+          <span class="plus-gold">+</span>
+          <span>新建商品</span>
+        </button>
+        <button
+          v-else
+          type="button"
+          class="cta-dark-btn"
+          @click="openCreateCategory"
+        >
+          <span class="plus-gold">+</span>
+          <span>新建分类</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Tab 1: 商品列表 -->
+    <template v-if="activeTab === 'specs'">
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div>
+            <div class="metric-label">在售商品</div>
+            <div class="metric-value mono-text">
+              {{ publishedSpecCount }}
+              <span class="metric-total">/ {{ specs.length }}</span>
+            </div>
+          </div>
+          <span class="metric-badge">{{ categories.length }} 个分类</span>
+        </div>
+
+        <div class="metric-card">
+          <div>
+            <div class="metric-label">自动发卡可用库存</div>
+            <div class="metric-value mono-text">{{ totalAutoCardAvailable }}</div>
+          </div>
+          <button
+            type="button"
+            class="metric-link-badge"
+            @click="navigateTo('/vouchers')"
+          >
+            前往卡密管理 →
+          </button>
+        </div>
+
+        <div class="metric-card">
+          <div>
+            <div class="metric-label">人工代充商品</div>
+            <div class="metric-value mono-text">
+              {{ manualSpecCount }}
+              <span class="metric-total">款</span>
+            </div>
+          </div>
+          <span class="metric-badge">二选一极简履约</span>
+        </div>
+      </div>
+
+      <!-- 分类筛选胶囊 + 搜索 -->
+      <div class="filter-toolbar">
+        <div class="category-pills">
+          <button
+            type="button"
+            class="cat-pill"
+            :class="{ 'is-active': selectedCategoryId === 'ALL' }"
+            @click="selectedCategoryId = 'ALL'"
+          >
+            全部
+          </button>
+          <button
+            v-for="cat in categories"
+            :key="cat.id"
+            type="button"
+            class="cat-pill"
+            :class="{ 'is-active': selectedCategoryId === cat.id }"
+            @click="selectedCategoryId = cat.id || 'ALL'"
+          >
+            {{ cat.name }}
+          </button>
+        </div>
+
+        <el-input
+          v-model="keyword"
+          placeholder="搜索商品名称、分类或编码..."
+          clearable
+          style="width: 240px"
+        />
+      </div>
+
+      <!-- 商品表格 -->
+      <el-card shadow="never" class="section-card">
+        <el-table v-loading="loading" :data="filteredSpecs" style="width: 100%">
+          <el-table-column label="商品名称 / 分类" min-width="260">
+            <template #default="{ row }">
+              <div class="spec-name-cell">
+                <div class="spec-name">{{ row.name }}</div>
+                <div class="spec-sub-row">
+                  <span class="cat-badge">
+                    {{ (row.categoryId && categoryNameMap.get(row.categoryId)) || '未分类' }}
+                  </span>
+                  <span v-if="row.upstreamCode" class="muted-text mono-text">
+                    {{ row.upstreamCode }}
+                  </span>
+                  <span v-else-if="row.description" class="muted-text spec-desc-clip">
+                    {{ row.description }}
+                  </span>
+                </div>
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="发货方式" width="130">
+            <template #default="{ row }">
+              <span
+                v-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
+                class="fulfill-tag is-auto"
+              >
+                自动发卡
+              </span>
+              <span
+                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'MANUAL_TOPUP'"
+                class="fulfill-tag is-manual"
+              >
+                人工代充
+              </span>
+              <span v-else class="muted-text">未配置</span>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="库存 / 额度状态" min-width="175">
+            <template #default="{ row }">
+              <template
+                v-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
+              >
+                <div class="stock-row">
+                  <span
+                    class="status-dot"
+                    :class="
+                      (voucherPoolBySpecId.get(row.id)?.availableCount ?? 0) > 0
+                        ? voucherPoolBySpecId.get(row.id)?.lowStock
+                          ? 'is-warn'
+                          : 'is-ok'
+                        : 'is-danger'
+                    "
+                  />
+                  <span class="mono-text">
+                    可用 {{ voucherPoolBySpecId.get(row.id)?.availableCount ?? 0 }}
+                  </span>
+                  <button
+                    type="button"
+                    class="inline-link"
+                    @click="navigateTo('/vouchers', { query: { specId: row.id } })"
+                  >
+                    导卡密
+                  </button>
                 </div>
               </template>
-            </el-table-column>
-            <el-table-column label="所属品牌" width="140">
-              <template #default="{ row }">{{ getBrandName(row.brandId) }}</template>
-            </el-table-column>
-            <el-table-column label="售价 / 参考成本" width="160">
-              <template #default="{ row }">
-                <strong>{{ formatAmount(row.price) }}</strong>
-                <span class="muted-text"> / {{ formatAmount(row.costPrice) }}</span>
+              <template
+                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'MANUAL_TOPUP'"
+              >
+                <div class="stock-row">
+                  <span class="status-dot is-ok" />
+                  <span class="muted-text" style="color: var(--admin-text-secondary)">
+                    <template v-if="resolvePrimaryFulfillment(row.fulfillmentMethods)?.dailyLimit">
+                      日限 {{ resolvePrimaryFulfillment(row.fulfillmentMethods)?.dailyLimit }} 单
+                    </template>
+                    <template v-else-if="resolvePrimaryFulfillment(row.fulfillmentMethods)?.totalLimit">
+                      总限 {{ resolvePrimaryFulfillment(row.fulfillmentMethods)?.totalLimit }} 单
+                    </template>
+                    <template v-else>人工接单（不限额）</template>
+                  </span>
+                </div>
               </template>
-            </el-table-column>
-            <el-table-column prop="upstreamCode" label="上游编码（仅后台）" width="150" />
-            <el-table-column label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag size="small" :type="getSpecStatusMeta(row.status).type">
-                  {{ getSpecStatusMeta(row.status).label }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="sortOrder" label="排序" width="75" />
-            <el-table-column label="操作" width="220" fixed="right">
-              <template #default="{ row }">
-                <el-button size="small" type="primary" plain @click="openEditSpec(row.id)">
-                  编辑/配置
-                </el-button>
-                <el-button
-                  v-if="row.status !== 'ON_SALE'"
-                  size="small"
-                  type="success"
-                  @click="handlePublishSpec(row)"
-                >
-                  上架
-                </el-button>
-                <el-button
-                  v-else
-                  size="small"
-                  type="warning"
-                  plain
-                  @click="handleOfflineSpec(row)"
-                >
-                  下架
-                </el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </el-tab-pane>
+              <span v-else class="muted-text">-</span>
+            </template>
+          </el-table-column>
 
-      <!-- 品牌管理 -->
-      <el-tab-pane label="商品品牌" name="brands">
-        <el-card shadow="never" class="section-card">
-          <div class="filter-bar">
-            <el-button type="primary" @click="openCreateBrand">+ 新建品牌</el-button>
+          <el-table-column label="最终售价" width="120">
+            <template #default="{ row }">
+              <strong class="price-text mono-text">¥{{ formatAmount(row.price) }}</strong>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="上下架" width="110">
+            <template #default="{ row }">
+              <el-switch
+                :model-value="row.status === 'PUBLISHED' || row.status === 'ON_SALE'"
+                :loading="togglingSpecId === row.id"
+                @change="(val: string | number | boolean) => handleTogglePublish(row, Boolean(val))"
+              />
+            </template>
+          </el-table-column>
+
+          <el-table-column label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" text type="primary" @click="openEditSpec(row)">
+                编辑
+              </el-button>
+            </template>
+          </el-table-column>
+
+          <template #empty>
+            <el-empty description="暂无商品，点击右上角「新建商品」开始上架" :image-size="64" />
+          </template>
+        </el-table>
+      </el-card>
+    </template>
+
+    <!-- Tab 2: 商品分类 -->
+    <template v-else>
+      <el-card shadow="never" class="section-card">
+        <template #header>
+          <div class="card-toolbar">
+            <div>
+              <span class="card-title">商品分类</span>
+              <span class="muted-text" style="margin-left: 10px">
+                分类直挂商品，无需额外配置商品品牌
+              </span>
+            </div>
           </div>
-          <el-table v-loading="loading" :data="brands" stripe border>
-            <el-table-column prop="name" label="品牌名称" min-width="150" />
-            <el-table-column label="所属分类" width="140">
-              <template #default="{ row }">{{ getCategoryName(row.categoryId) }}</template>
-            </el-table-column>
-            <el-table-column prop="subtitle" label="副标题" min-width="180" />
-            <el-table-column label="推荐" width="80">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.featured ? 'warning' : 'info'">
-                  {{ row.featured ? '精选' : '普通' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <el-tag size="small" :type="getSpecStatusMeta(row.status).type">
-                  {{ getSpecStatusMeta(row.status).label }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="160" fixed="right">
-              <template #default="{ row }">
-                <el-button size="small" @click="openEditBrand(row)">编辑</el-button>
-                <el-button size="small" type="danger" plain @click="handleDeleteBrand(row)">
-                  删除
-                </el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </el-tab-pane>
+        </template>
 
-      <!-- 分类管理 -->
-      <el-tab-pane label="商品分类" name="categories">
-        <el-card shadow="never" class="section-card">
-          <div class="filter-bar">
-            <el-button type="primary" @click="openCreateCat">+ 新建分类</el-button>
-          </div>
-          <el-table v-loading="loading" :data="categories" stripe border>
-            <el-table-column prop="name" label="分类名称" min-width="160" />
-            <el-table-column prop="iconUrl" label="图标 URL" min-width="200" />
-            <el-table-column prop="sortOrder" label="排序" width="85" />
-            <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <el-tag size="small" :type="getSpecStatusMeta(row.status).type">
-                  {{ getSpecStatusMeta(row.status).label }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="160" fixed="right">
-              <template #default="{ row }">
-                <el-button size="small" @click="openEditCat(row)">编辑</el-button>
-                <el-button size="small" type="danger" plain @click="handleDeleteCat(row)">
-                  删除
-                </el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </el-tab-pane>
+        <el-table v-loading="loading" :data="categories" style="width: 100%">
+          <el-table-column prop="name" label="分类名称" min-width="180">
+            <template #default="{ row }">
+              <strong style="color: var(--admin-text-primary)">{{ row.name }}</strong>
+            </template>
+          </el-table-column>
+          <el-table-column prop="sortOrder" label="排序值" width="100" />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="row.status === 'OFFLINE' ? 'info' : 'success'" size="small">
+                {{ row.status === 'OFFLINE' ? '已停用' : '启用中' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="创建时间" width="175">
+            <template #default="{ row }">
+              <span class="muted-text mono-text">{{ formatShanghaiTime(row.createdAt) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" text type="primary" @click="openEditCategory(row)">
+                编辑
+              </el-button>
+              <el-button size="small" text type="danger" @click="handleDeleteCategory(row)">
+                删除
+              </el-button>
+            </template>
+          </el-table-column>
+          <template #empty>
+            <el-empty description="暂无商品分类，请先新建分类（如 ChatGPT、Gemini）" :image-size="64" />
+          </template>
+        </el-table>
+      </el-card>
+    </template>
 
-      <!-- 次级 Tab：发货模板设置 -->
-      <el-tab-pane label="发货模板设置" name="fulfillment-templates">
-        <FulfillmentSettingsView @updated="loadAll" />
-      </el-tab-pane>
-    </el-tabs>
-
-    <!-- 新增/编辑商品规格抽屉（一站式配置基础信息 + 上架发货方式 + 支付方式） -->
+    <!-- 新建 / 编辑商品抽屉（二选一极简版） -->
     <el-drawer
       v-model="specDrawerVisible"
-      :title="editingSpecId ? '编辑商品规格与上架配置' : '新建商品规格'"
-      size="740px"
+      size="560px"
+      destroy-on-close
+      class="spec-drawer"
     >
-      <div v-loading="specDrawerLoading" class="page-stack">
-        <el-alert
-          v-if="publishErrorText"
-          type="error"
-          show-icon
-          :closable="false"
-          title="上架校验未通过，请完善高亮配置项："
-          :description="publishErrorText"
-        >
-          <template #default>
-            <div style="margin-top: 8px">
-              <el-button
-                v-if="highlightSection === 'voucher'"
-                size="small"
-                type="danger"
-                @click="
-                  specDrawerVisible = false;
-                  navigateTo('/vouchers', {
-                    query: editingSpecId ? { specId: editingSpecId } : undefined,
-                  });
-                "
-              >
-                前往卡密库存池创建并补货 →
-              </el-button>
-            </div>
-          </template>
-        </el-alert>
+      <template #header>
+        <div>
+          <div class="drawer-heading">{{ editingSpecId ? '编辑商品' : '新建商品' }}</div>
+          <div class="drawer-sub">
+            分类直挂 · 自动发卡与人工代充二选一，无需先建发货模板
+          </div>
+        </div>
+      </template>
 
-        <!-- 区块 1：基础信息与售价 -->
-        <el-card shadow="never" class="section-card">
-          <template #header><span class="card-title">① 基础信息与定价</span></template>
+      <div v-loading="specDrawerLoading" class="drawer-form-body">
+        <!-- 1. 基础信息 -->
+        <div class="form-section">
+          <div class="section-head">
+            <span class="section-title">1. 基础信息</span>
+            <span class="section-pill">单一最终售价 · 所见即所得</span>
+          </div>
+
           <el-form label-position="top">
-            <div class="two-col">
-              <el-form-item label="所属品牌" required>
-                <el-select v-model="specForm.brandId" style="width: 100%">
+            <div class="grid-2">
+              <el-form-item label="所属分类" required>
+                <el-select v-model="specForm.categoryId" placeholder="选择分类" style="width: 100%">
                   <el-option
-                    v-for="b in brands"
-                    :key="b.id"
-                    :label="b.name || ''"
-                    :value="b.id || ''"
+                    v-for="cat in categories"
+                    :key="cat.id"
+                    :label="cat.name || cat.id || ''"
+                    :value="cat.id || ''"
                   />
                 </el-select>
               </el-form-item>
-              <el-form-item label="规格名称" required>
-                <el-input v-model="specForm.name" placeholder="如：Plus 月卡（30天）" />
-              </el-form-item>
-            </div>
 
-            <div class="three-col">
-              <el-form-item label="基础售价（CNY）" required>
-                <el-input-number v-model="specForm.price" :min="0" :precision="2" style="width: 100%" />
-              </el-form-item>
-              <el-form-item label="参考成本价（仅后台可见）">
+              <el-form-item label="最终售价 (CNY)" required>
                 <el-input-number
-                  v-model="specForm.costPrice"
-                  :min="0"
+                  v-model="specForm.price"
+                  :min="0.01"
+                  :max="99999"
                   :precision="2"
+                  :step="1"
+                  controls-position="right"
                   style="width: 100%"
                 />
               </el-form-item>
-              <el-form-item label="上游编码（仅后台可见）">
-                <el-input v-model="specForm.upstreamCode" placeholder="选填上游编码" />
-              </el-form-item>
             </div>
 
-            <el-form-item label="卖点描述">
-              <el-input v-model="specForm.description" placeholder="展示在规格卡片上的简短卖点" />
-            </el-form-item>
-
-            <el-form-item label="演示视频跳转链接（选填）">
+            <el-form-item label="商品名称" required>
               <el-input
-                v-model="specForm.demoVideoUrl"
-                clearable
-                placeholder="https://...（支持 B站 / 抖音 / YouTube 或 mp4/webm 直链，留空则隐藏）"
+                v-model="specForm.name"
+                placeholder="如：ChatGPT Plus 月卡（自助兑换码）"
+                maxlength="120"
               />
             </el-form-item>
 
-            <el-form-item label="购买须知">
-              <el-input v-model="specForm.mustRead" type="textarea" :rows="2" />
-            </el-form-item>
-
-            <div class="two-col">
-              <el-form-item>
-                <el-checkbox v-model="specForm.mustReadAck">
-                  下单前强制勾选同意购买须知
-                </el-checkbox>
+            <div class="grid-2">
+              <el-form-item label="商品简介（选填）">
+                <el-input
+                  v-model="specForm.description"
+                  placeholder="一句话卖点，展示在商品卡片下方"
+                  maxlength="200"
+                />
               </el-form-item>
-              <el-form-item label="排序值">
-                <el-input-number v-model="specForm.sortOrder" :min="0" />
+
+              <el-form-item label="前台排序（越小越靠前）">
+                <el-input-number
+                  v-model="specForm.sortOrder"
+                  :min="0"
+                  :max="9999"
+                  controls-position="right"
+                  style="width: 100%"
+                />
               </el-form-item>
             </div>
           </el-form>
-        </el-card>
 
-        <!-- 区块 2：上架发货方式选择区 -->
-        <el-card
-          shadow="never"
-          class="section-card"
-          :class="{ 'highlight-box': highlightSection === 'fulfillment' }"
-        >
-          <template #header>
-            <div class="card-toolbar">
-              <div>
-                <span class="card-title">② 上架发货方式</span>
-                <span class="muted-text" style="margin-left: 8px">
-                  可单选自动发卡、单选人工代充或双选并存
-                </span>
-              </div>
-              <el-button text size="small" type="primary" @click="goFulfillmentTemplatesTab">
-                维护发货模板 →
-              </el-button>
-            </div>
-          </template>
-
-          <div class="fulfillment-list">
-            <div
-              v-for="row in fulfillmentRows"
-              :key="row.methodId"
-              class="fulfillment-row"
-              :class="{ 'is-checked': row.enabled }"
-            >
-              <div class="fulfillment-head">
-                <div class="fulfillment-head-left">
-                  <el-checkbox v-model="row.enabled" @change="handleFulfillmentToggle(row)">
-                    <strong>{{ row.methodName }}</strong>
-                  </el-checkbox>
-                  <el-tag size="small" :type="getFulfillmentTypeMeta(row.methodType).type">
-                    {{ getFulfillmentTypeMeta(row.methodType).label }}
-                  </el-tag>
-                  <el-tag
-                    v-if="row.enabled && defaultFulfillmentMethodId === row.methodId"
-                    size="small"
-                    type="primary"
-                    effect="dark"
-                  >
-                    默认方式
-                  </el-tag>
-                </div>
-
-                <div class="fulfillment-head-right">
-                  <span class="muted-text">模板默认加价 +¥{{ row.defaultPriceDelta }}</span>
-                  <el-button
-                    v-if="
-                      row.enabled &&
-                      enabledFulfillmentCount > 1 &&
-                      defaultFulfillmentMethodId !== row.methodId
-                    "
-                    size="small"
-                    text
-                    type="primary"
-                    @click="defaultFulfillmentMethodId = row.methodId"
-                  >
-                    设为默认
-                  </el-button>
-                </div>
-              </div>
-
-              <div v-if="row.enabled" class="fulfillment-controls">
-                <div class="control-item">
-                  <span class="control-label">加价微调（元）</span>
-                  <el-input
-                    v-model="row.priceDeltaOverrideText"
-                    size="small"
-                    :placeholder="`留空继承 +¥${row.defaultPriceDelta}`"
-                    style="width: 170px"
-                  />
-                </div>
-
-                <template v-if="row.methodType === 'MANUAL'">
-                  <div class="control-item">
-                    <span class="control-label">人工接单额度</span>
-                    <el-select v-model="row.manualStockMode" size="small" style="width: 110px">
-                      <el-option label="不限量" value="UNLIMITED" />
-                      <el-option label="限量" value="LIMITED" />
-                    </el-select>
-                  </div>
-                  <div v-if="row.manualStockMode === 'LIMITED'" class="control-item">
-                    <span class="control-label">可接单余量</span>
+          <!-- 进阶配置折叠区 -->
+          <el-collapse v-model="advancedPanels" class="advanced-collapse">
+            <el-collapse-item name="advanced">
+              <template #title>
+                <span class="advanced-title">进阶配置（成本价、购前必读、外部兑换指引、演示视频）</span>
+              </template>
+              <el-form label-position="top" size="small">
+                <div class="grid-2">
+                  <el-form-item label="参考成本价（仅后台可见）">
                     <el-input-number
-                      v-model="row.manualStockQty"
-                      size="small"
+                      v-model="specForm.costPrice"
                       :min="0"
-                      style="width: 110px"
+                      :max="99999"
+                      :precision="2"
+                      controls-position="right"
+                      style="width: 100%"
                     />
-                  </div>
-                </template>
-              </div>
-            </div>
+                  </el-form-item>
+                  <el-form-item label="上游商品编码（仅后台可见）">
+                    <el-input v-model="specForm.upstreamCode" placeholder="如：GPT-PLUS-30D" />
+                  </el-form-item>
+                </div>
+
+                <el-form-item label="购前必读说明">
+                  <el-input
+                    v-model="specForm.mustRead"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="填写售后规则或注意事项"
+                  />
+                </el-form-item>
+
+                <el-form-item>
+                  <el-checkbox v-model="specForm.mustReadAck">
+                    下单前强制要求买家勾选「已阅读并同意购买须知」
+                  </el-checkbox>
+                </el-form-item>
+
+                <div class="grid-2">
+                  <el-form-item label="外部兑换页链接">
+                    <el-input v-model="specForm.redeemUrl" placeholder="https://..." />
+                  </el-form-item>
+                  <el-form-item label="兑换按钮文案">
+                    <el-input v-model="specForm.redeemBtnText" placeholder="如：前往兑换" />
+                  </el-form-item>
+                </div>
+
+                <el-form-item label="交付后图文兑换指引">
+                  <el-input
+                    v-model="specForm.redeemGuide"
+                    type="textarea"
+                    :rows="2"
+                    placeholder="付款拿到卡密后展示给买家的使用步骤"
+                  />
+                </el-form-item>
+
+                <el-form-item label="演示视频链接（选填）">
+                  <el-input v-model="specForm.demoVideoUrl" placeholder="https://..." />
+                </el-form-item>
+              </el-form>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+
+        <!-- 2. 发货方式二选一 -->
+        <div class="form-section">
+          <div class="section-head">
+            <span class="section-title">2. 发货方式（二选一）</span>
+            <span class="muted-text">每个商品固定对应一种履约方式</span>
           </div>
 
-          <!-- 自动发卡兑换指引（勾选自动发卡或已有配置时同屏展示） -->
-          <div
-            v-if="hasVoucherEnabled || specForm.redeemUrl || specForm.redeemGuide"
-            class="redeem-sub-panel"
-          >
-            <div class="redeem-sub-title">自动发卡兑换指引（展示在顾客发卡成功页与邮件中）</div>
-            <el-form label-position="top">
-              <div class="two-col">
-                <el-form-item label="外部兑换页链接">
-                  <el-input v-model="specForm.redeemUrl" placeholder="https://..." />
-                </el-form-item>
-                <el-form-item label="兑换按钮文案">
-                  <el-input v-model="specForm.redeemBtnText" placeholder="如：前往兑换页面" />
-                </el-form-item>
+          <div class="fulfill-radio-grid">
+            <button
+              type="button"
+              class="fulfill-choice-card"
+              :class="{ 'is-selected': specForm.fulfillmentType === 'AUTO_CARD' }"
+              @click="specForm.fulfillmentType = 'AUTO_CARD'"
+            >
+              <div class="choice-head">
+                <span class="choice-icon">⚡</span>
+                <span class="choice-title">自动发卡</span>
+                <span class="choice-radio" />
               </div>
-              <el-form-item label="兑换图文指引（支持换行）" style="margin-bottom: 0">
+              <div class="choice-desc">付款后秒发卡密与邮件，24h 无人值守</div>
+            </button>
+
+            <button
+              type="button"
+              class="fulfill-choice-card"
+              :class="{ 'is-selected': specForm.fulfillmentType === 'MANUAL_TOPUP' }"
+              @click="specForm.fulfillmentType = 'MANUAL_TOPUP'"
+            >
+              <div class="choice-head">
+                <span class="choice-icon">✦</span>
+                <span class="choice-title">人工代充</span>
+                <span class="choice-radio" />
+              </div>
+              <div class="choice-desc">收集买家账号信息，店主接单代充</div>
+            </button>
+          </div>
+
+          <!-- 自动发卡配置区 -->
+          <div v-if="specForm.fulfillmentType === 'AUTO_CARD'" class="fulfill-detail-panel">
+            <el-form label-position="top">
+              <el-form-item label="前台交付说明（选填）">
                 <el-input
-                  v-model="specForm.redeemGuide"
-                  type="textarea"
-                  :rows="3"
-                  placeholder="填写买家拿到卡密后的兑换步骤说明"
+                  v-model="specForm.autoDescription"
+                  placeholder="如：付款秒发兑换码与图文教程，同步发送至收货邮箱"
                 />
               </el-form-item>
             </el-form>
-          </div>
-        </el-card>
-
-        <!-- 区块 3：支付方式绑定 -->
-        <el-card
-          shadow="never"
-          class="section-card"
-          :class="{ 'highlight-box': highlightSection === 'payment' }"
-        >
-          <template #header>
-            <div class="card-toolbar">
-              <span class="card-title">③ 支持的支付方式</span>
-              <el-button text size="small" type="primary" @click="navigateTo('/settings/payments')">
-                管理支付渠道 →
-              </el-button>
+            <div class="auto-pool-tip">
+              系统将自动为该商品维护 1:1 专属卡密池，保存后直接前往「卡密管理」批量导入卡密即可。
             </div>
-          </template>
+          </div>
 
-          <el-checkbox-group v-model="selectedPaymentIds">
+          <!-- 人工代充配置区 -->
+          <div v-else class="fulfill-detail-panel">
+            <el-form label-position="top">
+              <div class="grid-2">
+                <el-form-item label="每日接单额度（留空不限）">
+                  <el-input-number
+                    v-model="specForm.manualDailyLimit"
+                    :min="1"
+                    :max="9999"
+                    placeholder="不限"
+                    controls-position="right"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+                <el-form-item label="总接单额度（留空不限）">
+                  <el-input-number
+                    v-model="specForm.manualTotalLimit"
+                    :min="1"
+                    :max="99999"
+                    placeholder="不限"
+                    controls-position="right"
+                    style="width: 100%"
+                  />
+                </el-form-item>
+              </div>
+
+              <el-form-item label="前台代充说明（选填）">
+                <el-input
+                  v-model="specForm.manualDescription"
+                  placeholder="如：付款后 15 分钟内人工上号完成充值"
+                />
+              </el-form-item>
+            </el-form>
+
+            <!-- 可视化买家下单字段编辑器 -->
+            <div class="buyer-fields-editor">
+              <div class="buyer-fields-header">
+                <span class="buyer-fields-title">买家下单需填写字段</span>
+                <span class="encrypt-badge">勾选「加密」自动 AES-256 加密</span>
+              </div>
+
+              <div class="quick-field-bar">
+                <button
+                  type="button"
+                  class="quick-chip"
+                  @click="addQuickBuyerField('email')"
+                >
+                  + 登录邮箱
+                </button>
+                <button
+                  type="button"
+                  class="quick-chip is-secret"
+                  @click="addQuickBuyerField('password')"
+                >
+                  + 账号密码 (加密)
+                </button>
+                <button
+                  type="button"
+                  class="quick-chip"
+                  @click="addQuickBuyerField('note')"
+                >
+                  + 备注说明
+                </button>
+                <button
+                  type="button"
+                  class="quick-chip"
+                  @click="addQuickBuyerField('custom')"
+                >
+                  + 自定义字段
+                </button>
+              </div>
+
+              <div v-if="buyerFields.length === 0" class="muted-text" style="padding: 8px 0">
+                当前未设置买家字段，可点击上方快捷按钮添加。
+              </div>
+
+              <div v-else class="buyer-field-list">
+                <div v-for="(field, idx) in buyerFields" :key="idx" class="buyer-field-row">
+                  <div class="buyer-field-inputs">
+                    <el-input v-model="field.label" size="small" placeholder="字段名称（如 登录邮箱）" />
+                    <el-input v-model="field.key" size="small" placeholder="字段键（如 account_email）" />
+                  </div>
+                  <div class="buyer-field-options">
+                    <el-input
+                      v-model="field.placeholder"
+                      size="small"
+                      placeholder="输入框提示语（选填）"
+                      style="flex: 1"
+                    />
+                    <el-checkbox v-model="field.required" size="small">必填</el-checkbox>
+                    <el-checkbox v-model="field.secret" size="small">加密</el-checkbox>
+                    <el-button size="small" text type="danger" @click="removeBuyerField(idx)">
+                      删除
+                    </el-button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 支付方式 -->
+        <div class="form-section">
+          <div class="section-head">
+            <span class="section-title">3. 支付方式</span>
+            <span class="muted-text">新建默认勾选所有已启用通道</span>
+          </div>
+          <el-checkbox-group v-model="specForm.paymentMethodIds" class="payment-check-group">
             <el-checkbox
-              v-for="pm in allPayments"
+              v-for="pm in paymentMethods"
               :key="pm.id"
               :value="pm.id || ''"
-              style="margin-bottom: 8px"
             >
-              {{ pm.name }}（{{ getPaymentChannelLabel(pm.channelType) }} ·
-              {{ pm.active ? '全局启用' : '全局停用' }}）
+              <span>{{ pm.name || pm.providerCode || pm.id }}</span>
+              <el-tag
+                size="small"
+                :type="pm.active ? 'success' : 'info'"
+                effect="plain"
+                style="margin-left: 6px"
+              >
+                {{ pm.active ? '已启用' : '未启用' }}
+              </el-tag>
             </el-checkbox>
           </el-checkbox-group>
-        </el-card>
-
-        <div style="display: flex; justify-content: flex-end; gap: 10px">
-          <el-button @click="specDrawerVisible = false">取消</el-button>
-          <el-button type="primary" :loading="specSaving" @click="submitSpecAll">
-            保存规格与绑定
-          </el-button>
         </div>
       </div>
+
+      <template #footer>
+        <div class="drawer-footer-bar">
+          <el-button @click="specDrawerVisible = false">取消</el-button>
+          <div class="drawer-footer-actions">
+            <el-button :loading="specSaving" @click="submitSpec(false)">
+              {{ editingSpecId ? '保存修改' : '存为草稿' }}
+            </el-button>
+            <el-button type="primary" :loading="specSaving" @click="submitSpec(true)">
+              保存并立即上架
+            </el-button>
+          </div>
+        </div>
+      </template>
     </el-drawer>
 
-    <!-- 分类弹窗 -->
-    <el-dialog v-model="catDialogVisible" :title="editingCatId ? '编辑分类' : '新建分类'" width="440px">
+    <!-- 新建 / 编辑分类 Dialog -->
+    <el-dialog
+      v-model="catDialogVisible"
+      :title="editingCategoryId ? '编辑商品分类' : '新建商品分类'"
+      width="440px"
+    >
       <el-form label-position="top">
         <el-form-item label="分类名称" required>
-          <el-input v-model="catForm.name" />
+          <el-input v-model="catForm.name" placeholder="如：ChatGPT、Gemini、Claude" maxlength="60" />
         </el-form-item>
-        <el-form-item label="图标 URL（可选）">
-          <el-input v-model="catForm.iconUrl" />
-        </el-form-item>
-        <el-form-item label="排序">
-          <el-input-number v-model="catForm.sortOrder" :min="0" />
-        </el-form-item>
-        <el-form-item label="状态">
-          <el-radio-group v-model="catForm.status">
-            <el-radio value="ACTIVE">启用</el-radio>
-            <el-radio value="OFFLINE">停用</el-radio>
-          </el-radio-group>
+        <div class="grid-2">
+          <el-form-item label="排序值（越小越靠前）">
+            <el-input-number
+              v-model="catForm.sortOrder"
+              :min="0"
+              :max="9999"
+              controls-position="right"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="状态">
+            <el-radio-group v-model="catForm.status">
+              <el-radio value="ACTIVE">启用</el-radio>
+              <el-radio value="OFFLINE">停用</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </div>
+        <el-form-item label="图标链接（选填）">
+          <el-input v-model="catForm.iconUrl" placeholder="留空则使用默认文字标识" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="catDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="catSaving" @click="submitCat">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 品牌弹窗 -->
-    <el-dialog v-model="brandDialogVisible" :title="editingBrandId ? '编辑品牌' : '新建品牌'" width="520px">
-      <el-form label-position="top">
-        <el-form-item label="所属分类" required>
-          <el-select v-model="brandForm.categoryId" style="width: 100%">
-            <el-option
-              v-for="c in categories"
-              :key="c.id"
-              :label="c.name || ''"
-              :value="c.id || ''"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="品牌名称" required>
-          <el-input v-model="brandForm.name" placeholder="如：ChatGPT" />
-        </el-form-item>
-        <el-form-item label="副标题">
-          <el-input v-model="brandForm.subtitle" />
-        </el-form-item>
-        <el-form-item label="品牌说明">
-          <el-input v-model="brandForm.description" type="textarea" :rows="2" />
-        </el-form-item>
-        <div class="two-col">
-          <el-form-item label="Logo URL">
-            <el-input v-model="brandForm.logoUrl" />
-          </el-form-item>
-          <el-form-item label="封面 URL">
-            <el-input v-model="brandForm.coverUrl" />
-          </el-form-item>
-        </div>
-        <div class="two-col">
-          <el-form-item>
-            <el-checkbox v-model="brandForm.featured">首页精选推荐</el-checkbox>
-          </el-form-item>
-          <el-form-item label="排序">
-            <el-input-number v-model="brandForm.sortOrder" :min="0" />
-          </el-form-item>
-        </div>
-      </el-form>
-      <template #footer>
-        <el-button @click="brandDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="brandSaving" @click="submitBrand">保存</el-button>
+        <el-button type="primary" :loading="catSaving" @click="submitCategory">保存分类</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.two-col {
+.catalog-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.catalog-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--admin-border);
+  flex-wrap: wrap;
+}
+
+.tabs-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tab-pill {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--admin-text-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tab-pill:hover {
+  color: var(--admin-text-primary);
+  background: var(--admin-bg-hover);
+}
+
+.tab-pill.is-active {
+  background: var(--admin-accent-soft);
+  color: var(--admin-accent-dark);
+  border-color: var(--admin-accent-border);
+}
+
+.tab-count {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--admin-bg-hover);
+  color: var(--admin-text-muted);
+}
+
+.tab-pill.is-active .tab-count {
+  background: rgba(198, 125, 36, 0.16);
+  color: var(--admin-accent-dark);
+}
+
+.tabs-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cta-dark-btn {
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 9px;
+  border: none;
+  background: var(--admin-cta-bg);
+  color: var(--admin-cta-text);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(28, 25, 23, 0.16);
+  transition: opacity 0.15s ease;
+}
+
+.cta-dark-btn:hover {
+  opacity: 0.92;
+}
+
+.plus-gold {
+  color: #f0b854;
+  font-weight: 800;
+}
+
+.metrics-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
-.three-col {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+.metric-card {
+  background: var(--admin-bg-surface);
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.03);
 }
 
-.fulfillment-list {
+.metric-label {
+  font-size: 12px;
+  color: var(--admin-text-muted);
+}
+
+.metric-value {
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--admin-text-primary);
+  margin-top: 2px;
+}
+
+.metric-total {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--admin-text-muted);
+}
+
+.metric-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--admin-accent-dark);
+  background: var(--admin-accent-soft);
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.metric-link-badge {
+  border: 1px solid #bbf7d0;
+  background: #ecf8f1;
+  color: #157347;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.category-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cat-pill {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--admin-border);
+  background: var(--admin-bg-surface);
+  color: var(--admin-text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.cat-pill:hover {
+  border-color: var(--admin-border-strong);
+}
+
+.cat-pill.is-active {
+  background: var(--admin-text-primary);
+  border-color: var(--admin-text-primary);
+  color: #fdfbf7;
+  font-weight: 600;
+}
+
+.spec-name-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.spec-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--admin-text-primary);
+}
+
+.spec-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.spec-desc-clip {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--admin-bg-subtle);
+  color: var(--admin-text-secondary);
+  border: 1px solid var(--admin-border);
+}
+
+.fulfill-tag {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 6px;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.fulfill-tag.is-auto {
+  background: var(--admin-accent-soft);
+  color: var(--admin-accent-dark);
+  border: 1px solid var(--admin-accent-border);
+}
+
+.fulfill-tag.is-manual {
+  background: #f4f1ea;
+  color: #4a443d;
+  border: 1px solid #dfd7c8;
+}
+
+.stock-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.status-dot.is-ok {
+  background: #198754;
+}
+
+.status-dot.is-warn {
+  background: #d97706;
+}
+
+.status-dot.is-danger {
+  background: #dc2626;
+}
+
+.inline-link {
+  border: none;
+  background: transparent;
+  color: var(--admin-accent-dark);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.inline-link:hover {
+  text-decoration: underline;
+}
+
+.price-text {
+  font-size: 14px;
+  color: var(--admin-text-primary);
+}
+
+/* 抽屉表单 */
+.drawer-heading {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--admin-text-primary);
+}
+
+.drawer-sub {
+  font-size: 12px;
+  color: var(--admin-text-muted);
+  margin-top: 2px;
+  font-weight: 400;
+}
+
+.drawer-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.form-section {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.fulfillment-row {
-  padding: 12px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  background: #f8fafc;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.fulfillment-row.is-checked {
-  border-color: #93c5fd;
-  background: #f0f7ff;
-}
-
-.fulfillment-head {
+.section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.fulfillment-head-left,
-.fulfillment-head-right {
+.section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--admin-text-primary);
+}
+
+.section-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--admin-accent-dark);
+  background: var(--admin-accent-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.advanced-collapse {
+  border: 1px solid var(--admin-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--admin-bg-subtle);
+}
+
+.advanced-collapse :deep(.el-collapse-item__header) {
+  background: var(--admin-bg-subtle);
+  padding: 0 12px;
+  height: 38px;
+  border-bottom: none;
+}
+
+.advanced-collapse :deep(.el-collapse-item__wrap) {
+  background: #ffffff;
+  border-top: 1px solid var(--admin-border);
+}
+
+.advanced-collapse :deep(.el-collapse-item__content) {
+  padding: 12px 14px 4px;
+}
+
+.advanced-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--admin-text-secondary);
+}
+
+/* 发货方式二选一卡片 */
+.fulfill-radio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fulfill-choice-card {
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  background: var(--admin-bg-subtle);
+  padding: 12px 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.fulfill-choice-card:hover {
+  border-color: var(--admin-border-strong);
+}
+
+.fulfill-choice-card.is-selected {
+  background: #fffdf9;
+  border-color: var(--admin-accent);
+  box-shadow: 0 0 0 1px var(--admin-accent), 0 3px 10px rgba(198, 125, 36, 0.1);
+}
+
+.choice-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 7px;
 }
 
-.fulfillment-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed #cbd5e1;
-}
-
-.control-item {
+.choice-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--admin-accent-soft);
+  color: var(--admin-accent-dark);
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+}
+
+.choice-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--admin-text-primary);
+  flex: 1;
+}
+
+.choice-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--admin-border-strong);
+  position: relative;
+}
+
+.fulfill-choice-card.is-selected .choice-radio {
+  border-color: var(--admin-accent);
+}
+
+.fulfill-choice-card.is-selected .choice-radio::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--admin-accent);
+}
+
+.choice-desc {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--admin-text-muted);
+  line-height: 1.4;
+}
+
+.fulfill-detail-panel {
+  border: 1px solid var(--admin-border);
+  border-radius: 12px;
+  padding: 14px;
+  background: #fffdf9;
+}
+
+.auto-pool-tip {
+  background: var(--admin-accent-soft);
+  border: 1px solid var(--admin-accent-border);
+  color: var(--admin-accent-dark);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.buyer-fields-editor {
+  background: var(--admin-bg-subtle);
+  border: 1px dashed var(--admin-border-strong);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.buyer-fields-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.buyer-fields-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--admin-text-primary);
+}
+
+.encrypt-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--admin-accent-dark);
+}
+
+.quick-field-bar {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
-.control-label {
-  font-size: 12px;
-  color: #475569;
+.quick-chip {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--admin-border);
+  background: #ffffff;
+  color: var(--admin-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.redeem-sub-panel {
-  margin-top: 14px;
-  padding: 12px 14px;
-  border: 1px solid #dbeafe;
-  border-radius: 10px;
-  background: #f8fafc;
+.quick-chip:hover {
+  border-color: var(--admin-accent);
+  color: var(--admin-accent-dark);
 }
 
-.redeem-sub-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #1e3a8a;
-  margin-bottom: 10px;
+.quick-chip.is-secret {
+  background: var(--admin-accent-soft);
+  border-color: var(--admin-accent-border);
+  color: var(--admin-accent-dark);
 }
 
-.highlight-box {
-  border: 2px solid #dc2626 !important;
-  background: #fef2f2;
+.buyer-field-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.buyer-field-row {
+  background: #ffffff;
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.buyer-field-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.buyer-field-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.payment-check-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawer-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.drawer-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .grid-2,
+  .fulfill-radio-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

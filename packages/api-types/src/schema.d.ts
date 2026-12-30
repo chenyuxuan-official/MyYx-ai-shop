@@ -883,6 +883,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shop/products/{brandId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取上架品牌详情及所属上架规格 */
+        get: operations["getProductBrand"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shop/products": {
         parameters: {
             query?: never;
@@ -900,15 +917,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/shop/products/{brandId}": {
+    "/api/catalog": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** 获取上架品牌详情及所属上架规格 */
-        get: operations["getProductBrand"];
+        /** 获取上架品牌与规格概要列表 */
+        get: operations["listProducts_1"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1331,8 +1348,28 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        InlineFulfillmentCommand: {
+            /** @enum {string} */
+            fulfillmentType?: "AUTO_CARD" | "MANUAL_TOPUP";
+            templateId?: string;
+            /** Format: int32 */
+            dailyLimit?: number;
+            /** Format: int32 */
+            totalLimit?: number;
+            priceDeltaOverride?: number;
+            description?: string;
+            requiredFieldsJson?: string;
+            manualStockMode?: string;
+            /** Format: int32 */
+            manualStockQty?: number;
+            active?: boolean;
+            /** Format: int32 */
+            sortOrder?: number;
+        };
         SpecBody: {
             brandId?: string;
+            productId?: string;
+            categoryId?: string;
             name?: string;
             description?: string;
             intro?: string;
@@ -1347,6 +1384,7 @@ export interface components {
             demoVideoUrl?: string;
             /** Format: int32 */
             sortOrder?: number;
+            fulfillmentMethods?: components["schemas"]["InlineFulfillmentCommand"][];
         };
         ApiResultSpecDetailVO: {
             /** Format: int32 */
@@ -1360,6 +1398,7 @@ export interface components {
         SpecDetailVO: {
             id?: string;
             brandId?: string;
+            categoryId?: string;
             name?: string;
             description?: string;
             intro?: string;
@@ -1384,6 +1423,15 @@ export interface components {
         };
         SpecFulfillmentBindingVO: {
             methodId?: string;
+            templateId?: string;
+            /** @enum {string} */
+            fulfillmentType?: "AUTO_CARD" | "MANUAL_TOPUP";
+            description?: string;
+            requiredFieldsJson?: string;
+            /** Format: int32 */
+            dailyLimit?: number;
+            /** Format: int32 */
+            totalLimit?: number;
             methodName?: string;
             methodType?: string;
             defaultPriceDelta?: string;
@@ -2054,11 +2102,11 @@ export interface components {
             fulfillmentMethods?: components["schemas"]["FulfillmentOptionVO"][];
             paymentMethods?: components["schemas"]["PaymentOptionVO"][];
         };
-        ApiResultListProductBrandVO: {
+        ApiResultProductBrandVO: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["ProductBrandVO"][];
+            data?: components["schemas"]["ProductBrandVO"];
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
@@ -2087,11 +2135,11 @@ export interface components {
             demoVideoUrl?: string;
             fulfillmentTypes?: string[];
         };
-        ApiResultProductBrandVO: {
+        ApiResultListProductBrandVO: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["ProductBrandVO"];
+            data?: components["schemas"]["ProductBrandVO"][];
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
@@ -2245,6 +2293,8 @@ export interface components {
         SpecSummaryVO: {
             id?: string;
             brandId?: string;
+            categoryId?: string;
+            fulfillmentMethods?: components["schemas"]["SpecFulfillmentBindingVO"][];
             name?: string;
             description?: string;
             price?: string;
@@ -4250,6 +4300,28 @@ export interface operations {
             };
         };
     };
+    getProductBrand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                brandId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultProductBrandVO"];
+                };
+            };
+        };
+    };
     listProducts: {
         parameters: {
             query?: {
@@ -4273,13 +4345,14 @@ export interface operations {
             };
         };
     };
-    getProductBrand: {
+    listProducts_1: {
         parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                brandId: string;
+            query?: {
+                categoryId?: string;
+                featured?: boolean;
             };
+            header?: never;
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -4290,7 +4363,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResultProductBrandVO"];
+                    "*/*": components["schemas"]["ApiResultListProductBrandVO"];
                 };
             };
         };
