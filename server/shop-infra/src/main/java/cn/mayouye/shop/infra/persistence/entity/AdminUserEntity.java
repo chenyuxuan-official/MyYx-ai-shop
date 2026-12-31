@@ -14,6 +14,8 @@ public class AdminUserEntity {
     private String totpSecretCiphertext;
     private Integer totpKeyVersion;
     private Integer totpEnabled;
+    private Instant totpBoundAt;
+    private Long totpLastUsedStep;
     private String status;
     private Instant lastLoginAt;
     private Instant createdAt;
@@ -31,6 +33,10 @@ public class AdminUserEntity {
     public void setTotpKeyVersion(Integer totpKeyVersion) { this.totpKeyVersion = totpKeyVersion; }
     public Integer getTotpEnabled() { return totpEnabled; }
     public void setTotpEnabled(Integer totpEnabled) { this.totpEnabled = totpEnabled; }
+    public Instant getTotpBoundAt() { return totpBoundAt; }
+    public void setTotpBoundAt(Instant totpBoundAt) { this.totpBoundAt = totpBoundAt; }
+    public Long getTotpLastUsedStep() { return totpLastUsedStep; }
+    public void setTotpLastUsedStep(Long totpLastUsedStep) { this.totpLastUsedStep = totpLastUsedStep; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Instant getLastLoginAt() { return lastLoginAt; }

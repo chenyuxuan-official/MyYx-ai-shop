@@ -115,6 +115,7 @@ class ShopGoldenPathContractTest {
         jdbcTemplate.execute("SET FOREIGN_KEY_CHECKS = 0");
         for (String table : new String[] {
             "audit_log",
+            "admin_totp_recovery_code",
             "admin_session",
             "admin_user",
             "notification_record",

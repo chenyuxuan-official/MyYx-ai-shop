@@ -1833,6 +1833,12 @@
         }
       }
     },
+    "/api/admin/auth/totp/status" : { "get" : { "tags" : [ "Admin Auth" ], "summary" : "查询管理员 TOTP 状态", "operationId" : "totpStatus", "responses" : { "200" : { "description" : "OK" } } } },
+    "/api/admin/auth/totp/setup" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "生成 TOTP 待绑定密钥", "operationId" : "totpSetup", "responses" : { "200" : { "description" : "OK" } } } },
+    "/api/admin/auth/totp/reset" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "重绑 TOTP", "operationId" : "totpReset", "responses" : { "200" : { "description" : "OK" } } } },
+    "/api/admin/auth/totp/enable" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "确认启用 TOTP 并签发恢复码", "operationId" : "totpEnable", "responses" : { "200" : { "description" : "OK" } } } },
+    "/api/admin/auth/totp/disable" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "关闭 TOTP", "operationId" : "totpDisable", "responses" : { "200" : { "description" : "OK" } } } },
+    "/api/admin/auth/totp/recovery-codes/reset" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "重置 TOTP 恢复码", "operationId" : "resetRecoveryCodes", "responses" : { "200" : { "description" : "OK" } } } },
     "/api/admin/auth/totp/verify" : {
       "post" : {
         "tags" : [ "Admin Auth" ],
@@ -4737,6 +4743,14 @@
           },
           "totpEnabled" : {
             "type" : "boolean"
+          },
+          "totpBoundAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "remainingRecoveryCodes" : {
+            "type" : "integer",
+            "format" : "int32"
           },
           "status" : {
             "type" : "string"

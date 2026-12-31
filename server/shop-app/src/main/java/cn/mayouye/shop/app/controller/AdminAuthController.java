@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.List;
 
 @Tag(name = "Admin Auth", description = "管理端登录、TOTP 校验与 MySQL 会话管理（API v0.3 §6.1）")
 @Validated
@@ -40,6 +41,10 @@ public class AdminAuthController {
     public record LoginBody(@NotBlank String username, @NotBlank String password) {}
 
     public record TotpVerifyBody(@NotBlank String code) {}
+    public record TotpSetupBody(@NotBlank String currentPassword) {}
+    public record TotpResetBody(@NotBlank String currentPassword, @NotBlank String currentCode) {}
+    public record TotpCodeBody(@NotBlank String code) {}
+    public record TotpDisableBody(@NotBlank String currentPassword, @NotBlank String code) {}
 
     public record LoginResponseVO(boolean totpRequired, AdminAuthService.AdminProfileVO admin) {}
 
@@ -86,6 +91,19 @@ public class AdminAuthController {
         var principal = AdminAuthInterceptor.currentPrincipal(request);
         return ApiResult.ok(adminAuthService.me(principal.adminId()), TraceIdFilter.currentTraceId());
     }
+
+    @GetMapping("/totp/status")
+    public ApiResult<AdminAuthService.TotpStatus> totpStatus(HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.totpStatus(p.adminId()), TraceIdFilter.currentTraceId()); }
+    @PostMapping("/totp/setup")
+    public ApiResult<AdminAuthService.TotpSetup> totpSetup(@Valid @RequestBody TotpSetupBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.setup(p.adminId(), body.currentPassword(), false, null, AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    @PostMapping("/totp/reset")
+    public ApiResult<AdminAuthService.TotpSetup> totpReset(@Valid @RequestBody TotpResetBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.setup(p.adminId(), body.currentPassword(), true, body.currentCode(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    @PostMapping("/totp/enable")
+    public ApiResult<AdminAuthService.TotpEnableResult> totpEnable(@Valid @RequestBody TotpCodeBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.enable(p.adminId(), body.code(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    @PostMapping("/totp/disable")
+    public ApiResult<Void> totpDisable(@Valid @RequestBody TotpDisableBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); adminAuthService.disable(p.adminId(), body.currentPassword(), body.code(), AdminAuthInterceptor.resolveClientIp(request)); return ApiResult.ok(TraceIdFilter.currentTraceId()); }
+    @PostMapping("/totp/recovery-codes/reset")
+    public ApiResult<List<String>> resetRecoveryCodes(@Valid @RequestBody TotpResetBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.resetRecoveryCodes(p.adminId(), body.currentPassword(), body.currentCode(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
 
     @Operation(summary = "吊销当前会话并清除 Cookie")
     @PostMapping("/logout")
