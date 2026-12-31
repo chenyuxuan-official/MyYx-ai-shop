@@ -9,6 +9,7 @@ export type RouteName =
   | 'catalog'
   | 'settings-payments'
   | 'settings-site'
+  | 'settings-security'
   | 'ops-refunds';
 
 export interface RouteMatch {
@@ -157,6 +158,16 @@ function matchPath(pathname: string, search: string): RouteMatch {
       query,
       title: '站点与客服配置',
       menuKey: '/settings/site',
+    };
+  }
+  if (normalized === '/settings/security') {
+    return {
+      name: 'settings-security',
+      path: '/settings/security',
+      params: {},
+      query,
+      title: '账号安全与两步验证',
+      menuKey: '/settings/security',
     };
   }
   if (normalized === '/ops/refunds') {

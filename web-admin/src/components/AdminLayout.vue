@@ -12,7 +12,7 @@ interface NavItem {
   path: string;
   label: string;
   shortLabel: string;
-  icon: 'dashboard' | 'orders' | 'catalog' | 'vouchers' | 'payments' | 'site' | 'ops';
+  icon: 'dashboard' | 'orders' | 'catalog' | 'vouchers' | 'payments' | 'site' | 'security' | 'ops';
   badge?: boolean;
 }
 
@@ -36,6 +36,7 @@ const navGroups: Array<{ group: string; items: NavItem[] }> = [
     items: [
       { path: '/settings/payments', label: '支付配置', shortLabel: '支付', icon: 'payments' },
       { path: '/settings/site', label: '站点配置', shortLabel: '站点', icon: 'site' },
+      { path: '/settings/security', label: '安全设置', shortLabel: '安全', icon: 'security' },
       { path: '/ops/refunds', label: '退款与运维', shortLabel: '运维', icon: 'ops' },
     ],
   },
@@ -202,6 +203,18 @@ async function handleLogoutAll(): Promise<void> {
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
               </svg>
               <svg
+                v-else-if="item.icon === 'security'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <rect x="4" y="11" width="16" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                <circle cx="12" cy="16" r="1" />
+              </svg>
+              <svg
                 v-else
                 class="nav-icon"
                 viewBox="0 0 24 24"
@@ -280,6 +293,9 @@ async function handleLogoutAll(): Promise<void> {
               <el-dropdown-menu>
                 <el-dropdown-item disabled>
                   账号：{{ authState.admin?.username ?? '-' }}
+                </el-dropdown-item>
+                <el-dropdown-item divided @click="navigateTo('/settings/security')">
+                  安全设置（2FA：{{ authState.admin?.totpEnabled ? '已开启' : '未开启' }}）
                 </el-dropdown-item>
                 <el-dropdown-item divided @click="handleLogout">
                   退出当前设备

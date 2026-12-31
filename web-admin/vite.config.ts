@@ -18,6 +18,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!/node_modules[\\/]/.test(id)) return undefined;
+          if (/node_modules[\\/](qrcode|dijkstrajs|encode-utf8|pngjs)[\\/]/.test(id)) {
+            return 'vendor-qrcode';
+          }
           if (/node_modules[\\/](vue|@vue)[\\/]/.test(id)) {
             return 'vendor-vue';
           }

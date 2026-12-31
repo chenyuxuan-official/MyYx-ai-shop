@@ -799,6 +799,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/auth/totp/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 生成待确认 TOTP 密钥 */
+        post: operations["totpSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/totp/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重绑 TOTP */
+        post: operations["totpReset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/totp/recovery-codes/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重置 TOTP 恢复码 */
+        post: operations["resetRecoveryCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/totp/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认启用 TOTP */
+        post: operations["totpEnable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/totp/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 关闭 TOTP */
+        post: operations["totpDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/auth/logout": {
         parameters: {
             query?: never;
@@ -1267,6 +1352,23 @@ export interface paths {
         };
         /** 控制台经营概览与待处理计数 */
         get: operations["dashboardSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/auth/totp/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询 TOTP 状态 */
+        get: operations["totpStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2009,6 +2111,10 @@ export interface components {
             id?: string;
             username?: string;
             totpEnabled?: boolean;
+            /** Format: date-time */
+            totpBoundAt?: string;
+            /** Format: int32 */
+            remainingRecoveryCodes?: number;
             status?: string;
             /** Format: date-time */
             lastLoginAt?: string;
@@ -2023,6 +2129,62 @@ export interface components {
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
+        };
+        TotpSetupBody: {
+            currentPassword?: string;
+        };
+        ApiResultTotpSetup: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TotpSetup"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        TotpSetup: {
+            secret?: string;
+            otpauthUri?: string;
+            issuer?: string;
+            accountName?: string;
+            /** Format: int32 */
+            expiresInSeconds?: number;
+            resetting?: boolean;
+        };
+        TotpResetBody: {
+            currentPassword?: string;
+            currentCode?: string;
+        };
+        ApiResultListString: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: string[];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        TotpCodeBody: {
+            code?: string;
+        };
+        ApiResultTotpEnableResult: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TotpEnableResult"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        TotpEnableResult: {
+            admin?: components["schemas"]["AdminProfileVO"];
+            recoveryCodes?: string[];
+            /** Format: int32 */
+            revokedOtherSessions?: number;
+        };
+        TotpDisableBody: {
+            currentPassword?: string;
+            code?: string;
         };
         ApiResultLogoutAllVO: {
             /** Format: int32 */
@@ -2779,6 +2941,23 @@ export interface components {
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
+        };
+        ApiResultTotpStatus: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["TotpStatus"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        TotpStatus: {
+            enabled?: boolean;
+            /** Format: date-time */
+            boundAt?: string;
+            /** Format: int32 */
+            remainingRecoveryCodes?: number;
+            pendingSetupActive?: boolean;
         };
         ApiResultPageDataAuditLogVO: {
             /** Format: int32 */
@@ -4252,6 +4431,126 @@ export interface operations {
             };
         };
     };
+    totpSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpSetupBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultTotpSetup"];
+                };
+            };
+        };
+    };
+    totpReset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpResetBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultTotpSetup"];
+                };
+            };
+        };
+    };
+    resetRecoveryCodes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpResetBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListString"];
+                };
+            };
+        };
+    };
+    totpEnable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultTotpEnableResult"];
+                };
+            };
+        };
+    };
+    totpDisable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpDisableBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
     logout: {
         parameters: {
             query?: never;
@@ -4884,6 +5183,26 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultDashboardSummaryVO"];
+                };
+            };
+        };
+    };
+    totpStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultTotpStatus"];
                 };
             };
         };

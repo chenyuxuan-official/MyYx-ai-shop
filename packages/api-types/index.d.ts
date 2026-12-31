@@ -37,6 +37,13 @@ export type AdminProfileVO = Schemas['AdminProfileVO'];
 export type LoginBody = Schemas['LoginBody'];
 export type LoginResponseVO = Schemas['LoginResponseVO'];
 export type TotpVerifyBody = Schemas['TotpVerifyBody'];
+export type TotpStatus = Schemas['TotpStatus'];
+export type TotpSetup = Schemas['TotpSetup'];
+export type TotpEnableResult = Schemas['TotpEnableResult'];
+export type TotpSetupBody = Schemas['TotpSetupBody'];
+export type TotpResetBody = Schemas['TotpResetBody'];
+export type TotpCodeBody = Schemas['TotpCodeBody'];
+export type TotpDisableBody = Schemas['TotpDisableBody'];
 export type LogoutAllVO = Schemas['LogoutAllVO'];
 
 export type AdminCategoryVO = Schemas['AdminCategoryVO'];
@@ -130,6 +137,10 @@ export type ApiResultMockCompleteVO = Schemas['ApiResultMockCompleteVO'];
 
 export type ApiResultLoginResponseVO = Schemas['ApiResultLoginResponseVO'];
 export type ApiResultAdminProfileVO = Schemas['ApiResultAdminProfileVO'];
+export type ApiResultTotpStatus = Schemas['ApiResultTotpStatus'];
+export type ApiResultTotpSetup = Schemas['ApiResultTotpSetup'];
+export type ApiResultTotpEnableResult = Schemas['ApiResultTotpEnableResult'];
+export type ApiResultListString = Schemas['ApiResultListString'];
 export type ApiResultLogoutAllVO = Schemas['ApiResultLogoutAllVO'];
 export type ApiResultListAdminCategoryVO = Schemas['ApiResultListAdminCategoryVO'];
 export type ApiResultAdminCategoryVO = Schemas['ApiResultAdminCategoryVO'];

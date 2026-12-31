@@ -48,6 +48,13 @@ import type {
   SpecPaymentBindBody,
   SpecSummaryVO,
   TodoCenterVO,
+  TotpCodeBody,
+  TotpDisableBody,
+  TotpEnableResult,
+  TotpResetBody,
+  TotpSetup,
+  TotpSetupBody,
+  TotpStatus,
   TotpVerifyBody,
   UpdateSiteConfigBody,
   UploadedFileVO,
@@ -72,6 +79,45 @@ export function verifyAdminTotp(body: TotpVerifyBody): Promise<AdminProfileVO> {
     method: 'POST',
     body,
     skipAuthRedirect: true,
+  });
+}
+
+export function getAdminTotpStatus(): Promise<TotpStatus> {
+  return apiRequest<TotpStatus>('/api/admin/auth/totp/status');
+}
+
+export function setupAdminTotp(body: TotpSetupBody): Promise<TotpSetup> {
+  return apiRequest<TotpSetup>('/api/admin/auth/totp/setup', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function resetAdminTotp(body: TotpResetBody): Promise<TotpSetup> {
+  return apiRequest<TotpSetup>('/api/admin/auth/totp/reset', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function enableAdminTotp(body: TotpCodeBody): Promise<TotpEnableResult> {
+  return apiRequest<TotpEnableResult>('/api/admin/auth/totp/enable', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function disableAdminTotp(body: TotpDisableBody): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>('/api/admin/auth/totp/disable', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function resetAdminRecoveryCodes(body: TotpResetBody): Promise<string[]> {
+  return apiRequest<string[]>('/api/admin/auth/totp/recovery-codes/reset', {
+    method: 'POST',
+    body,
   });
 }
 

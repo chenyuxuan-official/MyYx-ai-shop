@@ -78,6 +78,17 @@ export function setAuthenticatedAdmin(profile: AdminProfileVO): void {
   void refreshTopbarStatus();
 }
 
+export async function refreshAdminProfile(): Promise<AdminProfileVO | null> {
+  if (!authState.authenticated) return null;
+  try {
+    const profile = await getAdminMe(true);
+    authState.admin = profile;
+    return profile;
+  } catch {
+    return null;
+  }
+}
+
 export function markTotpRequired(): void {
   authState.authenticated = false;
   authState.totpRequired = true;

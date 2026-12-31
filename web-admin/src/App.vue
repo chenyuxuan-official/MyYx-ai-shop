@@ -18,6 +18,7 @@ const VouchersView = defineAsyncComponent(() => import('./views/VouchersView.vue
 const CatalogView = defineAsyncComponent(() => import('./views/CatalogView.vue'));
 const PaymentSettingsView = defineAsyncComponent(() => import('./views/PaymentSettingsView.vue'));
 const SiteSettingsView = defineAsyncComponent(() => import('./views/SiteSettingsView.vue'));
+const SecuritySettingsView = defineAsyncComponent(() => import('./views/SecuritySettingsView.vue'));
 const OpsRefundsView = defineAsyncComponent(() => import('./views/OpsRefundsView.vue'));
 
 registerAuthHandlers({
@@ -69,6 +70,7 @@ onMounted(() => {
         <CatalogView v-else-if="currentRoute.name === 'catalog'" />
         <PaymentSettingsView v-else-if="currentRoute.name === 'settings-payments'" />
         <SiteSettingsView v-else-if="currentRoute.name === 'settings-site'" />
+        <SecuritySettingsView v-else-if="currentRoute.name === 'settings-security'" />
         <OpsRefundsView v-else-if="currentRoute.name === 'ops-refunds'" />
       </template>
       <template #fallback>
