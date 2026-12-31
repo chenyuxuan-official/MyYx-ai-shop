@@ -76,20 +76,101 @@ export function LegalPage({ type, siteName }: LegalPageProps) {
       ) : null}
 
       {type === 'refund' ? (
-        <article className="store-prose">
+        <article className="store-prose store-refund-doc">
           <h2>退款说明</h2>
-          <p>数字虚拟商品具有即时交付与不可回收的特殊属性，具体售后与退款规则如下：</p>
-          <h3>1. 支持全额退款的情形</h3>
-          <ul>
-            <li>付款成功后因库存售罄进入补货排单，您不愿继续等待且尚未发货的，可联系客服全额退款。</li>
-            <li>人工代充订单在店主尚未完成充值前，因客观原因无法办理的，支持原路或协商全额退款。</li>
-            <li>因重复扣款或系统异常导致的错付订单，经核实后全额退回。</li>
-          </ul>
-          <h3>2. 需人工售后核实的情形</h3>
-          <ul>
-            <li>自动发卡订单在明文卡密已解锁查看或已邮件送达后，不支持无理由自动退款。</li>
-            <li>如遇卡密无法兑换或兑换异常，请保留截图并携带订单号联系客服，经核实确认后为您补发或退款。</li>
-          </ul>
+          <p className="store-refund-lead">
+            数字虚拟商品具有即时交付与不可回收的特殊属性。为保障交易公平与售后效率，请在下单前仔细阅读以下退款与质保条款：
+          </p>
+
+          <div className="store-refund-sections">
+            {/* ① 支持全额退款 / 优先补发 */}
+            <section className="store-refund-card store-refund-card--ok" aria-labelledby="refund-allow-title">
+              <div className="store-refund-card-head">
+                <span className="store-refund-chip store-refund-chip--ok">售后保障</span>
+                <h3 id="refund-allow-title" className="store-refund-card-title">
+                  一、支持全额退款 / 优先补发
+                </h3>
+              </div>
+              <ul className="store-refund-list">
+                <li>
+                  <strong>缺货排单或预订未发：</strong>
+                  付款成功后因库存售罄进入补货排单或预订状态，在尚未发货前您不愿继续等待的，可联系客服申请全额退款。
+                </li>
+                <li>
+                  <strong>人工代充未开始办理：</strong>
+                  人工代充订单在店主尚未开始办理前申请取消，或因客观原因无法办理的，支持原路或协商全额退款。
+                </li>
+                <li>
+                  <strong>卡密无效或已被使用：</strong>
+                  经核实确属本店发出的卡密本身无效或发货前已被使用的，优先免费为您补发；若无法补发，支持全额退款。
+                </li>
+                <li>
+                  <strong>重复扣款或系统错付：</strong>
+                  因网络波动导致的重复扣款或系统异常错付订单，经核实后全额原路退回。
+                </li>
+              </ul>
+            </section>
+
+            {/* ② 不支持退款的 5 条红线 */}
+            <section className="store-refund-card store-refund-card--danger" aria-labelledby="refund-deny-title">
+              <div className="store-refund-card-head">
+                <span className="store-refund-chip store-refund-chip--danger">重要红线</span>
+                <h3 id="refund-deny-title" className="store-refund-card-title">
+                  二、不支持退款的 5 条红线
+                </h3>
+              </div>
+              <ol className="store-refund-redlines">
+                <li className="store-refund-redline-item">
+                  <span className="store-refund-num" aria-hidden="true">1</span>
+                  <div className="store-refund-redline-body">
+                    <strong>自动发卡已显密或邮件送达且有效：</strong>
+                    卡密已解锁查看或已送达收货邮箱且经核验正常有效，因主观反悔、拍错规格或买重申请退款的。
+                  </div>
+                </li>
+                <li className="store-refund-redline-item">
+                  <span className="store-refund-num" aria-hidden="true">2</span>
+                  <div className="store-refund-redline-body">
+                    <strong>人工代充已开始办理或已到账：</strong>
+                    人工代充订单已开始充值办理或已成功充值到账的。
+                  </div>
+                </li>
+                <li className="store-refund-redline-item">
+                  <span className="store-refund-num" aria-hidden="true">3</span>
+                  <div className="store-refund-redline-body">
+                    <strong>买家使用或网络环境致账号异常：</strong>
+                    兑换或充值成功后，因买家自身违规操作、高风险网络环境或共享账号导致的封号、限流或降智。
+                  </div>
+                </li>
+                <li className="store-refund-redline-item">
+                  <span className="store-refund-num" aria-hidden="true">4</span>
+                  <div className="store-refund-redline-body">
+                    <strong>账号不符条件或填错信息且已交付 / 耗额：</strong>
+                    买家账号不符合商品页要求条件（如非 Free 状态、已有未到期订阅、处于风控状态）或填错账号信息，且已完成交付或已消耗额度的。
+                  </div>
+                </li>
+                <li className="store-refund-redline-item">
+                  <span className="store-refund-num" aria-hidden="true">5</span>
+                  <div className="store-refund-redline-body">
+                    <strong>超核验时效或拒不配合核验：</strong>
+                    超过发货后 24 小时售后核验时效，或拒不提供兑换失败截图、账号状态等凭证配合核验的。
+                  </div>
+                </li>
+              </ol>
+            </section>
+
+            {/* ③ 质保与特别约定 */}
+            <section className="store-refund-card store-refund-card--gold" aria-labelledby="refund-warranty-title">
+              <div className="store-refund-card-head">
+                <span className="store-refund-chip store-refund-chip--gold">特别约定</span>
+                <h3 id="refund-warranty-title" className="store-refund-card-title">
+                  三、质保与特别约定
+                </h3>
+              </div>
+              <p className="store-refund-gold-text">
+                不同商品规格的质保范围与账号前提，均以具体商品页的「商品说明 / 购买须知」为准。如遇支付到账延迟、库存补货或兑换异常，请切勿重复下单，务必保留完整截图与订单号及时联系页面底部客服核实处理。
+              </p>
+            </section>
+          </div>
         </article>
       ) : null}
 

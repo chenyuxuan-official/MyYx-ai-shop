@@ -439,7 +439,9 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
     specForm.categoryId = detail.categoryId ?? spec.categoryId ?? '';
     specForm.name = detail.name ?? '';
     specForm.price = detail.price ? Number(detail.price) : 0;
-    specForm.description = detail.description ?? detail.intro ?? '';
+    specForm.description = (detail.description ?? '').trim()
+      ? (detail.description ?? '')
+      : (detail.intro ?? '');
     specForm.sortOrder = detail.sortOrder ?? 0;
 
     specForm.costPrice =
@@ -513,8 +515,8 @@ function buildSpecPayload(): SpecBody {
     categoryId: specForm.categoryId,
     name: specForm.name.trim(),
     price: Number(specForm.price),
-    description: specForm.description.trim() || undefined,
-    intro: specForm.description.trim() || undefined,
+    description: specForm.description.trim(),
+    intro: '',
     sortOrder: Number(specForm.sortOrder || 0),
     costPrice:
       specForm.costPrice !== undefined && !Number.isNaN(specForm.costPrice)

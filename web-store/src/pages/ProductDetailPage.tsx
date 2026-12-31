@@ -139,6 +139,11 @@ export function ProductDetailPage({ specId }: ProductDetailPageProps) {
         selectedFulfillment.manualRemaining,
       )
     : null;
+  const trimmedDesc = (specOptions.description ?? '').trim();
+  const trimmedIntro = (specOptions.intro ?? '').trim();
+  const primaryNotice = trimmedDesc || trimmedIntro;
+  const secondaryNotice =
+    trimmedDesc && trimmedIntro && trimmedDesc !== trimmedIntro ? trimmedIntro : '';
 
   return (
     <div className="store-v5-detail-wrap">
@@ -171,12 +176,6 @@ export function ProductDetailPage({ specId }: ProductDetailPageProps) {
                 <StatusPill label={singleStockMeta.label} tone={singleStockMeta.tone} />
               ) : null}
             </div>
-            {specOptions.description ? (
-              <p className="store-v5-detail-desc">{specOptions.description}</p>
-            ) : null}
-            {specOptions.intro ? (
-              <p className="store-v5-detail-intro">{specOptions.intro}</p>
-            ) : null}
           </div>
 
           <div className="store-v5-detail-price-box">
@@ -184,6 +183,39 @@ export function ProductDetailPage({ specId }: ProductDetailPageProps) {
             <span className="store-qty-pill">数量 × 1</span>
           </div>
         </div>
+
+        {primaryNotice ? (
+          <div className="store-v5-detail-notice" role="note" aria-label="商品说明 · 购前必看">
+            <div className="store-v5-detail-notice-head">
+              <svg
+                className="store-v5-detail-notice-icon"
+                viewBox="0 0 20 20"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8.57 3.22 1.82 15a1.65 1.65 0 0 0 1.43 2.47h13.5a1.65 1.65 0 0 0 1.43-2.47L11.43 3.22a1.65 1.65 0 0 0-2.86 0Z"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M10 7.5v4.2"
+                  stroke="currentColor"
+                  strokeWidth="1.85"
+                  strokeLinecap="round"
+                />
+                <circle cx="10" cy="14.2" r="1" fill="currentColor" />
+              </svg>
+              <span className="store-v5-detail-notice-badge">商品说明 · 购前必看</span>
+            </div>
+            <p className="store-v5-detail-notice-primary">{primaryNotice}</p>
+            {secondaryNotice ? (
+              <p className="store-v5-detail-notice-secondary">{secondaryNotice}</p>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* 独立演示视频区（配置了合法链接才显示，完全与发货方式分离） */}
         <DemoVideoCard
