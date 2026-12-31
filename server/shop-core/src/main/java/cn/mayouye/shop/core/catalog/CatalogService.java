@@ -160,7 +160,7 @@ public class CatalogService {
             boolean available;
             Integer manualRemaining = null;
             if ("VOUCHER".equals(fm.getType())) {
-                stockStatus = resolveVoucherStockStatus(spec.getId());
+                stockStatus = resolveVoucherStockStatus(spec.getId(), sfm);
                 available = !"OUT_OF_STOCK".equals(stockStatus);
             } else {
                 manualRemaining = specFulfillmentMethodMapper.remaining(sfm);
@@ -184,6 +184,7 @@ public class CatalogService {
                     available,
                     stockStatus,
                     manualRemaining,
+                    "VOUCHER".equals(fm.getType()) && Integer.valueOf(1).equals(sfm.getAllowBackorder()),
                     parseRequiredFields(sfm.fieldsFor(fm))));
         }
 
@@ -290,22 +291,32 @@ public class CatalogService {
                 new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
                         .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
                         .eq(SpecFulfillmentMethodEntity::getIsActive, 1));
+        String best = "OUT_OF_STOCK";
         for (SpecFulfillmentMethodEntity b : bindings) {
             FulfillmentMethodEntity fm = fulfillmentMethodMapper.selectById(b.getMethodId());
             if (fm == null || !Integer.valueOf(1).equals(fm.getIsActive())) continue;
+            String status = "OUT_OF_STOCK";
             if ("VOUCHER".equals(fm.getType())) {
-                String status = resolveVoucherStockStatus(specId);
-                if (!"OUT_OF_STOCK".equals(status)) return status;
+                status = resolveVoucherStockStatus(specId, b);
             } else if ("MANUAL".equals(fm.getType())) {
                 Integer qty = specFulfillmentMethodMapper.remaining(b);
-                if (qty == null) return "IN_STOCK";
-                if (qty > 0) return qty <= 5 ? "LOW_STOCK" : "IN_STOCK";
+                status = qty == null ? "IN_STOCK" : (qty > 0 ? (qty <= 5 ? "LOW_STOCK" : "IN_STOCK") : "OUT_OF_STOCK");
             }
+            if (stockRank(status) > stockRank(best)) best = status;
         }
-        return "OUT_OF_STOCK";
+        return best;
     }
 
-    private String resolveVoucherStockStatus(Long specId) {
+    private static int stockRank(String status) {
+        return switch (status) {
+            case "IN_STOCK" -> 4;
+            case "LOW_STOCK" -> 3;
+            case "BACKORDER" -> 2;
+            default -> 1;
+        };
+    }
+
+    private String resolveVoucherStockStatus(Long specId, SpecFulfillmentMethodEntity binding) {
         VoucherPoolEntity pool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
                 .eq(VoucherPoolEntity::getSpecId, specId)
                 .eq(VoucherPoolEntity::getStatus, "ACTIVE")
@@ -315,7 +326,7 @@ public class CatalogService {
         }
         long available = voucherCodeMapper.countAvailableByPoolId(pool.getId());
         if (available <= 0) {
-            return "OUT_OF_STOCK";
+            return Integer.valueOf(1).equals(binding.getAllowBackorder()) ? "BACKORDER" : "OUT_OF_STOCK";
         }
         int threshold = pool.getLowStockThreshold() == null ? 5 : pool.getLowStockThreshold();
         return available <= threshold ? "LOW_STOCK" : "IN_STOCK";

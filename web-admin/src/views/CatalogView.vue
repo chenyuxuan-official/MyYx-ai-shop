@@ -265,6 +265,7 @@ const specForm = reactive({
   // 发货方式二选一
   fulfillmentType: 'AUTO_CARD' as FulfillmentChoice,
   autoDescription: '',
+  allowBackorder: false,
   manualDescription: '',
   manualDailyLimit: undefined as number | undefined,
   manualTotalLimit: undefined as number | undefined,
@@ -394,6 +395,7 @@ function resetSpecForm(): void {
   specForm.demoVideoUrl = '';
   specForm.fulfillmentType = 'AUTO_CARD';
   specForm.autoDescription = '付款后秒发卡密与兑换指引，同步发送至收货邮箱';
+  specForm.allowBackorder = false;
   specForm.manualDescription = '付款后店主人工接单处理，支持交付后一键擦除敏感资料';
   specForm.manualDailyLimit = undefined;
   specForm.manualTotalLimit = undefined;
@@ -461,7 +463,9 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
     specForm.fulfillmentType = kind;
     if (kind === 'AUTO_CARD') {
       specForm.autoDescription = primary?.description ?? '';
+      specForm.allowBackorder = Boolean(primary?.allowBackorder);
     } else {
+      specForm.allowBackorder = false;
       specForm.manualDescription = primary?.description ?? '';
       specForm.manualDailyLimit =
         primary?.dailyLimit !== undefined && primary?.dailyLimit !== null
@@ -492,6 +496,7 @@ function buildSpecPayload(): SpecBody {
       ? {
           fulfillmentType: 'AUTO_CARD',
           description: specForm.autoDescription.trim() || undefined,
+          allowBackorder: Boolean(specForm.allowBackorder),
           active: true,
           sortOrder: 0,
         }
@@ -886,7 +891,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="库存 / 额度状态" min-width="175">
+          <el-table-column label="库存 / 额度状态" min-width="215">
             <template #default="{ row }">
               <span v-if="isArchivedSpec(row)" class="muted-text">已归档停售</span>
               <template
@@ -900,11 +905,19 @@ onMounted(() => {
                         ? voucherPoolBySpecId.get(row.id)?.lowStock
                           ? 'is-warn'
                           : 'is-ok'
-                        : 'is-danger'
+                        : resolvePrimaryFulfillment(row.fulfillmentMethods)?.allowBackorder
+                          ? 'is-warn'
+                          : 'is-danger'
                     "
                   />
                   <span class="mono-text">
                     可用 {{ voucherPoolBySpecId.get(row.id)?.availableCount ?? 0 }}
+                  </span>
+                  <span
+                    v-if="resolvePrimaryFulfillment(row.fulfillmentMethods)?.allowBackorder"
+                    class="backorder-tag"
+                  >
+                    0库存可订
                   </span>
                   <button
                     type="button"
@@ -1238,6 +1251,18 @@ onMounted(() => {
                   v-model="specForm.autoDescription"
                   placeholder="如：付款秒发兑换码与图文教程，同步发送至收货邮箱"
                 />
+              </el-form-item>
+
+              <el-form-item>
+                <div class="backorder-switch-box">
+                  <div class="backorder-switch-head">
+                    <span class="backorder-switch-title">允许 0 库存接单（先下单后补货）</span>
+                    <el-switch v-model="specForm.allowBackorder" />
+                  </div>
+                  <div class="backorder-switch-hint">
+                    开启后 0 库存仍允许下单支付，订单落入待处理中心，导入卡密可自动按付款顺序补发或手动重试。
+                  </div>
+                </div>
               </el-form-item>
             </el-form>
             <div class="auto-pool-tip">
@@ -1724,6 +1749,19 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
+.backorder-tag {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+  white-space: nowrap;
 }
 
 .status-dot {
@@ -1941,6 +1979,36 @@ onMounted(() => {
   padding: 9px 12px;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.backorder-switch-box {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--admin-border);
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.backorder-switch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.backorder-switch-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--admin-text-primary);
+}
+
+.backorder-switch-hint {
+  font-size: 12px;
+  color: var(--admin-text-muted);
+  line-height: 1.5;
 }
 
 .buyer-fields-editor {

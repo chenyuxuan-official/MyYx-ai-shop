@@ -450,8 +450,8 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
         {/* Paid + Out of Stock Reassurance */}
         {isOutOfStock ? (
           <div className="store-alert store-alert--warn">
-            <div className="store-alert-title">已确认收到您的付款 · 正在优先排单补货</div>
-            当前库存已售罄，系统已自动将您的订单排入优先补发队列。补货后将第一时间自动发放并发送邮件通知；如您不愿等待，可联系客服为您办理全额退款。
+            <div className="store-alert-title">已确认收到您的付款 · 当前备货中</div>
+            当前备货中，店主补货后将自动发卡并邮件通知。系统已按付款顺序为您排入优先补发队列；如您不愿等待，可联系客服为您办理全额退款。
           </div>
         ) : null}
 

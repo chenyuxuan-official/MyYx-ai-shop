@@ -443,6 +443,13 @@ export function CheckoutPanel({
       ) : null}
 
       <form id="store-checkout-form" onSubmit={handleSubmit} noValidate>
+        {selectedFulfillment?.stockStatus === 'BACKORDER' ? (
+          <div className="store-alert store-alert--warn" role="status">
+            <div className="store-alert-title">缺货可订 · 补货后自动发卡</div>
+            当前备货中，店主补货后将自动发卡并邮件通知。
+          </div>
+        ) : null}
+
         {/* Payment Method Selector */}
         {paymentMethods.length > 0 ? (
           <div className="store-field">

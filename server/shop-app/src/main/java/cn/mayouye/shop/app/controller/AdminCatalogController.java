@@ -83,7 +83,8 @@ public class AdminCatalogController {
             String manualStockMode,
             Integer manualStockQty,
             Boolean active,
-            Integer sortOrder) {}
+            Integer sortOrder,
+            Boolean allowBackorder) {}
 
     public record SpecFulfillmentBindBody(List<@Valid SpecFulfillmentBindItem> items) {}
 
@@ -255,7 +256,7 @@ public class AdminCatalogController {
                 : body.items().stream()
                         .map(i -> new AdminCatalogService.SpecFulfillmentBindingCommand(
                                 i.methodId(), i.priceDeltaOverride(), i.manualStockMode(),
-                                i.manualStockQty(), i.active(), i.sortOrder()))
+                                i.manualStockQty(), i.active(), i.sortOrder(), i.allowBackorder()))
                         .toList();
         return ApiResult.ok(
                 catalogService.updateSpecFulfillmentMethods(id, cmds, p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),

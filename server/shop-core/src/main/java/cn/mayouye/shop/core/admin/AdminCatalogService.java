@@ -135,7 +135,8 @@ public class AdminCatalogService {
             String manualStockMode,
             int manualStockQty,
             boolean active,
-            int sortOrder) {}
+            int sortOrder,
+            boolean allowBackorder) {}
 
     public record SpecFulfillmentBindingCommand(
             String methodId,
@@ -143,7 +144,8 @@ public class AdminCatalogService {
             String manualStockMode,
             Integer manualStockQty,
             Boolean active,
-            Integer sortOrder) {}
+            Integer sortOrder,
+            Boolean allowBackorder) {}
 
     public record SpecSummaryVO(
             String id,
@@ -228,7 +230,8 @@ public class AdminCatalogService {
             String manualStockMode,
             Integer manualStockQty,
             Boolean active,
-            Integer sortOrder) {}
+            Integer sortOrder,
+            Boolean allowBackorder) {}
 
     private final CategoryMapper categoryMapper;
     private final ProductBrandMapper productBrandMapper;
@@ -578,7 +581,8 @@ public class AdminCatalogService {
                 b.getManualStockMode(),
                 b.getManualStockQty() == null ? 0 : b.getManualStockQty(),
                 b.getIsActive() != null && b.getIsActive() == 1,
-                b.getSortOrder() == null ? 0 : b.getSortOrder());
+                b.getSortOrder() == null ? 0 : b.getSortOrder(),
+                Integer.valueOf(1).equals(b.getAllowBackorder()));
     }
 
     @Transactional
@@ -864,7 +868,8 @@ public class AdminCatalogService {
             var previous = existing.getOrDefault(parseId(b.methodId(), "methodId"), new SpecFulfillmentMethodEntity());
             return new InlineFulfillmentCommand(null, b.methodId(), previous.getDailyLimit(), previous.getTotalLimit(),
                     b.priceDeltaOverride(), previous.getDescriptionOverride(), previous.getFieldsOverride(),
-                    b.manualStockMode(), b.manualStockQty(), b.active(), b.sortOrder());
+                    b.manualStockMode(), b.manualStockQty(), b.active(), b.sortOrder(),
+                    b.allowBackorder() == null ? Integer.valueOf(1).equals(previous.getAllowBackorder()) : b.allowBackorder());
         }).toList());
         auditService.record(
                 adminId,
@@ -1170,6 +1175,7 @@ public class AdminCatalogService {
             row.setFieldsOverride(cmd.requiredFieldsJson() == null ? null : validateFields(cmd.requiredFieldsJson()));
             row.setDailyLimit(cmd.dailyLimit());
             row.setTotalLimit(cmd.totalLimit());
+            row.setAllowBackorder("VOUCHER".equals(method.getType()) && Boolean.TRUE.equals(cmd.allowBackorder()) ? 1 : 0);
             row.setPriceDeltaOverride(cmd.priceDeltaOverride() == null ? null
                     : cmd.priceDeltaOverride().setScale(2, RoundingMode.HALF_UP));
             row.setManualStockMode(normalizeEnum(cmd.manualStockMode(), VALID_MANUAL_STOCK_MODES, "UNLIMITED", "人工额度模式非法"));

@@ -1468,6 +1468,7 @@ export interface components {
             active?: boolean;
             /** Format: int32 */
             sortOrder?: number;
+            allowBackorder?: boolean;
         };
         SpecBody: {
             brandId?: string;
@@ -1547,6 +1548,7 @@ export interface components {
             active?: boolean;
             /** Format: int32 */
             sortOrder?: number;
+            allowBackorder?: boolean;
         };
         SpecPaymentBindBody: {
             paymentMethodIds?: string[];
@@ -1563,6 +1565,7 @@ export interface components {
             active?: boolean;
             /** Format: int32 */
             sortOrder?: number;
+            allowBackorder?: boolean;
         };
         UpdateSiteConfigBody: {
             siteName?: string;
@@ -1897,6 +1900,7 @@ export interface components {
         ImportCodesBody: {
             batchNo?: string;
             codesText?: string;
+            autoFulfill?: boolean;
         };
         ApiResultVoucherImportResultVO: {
             /** Format: int32 */
@@ -1916,6 +1920,8 @@ export interface components {
             failedLines?: number[];
             /** Format: int32 */
             autoFulfilledOrders?: number;
+            /** Format: int32 */
+            remainingWaitingOrders?: number;
         };
         ApiResultVoucherRevealVO: {
             /** Format: int32 */
@@ -2236,6 +2242,7 @@ export interface components {
             stockStatus?: string;
             /** Format: int32 */
             manualRemaining?: number;
+            allowBackorder?: boolean;
             requiredFields?: components["schemas"]["RequiredFieldVO"][];
         };
         PaymentOptionVO: {

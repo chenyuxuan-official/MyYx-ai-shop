@@ -38,7 +38,7 @@ public class AdminInventoryController {
 
     public record VoucherPoolBody(String specId, String name, Integer lowStockThreshold, String status) {}
 
-    public record ImportCodesBody(String batchNo, @NotBlank String codesText) {}
+    public record ImportCodesBody(String batchNo, @NotBlank String codesText, Boolean autoFulfill) {}
 
     public record InvalidateCodeBody(String reason) {}
 
@@ -81,7 +81,7 @@ public class AdminInventoryController {
             @PathVariable Long id, @Valid @RequestBody ImportCodesBody body, HttpServletRequest request) {
         var p = AdminAuthInterceptor.currentPrincipal(request);
         return ApiResult.ok(
-                inventoryService.importCodes(id, body.batchNo(), body.codesText(), p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),
+                inventoryService.importCodes(id, body.batchNo(), body.codesText(), body.autoFulfill() == null || body.autoFulfill(), p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),
                 TraceIdFilter.currentTraceId());
     }
 

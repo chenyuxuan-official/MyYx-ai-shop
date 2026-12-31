@@ -30,6 +30,8 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -67,7 +69,8 @@ public class AdminInventoryService {
             int successCount,
             int duplicateCount,
             List<Integer> failedLines,
-            int autoFulfilledOrders) {}
+            int autoFulfilledOrders,
+            int remainingWaitingOrders) {}
 
     public record VoucherCodeItemVO(
             String id,
@@ -108,6 +111,7 @@ public class AdminInventoryService {
     private final OutboxDispatcher outboxDispatcher;
     private final VoucherInventoryService voucherInventoryService;
     private final AdminAuditService auditService;
+    private final TransactionTemplate singleOrderTx;
 
     public AdminInventoryService(
             VoucherPoolMapper voucherPoolMapper,
@@ -119,7 +123,8 @@ public class AdminInventoryService {
             OutboxTaskMapper outboxTaskMapper,
             OutboxDispatcher outboxDispatcher,
             VoucherInventoryService voucherInventoryService,
-            AdminAuditService auditService) {
+            AdminAuditService auditService,
+            PlatformTransactionManager transactionManager) {
         this.voucherPoolMapper = voucherPoolMapper;
         this.voucherCodeMapper = voucherCodeMapper;
         this.inventoryLogMapper = inventoryLogMapper;
@@ -130,6 +135,7 @@ public class AdminInventoryService {
         this.outboxDispatcher = outboxDispatcher;
         this.voucherInventoryService = voucherInventoryService;
         this.auditService = auditService;
+        this.singleOrderTx = new TransactionTemplate(transactionManager);
     }
 
     public List<VoucherPoolVO> listPools() {
@@ -237,6 +243,11 @@ public class AdminInventoryService {
      */
     public VoucherImportResultVO importCodes(
             Long poolId, String batchNo, String rawCodesText, Long adminId, String ip) {
+        return importCodes(poolId, batchNo, rawCodesText, true, adminId, ip);
+    }
+
+    public VoucherImportResultVO importCodes(
+            Long poolId, String batchNo, String rawCodesText, boolean autoFulfill, Long adminId, String ip) {
         VoucherPoolEntity pool = voucherPoolMapper.selectById(poolId);
         if (pool == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "库存池不存在");
@@ -278,10 +289,11 @@ public class AdminInventoryService {
         }
 
         int autoFulfilled = 0;
-        if (success > 0 && "ACTIVE".equals(pool.getStatus())) {
+        if (autoFulfill && success > 0 && "ACTIVE".equals(pool.getStatus())) {
             autoFulfilled = wakeUpOutOfStockOrders(pool, adminId);
         }
 
+        int remainingWaitingOrders = countWaitingOrders(pool.getSpecId());
         auditService.record(
                 adminId,
                 "VOUCHER_IMPORT",
@@ -292,10 +304,12 @@ public class AdminInventoryService {
                         "successCount", success,
                         "duplicateCount", duplicate,
                         "failedCount", failedLines.size(),
-                        "autoFulfilledOrders", autoFulfilled),
+                        "autoFulfilledOrders", autoFulfilled,
+                        "autoFulfill", autoFulfill,
+                        "remainingWaitingOrders", remainingWaitingOrders),
                 ip);
 
-        return new VoucherImportResultVO(effectiveBatch, success, duplicate, failedLines, autoFulfilled);
+        return new VoucherImportResultVO(effectiveBatch, success, duplicate, failedLines, autoFulfilled, remainingWaitingOrders);
     }
 
     public PageData<VoucherCodeItemVO> listCodes(Long poolId, String status, int page, int pageSize) {
@@ -425,17 +439,18 @@ public class AdminInventoryService {
     public boolean fulfillSingleWaitingOrder(Long orderId, Long poolId, Long operatorId, String reason) {
         ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(orderId);
         if (order == null
+                || !"PAID".equals(order.getOrderStatus())
                 || !"PAID".equals(order.getPaymentStatus())
                 || !"VOUCHER".equals(order.getFulfillmentType())
-                || "DELIVERED".equals(order.getFulfillmentStatus())
-                || "REFUNDED".equals(order.getOrderStatus())
-                || "CANCELLED".equals(order.getOrderStatus())) {
+                || "DELIVERED".equals(order.getFulfillmentStatus())) {
             return false;
         }
+        Long deliveredCount = voucherCodeMapper.selectCount(new LambdaQueryWrapper<VoucherCodeEntity>()
+                .eq(VoucherCodeEntity::getOrderId, order.getId())
+                .eq(VoucherCodeEntity::getStatus, "DELIVERED"));
+        if (deliveredCount != null && deliveredCount > 0) return false;
         VoucherCodeEntity voucher = voucherCodeMapper.selectNextAvailableForUpdateSkipLocked(poolId);
-        if (voucher == null) {
-            return false;
-        }
+        if (voucher == null) return false;
         Instant now = Instant.now();
         int updated = voucherCodeMapper.markDelivered(voucher.getId(), order.getId(), now);
         if (updated != 1) {
@@ -514,20 +529,46 @@ public class AdminInventoryService {
                 new LambdaQueryWrapper<ShopOrderEntity>()
                         .eq(ShopOrderEntity::getSpecId, pool.getSpecId())
                         .eq(ShopOrderEntity::getPaymentStatus, "PAID")
+                        .eq(ShopOrderEntity::getOrderStatus, "PAID")
                         .eq(ShopOrderEntity::getFulfillmentType, "VOUCHER")
                         .eq(ShopOrderEntity::getFulfillmentStatus, "OUT_OF_STOCK")
                         .orderByAsc(ShopOrderEntity::getPaidAt)
-                        .orderByAsc(ShopOrderEntity::getId)
-                        .last("LIMIT 50"));
+                        .orderByAsc(ShopOrderEntity::getId));
         int fulfilled = 0;
         for (ShopOrderEntity o : waitingOrders) {
-            if (fulfillSingleWaitingOrder(o.getId(), pool.getId(), adminId, "auto restock wakeup")) {
-                fulfilled++;
-            } else {
-                break;
-            }
+            FulfillmentAttempt result = singleOrderTx.execute(status -> attemptFulfillSingle(o.getId(), pool.getId(), adminId));
+            if (result == FulfillmentAttempt.DELIVERED) fulfilled++;
+            else if (result == FulfillmentAttempt.NO_STOCK) break;
         }
         return fulfilled;
+    }
+
+    private enum FulfillmentAttempt { DELIVERED, ALREADY_HANDLED, NO_STOCK }
+
+    private FulfillmentAttempt attemptFulfillSingle(Long orderId, Long poolId, Long operatorId) {
+        ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(orderId);
+        if (order == null || !"PAID".equals(order.getOrderStatus())
+                || !"PAID".equals(order.getPaymentStatus())
+                || !"VOUCHER".equals(order.getFulfillmentType())
+                || "DELIVERED".equals(order.getFulfillmentStatus())) {
+            return FulfillmentAttempt.ALREADY_HANDLED;
+        }
+        Long deliveredCount = voucherCodeMapper.selectCount(new LambdaQueryWrapper<VoucherCodeEntity>()
+                .eq(VoucherCodeEntity::getOrderId, order.getId())
+                .eq(VoucherCodeEntity::getStatus, "DELIVERED"));
+        if (deliveredCount != null && deliveredCount > 0) return FulfillmentAttempt.ALREADY_HANDLED;
+        return fulfillSingleWaitingOrder(orderId, poolId, operatorId, "auto restock wakeup")
+                ? FulfillmentAttempt.DELIVERED : FulfillmentAttempt.NO_STOCK;
+    }
+
+    private int countWaitingOrders(Long specId) {
+        Long count = shopOrderMapper.selectCount(new LambdaQueryWrapper<ShopOrderEntity>()
+                .eq(ShopOrderEntity::getSpecId, specId)
+                .eq(ShopOrderEntity::getPaymentStatus, "PAID")
+                .eq(ShopOrderEntity::getOrderStatus, "PAID")
+                .eq(ShopOrderEntity::getFulfillmentType, "VOUCHER")
+                .eq(ShopOrderEntity::getFulfillmentStatus, "OUT_OF_STOCK"));
+        return count == null ? 0 : count.intValue();
     }
 
     private VoucherPoolVO toPoolVO(VoucherPoolEntity pool) {

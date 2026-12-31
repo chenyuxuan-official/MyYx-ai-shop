@@ -44,6 +44,10 @@ public class SpecFulfillmentMethodEntity {
     public Integer getTotalLimit() { return totalLimit; }
     public void setTotalLimit(Integer value) { this.totalLimit = value; }
 
+    private Integer allowBackorder;
+    public Integer getAllowBackorder() { return allowBackorder; }
+    public void setAllowBackorder(Integer value) { this.allowBackorder = value; }
+
     public String fieldsFor(FulfillmentMethodEntity method) {
         return fieldsOverride == null ? method.getRequiredFieldsJson() : fieldsOverride;
     }

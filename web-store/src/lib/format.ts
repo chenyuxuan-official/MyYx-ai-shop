@@ -128,6 +128,8 @@ export function getStockMeta(
       return { label: '现货充足', tone: 'ok' };
     case 'LOW_STOCK':
       return { label: '少量余货', tone: 'warn' };
+    case 'BACKORDER':
+      return { label: '缺货可订 / 补货后发', tone: 'warn' };
     case 'OUT_OF_STOCK':
       return { label: '暂时缺货', tone: 'danger' };
     default:

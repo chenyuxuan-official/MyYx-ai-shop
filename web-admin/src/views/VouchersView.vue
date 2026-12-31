@@ -236,6 +236,7 @@ const importPool = ref<VoucherPoolVO | null>(null);
 const importForm = reactive({
   batchNo: '',
   codesText: '',
+  autoFulfill: true,
 });
 const importResult = ref<VoucherImportResultVO | null>(null);
 
@@ -250,6 +251,7 @@ function openImportDialog(pool: VoucherPoolVO): void {
   importPool.value = pool;
   importForm.batchNo = `BATCH-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`;
   importForm.codesText = '';
+  importForm.autoFulfill = true;
   importResult.value = null;
   importDialogVisible.value = true;
 }
@@ -287,6 +289,7 @@ async function submitImport(): Promise<void> {
     importResult.value = await importVoucherCodes(importPool.value.id, {
       batchNo: importForm.batchNo.trim() || undefined,
       codesText: importForm.codesText,
+      autoFulfill: importForm.autoFulfill,
     });
     ElMessage.success('批量导入完成');
     await Promise.all([loadPoolsAndSpecs(), loadCodes()]);
@@ -295,6 +298,16 @@ async function submitImport(): Promise<void> {
   } finally {
     importing.value = false;
   }
+}
+
+function goToWaitingOrders(): void {
+  importDialogVisible.value = false;
+  navigateTo('/orders', {
+    query: {
+      needsAttention: 'true',
+      attentionReason: 'OUT_OF_STOCK',
+    },
+  });
 }
 
 // 审计显密 & 作废
@@ -680,11 +693,20 @@ onMounted(() => {
             placeholder="每行粘贴一条卡密，系统将自动去重忽略重复卡密"
           />
         </el-form-item>
+
+        <el-form-item style="margin-bottom: 4px">
+          <el-checkbox v-model="importForm.autoFulfill">
+            导入后自动按付款顺序补发待补货订单
+          </el-checkbox>
+          <div class="muted-text" style="width: 100%; font-size: 12px; line-height: 1.45">
+            勾选后将按付款先后顺序自动发卡并触发交付邮件；取消勾选则仅入库，可稍后在订单详情手动重试补发。
+          </div>
+        </el-form-item>
       </el-form>
 
       <el-alert
         v-if="importResult"
-        type="success"
+        :type="(importResult.remainingWaitingOrders ?? 0) > 0 ? 'warning' : 'success'"
         show-icon
         :closable="false"
         style="margin-top: 12px"
@@ -694,8 +716,20 @@ onMounted(() => {
           <div>
             成功入库：<strong>{{ importResult.successCount ?? 0 }}</strong> 条 ·
             重复忽略：<strong>{{ importResult.duplicateCount ?? 0 }}</strong> 条 ·
-            格式失败：<strong>{{ importResult.failedLines?.length ?? 0 }}</strong> 条 ·
-            自动补发缺货订单：<strong>{{ importResult.autoFulfilledOrders ?? 0 }}</strong> 单
+            格式失败：<strong>{{ importResult.failedLines?.length ?? 0 }}</strong> 条
+          </div>
+          <div style="margin-top: 4px">
+            自动补发待补货订单：<strong>{{ importResult.autoFulfilledOrders ?? 0 }}</strong> 单 ·
+            剩余待补发：<strong>{{ importResult.remainingWaitingOrders ?? 0 }}</strong> 单
+          </div>
+          <div
+            v-if="(importResult.remainingWaitingOrders ?? 0) > 0"
+            class="remaining-waiting-tip"
+          >
+            <span>仍有 {{ importResult.remainingWaitingOrders }} 单待补发，请继续导入卡密补货或前往待处理订单查看。</span>
+            <el-button size="small" type="warning" link @click="goToWaitingOrders">
+              前往待处理订单 →
+            </el-button>
           </div>
           <div v-if="(importResult.failedLines?.length ?? 0) > 0" style="color: #dc2626; margin-top: 4px">
             失败行号：{{ importResult.failedLines?.join(', ') }}
@@ -718,6 +752,15 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+.remaining-waiting-tip {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 :deep(.is-selected-pool-row td) {

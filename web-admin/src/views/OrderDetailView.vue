@@ -330,7 +330,12 @@ async function submitRefundConfirm(): Promise<void> {
             手动确认到账
           </el-button>
           <el-button
-            v-if="order?.paymentStatus === 'PAID' && order?.fulfillmentStatus !== 'DELIVERED'"
+            v-if="
+              order?.orderStatus === 'PAID' &&
+              order?.paymentStatus === 'PAID' &&
+              order?.fulfillmentType === 'VOUCHER' &&
+              order?.fulfillmentStatus !== 'DELIVERED'
+            "
             size="small"
             type="primary"
             plain

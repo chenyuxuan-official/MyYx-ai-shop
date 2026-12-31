@@ -37,6 +37,7 @@ public record SpecOptionsVO(
             boolean available,
             String stockStatus,
             Integer manualRemaining,
+            boolean allowBackorder,
             List<RequiredFieldVO> requiredFields) {}
 
     public record PaymentOptionVO(

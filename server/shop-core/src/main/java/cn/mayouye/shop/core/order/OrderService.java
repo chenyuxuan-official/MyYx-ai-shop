@@ -413,7 +413,8 @@ public class OrderService {
                     .eq(VoucherPoolEntity::getSpecId, specId)
                     .eq(VoucherPoolEntity::getStatus, "ACTIVE")
                     .last("LIMIT 1"));
-            if (pool == null || voucherCodeMapper.countAvailableByPoolId(pool.getId()) <= 0) {
+            if (pool == null || (!Integer.valueOf(1).equals(sfm.getAllowBackorder())
+                    && voucherCodeMapper.countAvailableByPoolId(pool.getId()) <= 0)) {
                 throw new BusinessException(ErrorCode.OUT_OF_STOCK);
             }
         } else if ("MANUAL".equals(fm.getType())) {
@@ -494,6 +495,21 @@ public class OrderService {
                     }
                     Integer remaining = specFulfillmentMethodMapper.remaining(locked);
                     if (remaining != null && remaining <= 0) throw new BusinessException(ErrorCode.OUT_OF_STOCK);
+                } else if ("VOUCHER".equals(fm.getType())) {
+                    var locked = specFulfillmentMethodMapper.selectOne(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                            .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
+                            .eq(SpecFulfillmentMethodEntity::getMethodId, fulfillmentMethodId).last("FOR UPDATE"));
+                    if (locked == null || !Integer.valueOf(1).equals(locked.getIsActive())
+                            || !java.util.Objects.equals(locked.fieldsFor(fm), sfm.fieldsFor(fm))
+                            || !java.util.Objects.equals(locked.getPriceDeltaOverride(), sfm.getPriceDeltaOverride())) {
+                        throw new BusinessException(ErrorCode.METHOD_UNAVAILABLE);
+                    }
+                    VoucherPoolEntity lockedPool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
+                            .eq(VoucherPoolEntity::getSpecId, specId).eq(VoucherPoolEntity::getStatus, "ACTIVE").last("LIMIT 1"));
+                    if (lockedPool == null || (!Integer.valueOf(1).equals(locked.getAllowBackorder())
+                            && voucherCodeMapper.countAvailableByPoolId(lockedPool.getId()) <= 0)) {
+                        throw new BusinessException(ErrorCode.OUT_OF_STOCK);
+                    }
                 }
                 ShopOrderEntity order = new ShopOrderEntity();
                 order.setOrderNo(orderNo);

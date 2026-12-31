@@ -3184,6 +3184,9 @@
           "sortOrder" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "allowBackorder" : {
+            "type" : "boolean"
           }
         }
       },
@@ -3402,6 +3405,9 @@
           "sortOrder" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "allowBackorder" : {
+            "type" : "boolean"
           }
         }
       },
@@ -3450,6 +3456,9 @@
           "sortOrder" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "allowBackorder" : {
+            "type" : "boolean"
           }
         }
       },
@@ -4345,6 +4354,9 @@
           "codesText" : {
             "type" : "string",
             "minLength" : 1
+          },
+          "autoFulfill" : {
+            "type" : "boolean"
           }
         }
       },
@@ -4392,6 +4404,10 @@
             }
           },
           "autoFulfilledOrders" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "remainingWaitingOrders" : {
             "type" : "integer",
             "format" : "int32"
           }
@@ -5229,6 +5245,9 @@
           "manualRemaining" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "allowBackorder" : {
+            "type" : "boolean"
           },
           "requiredFields" : {
             "type" : "array",
