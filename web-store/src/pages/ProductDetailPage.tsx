@@ -147,14 +147,16 @@ export function ProductDetailPage({ specId }: ProductDetailPageProps) {
         <Link to="/" className="store-v5-back-link">
           ← 返回商品列表
         </Link>
-        {specOptions.brandName ? (
-          <>
-            <span aria-hidden="true">/</span>
-            <span>{specOptions.brandName}</span>
-          </>
-        ) : null}
-        <span aria-hidden="true">/</span>
-        <strong className="store-v5-crumb-current">{specOptions.specName ?? '商品详情'}</strong>
+        <span className="store-v5-crumb-trail">
+          {specOptions.brandName ? (
+            <>
+              <span className="store-v5-crumb-sep" aria-hidden="true">/</span>
+              <span>{specOptions.brandName}</span>
+            </>
+          ) : null}
+          <span className="store-v5-crumb-sep" aria-hidden="true">/</span>
+          <strong className="store-v5-crumb-current">{specOptions.specName ?? '商品详情'}</strong>
+        </span>
       </nav>
 
       {/* V5 单栏居中效率卡片 */}

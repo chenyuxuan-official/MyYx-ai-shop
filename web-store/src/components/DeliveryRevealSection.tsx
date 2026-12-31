@@ -124,19 +124,44 @@ export function DeliveryRevealSection({ detail, onRevealed }: DeliveryRevealSect
             <div className="store-delivery-list">
               {deliveryItems.map((item, idx) => {
                 const itemKey = `${idx}-${item.label}`;
+                const isCopied = copiedKey === itemKey;
+                const isPrimaryCard = !isManual && deliveryItems.length === 1;
                 return (
-                  <div key={itemKey} className="store-delivery-item">
-                    <div>
+                  <div
+                    key={itemKey}
+                    className={`store-delivery-item${isPrimaryCard ? ' store-delivery-item--featured' : ''}`}
+                  >
+                    <div className="store-delivery-content">
                       <span className="store-delivery-key">{item.label}</span>
-                      <span className="store-delivery-val">{item.value}</span>
+                      <div className="store-delivery-code-box">
+                        <span className="store-delivery-val">{item.value}</span>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      className="store-btn store-btn--soft store-btn--sm"
-                      onClick={() => void handleCopy(itemKey, item.value)}
-                    >
-                      {copiedKey === itemKey ? '已复制 ✓' : '一键复制'}
-                    </button>
+                    <div className="store-delivery-actions">
+                      <button
+                        type="button"
+                        className={`store-btn store-delivery-copy-btn ${
+                          isCopied ? 'store-btn--copied' : 'store-btn--accent'
+                        }`}
+                        onClick={() => void handleCopy(itemKey, item.value)}
+                      >
+                        {isCopied
+                          ? '已复制 ✓'
+                          : isPrimaryCard
+                            ? '一键复制卡密'
+                            : '一键复制'}
+                      </button>
+                      {isPrimaryCard && safeRedeemUrl ? (
+                        <a
+                          href={safeRedeemUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="store-btn store-btn--ghost store-delivery-redeem-btn"
+                        >
+                          {guide?.redeemBtnText || '兑换指引'} →
+                        </a>
+                      ) : null}
+                    </div>
                   </div>
                 );
               })}

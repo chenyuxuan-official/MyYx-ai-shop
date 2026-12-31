@@ -116,11 +116,16 @@ export function CheckoutPanel({
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({});
   const [mustReadChecked, setMustReadChecked] = useState<boolean>(false);
   const [mustReadHighlight, setMustReadHighlight] = useState<boolean>(false);
+  const [mustReadExpanded, setMustReadExpanded] = useState<boolean>(false);
+  const [invalidFieldKey, setInvalidFieldKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [tooManyUnpaid, setTooManyUnpaid] = useState<boolean>(false);
 
   const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const codeInputRef = useRef<HTMLInputElement | null>(null);
+  const dynamicFieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const mustReadBoxRef = useRef<HTMLDivElement | null>(null);
   const normalizedEmailRef = useRef<string>('');
 
@@ -136,10 +141,27 @@ export function CheckoutPanel({
     setVisibleSecrets({});
     setMustReadChecked(false);
     setMustReadHighlight(false);
+    setMustReadExpanded(false);
+    setInvalidFieldKey(null);
     setErrorMsg(null);
     setTooManyUnpaid(false);
     idempotencyKeyRef.current = generateIdempotencyKey();
   }, [spec?.id, selectedFulfillment?.methodId]);
+
+  const focusInvalidElement = (fieldKey: string, el: HTMLElement | null) => {
+    setInvalidFieldKey(fieldKey);
+    if (!el) {
+      return;
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+    }
+  };
 
   const refreshIdempotencyKey = () => {
     idempotencyKeyRef.current = generateIdempotencyKey();
@@ -160,6 +182,9 @@ export function CheckoutPanel({
     setCustomerFields((prev) => ({ ...prev, [key]: value }));
     refreshIdempotencyKey();
     setErrorMsg(null);
+    if (invalidFieldKey === `cf:${key}`) {
+      setInvalidFieldKey(null);
+    }
   };
 
   const toggleSecret = (key: string) => {
@@ -192,6 +217,9 @@ export function CheckoutPanel({
     refreshIdempotencyKey();
     setErrorMsg(null);
     setCodeError(null);
+    if (invalidFieldKey === 'email') {
+      setInvalidFieldKey(null);
+    }
     if (nextNormalized !== prevNormalized) {
       setEmailVerifyCode('');
       setCodeNotice(null);
@@ -210,6 +238,7 @@ export function CheckoutPanel({
     const normalized = normalizeEmail(email);
     if (!EMAIL_PATTERN.test(normalized)) {
       setCodeError('请输入正确的收货邮箱地址后再获取验证码');
+      focusInvalidElement('email', emailInputRef.current);
       return;
     }
 
@@ -271,16 +300,20 @@ export function CheckoutPanel({
     setErrorMsg(null);
     setCodeError(null);
     setTooManyUnpaid(false);
+    setInvalidFieldKey(null);
+    setMustReadHighlight(false);
 
     const normalizedEmail = normalizeEmail(email);
     if (!EMAIL_PATTERN.test(normalizedEmail)) {
       setErrorMsg('请输入正确的收货邮箱地址，用于接收订单号与卡密备份');
+      focusInvalidElement('email', emailInputRef.current);
       return;
     }
 
     const cleanedVerifyCode = emailVerifyCode.trim();
     if (!VERIFY_CODE_PATTERN.test(cleanedVerifyCode)) {
       setErrorMsg('请输入邮箱中收到的 6 位数字验证码');
+      focusInvalidElement('code', codeInputRef.current);
       return;
     }
 
@@ -292,12 +325,14 @@ export function CheckoutPanel({
       const val = (customerFields[key] ?? '').trim();
       if (field.required && val.length === 0) {
         setErrorMsg(`请填写「${field.label ?? '必填项'}」`);
+        focusInvalidElement(`cf:${key}`, dynamicFieldRefs.current[key] ?? null);
         return;
       }
     }
 
     if (options?.mustReadAck && !mustReadChecked) {
       setMustReadHighlight(true);
+      setInvalidFieldKey('mustRead');
       setErrorMsg('请先阅读并勾选同意购买须知');
       mustReadBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
@@ -407,7 +442,7 @@ export function CheckoutPanel({
         </div>
       ) : null}
 
-      <form onSubmit={handleSubmit} noValidate>
+      <form id="store-checkout-form" onSubmit={handleSubmit} noValidate>
         {/* Payment Method Selector */}
         {paymentMethods.length > 0 ? (
           <div className="store-field">
@@ -440,28 +475,64 @@ export function CheckoutPanel({
           </div>
         ) : null}
 
-        {/* Single Receiver Email + 60s Cooldown Send Code (v0.3.2) */}
+        {/* Single Receiver Email (standalone full-width row) */}
         <div className="store-field">
           <label htmlFor="buyer-email" className="store-label">
             <span>
               收货邮箱<span className="store-required-star">*</span>
             </span>
+            <span className="store-label-note">免注册 · 同步发卡密</span>
           </label>
-          <div className="store-inline-row">
+          <input
+            ref={emailInputRef}
+            id="buyer-email"
+            type="email"
+            autoComplete="email"
+            className={`store-input${invalidFieldKey === 'email' ? ' is-invalid' : ''}`}
+            placeholder="例如：name@example.com"
+            value={email}
+            onChange={(e) => handleEmailChange(e.target.value)}
+            aria-invalid={invalidFieldKey === 'email'}
+            required
+          />
+          <p className="store-field-hint store-field-hint--desktop">
+            免注册直买：付款后自动发货，并将订单号与发货内容同步备份至该邮箱。
+          </p>
+        </div>
+
+        {/* 6-digit Email Verification Code + Send Code Button in the same row (v0.3.2) */}
+        <div className="store-field">
+          <label htmlFor="buyer-email-code" className="store-label">
+            <span>
+              6 位邮箱验证码<span className="store-required-star">*</span>
+            </span>
+            <span className="store-label-note">60s 冷却 · 10分钟有效</span>
+          </label>
+          <div className="store-code-row">
             <input
-              id="buyer-email"
-              type="email"
-              autoComplete="email"
-              className="store-input"
-              placeholder="例如：name@example.com"
-              value={email}
-              onChange={(e) => handleEmailChange(e.target.value)}
+              ref={codeInputRef}
+              id="buyer-email-code"
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              autoComplete="one-time-code"
+              className={`store-input store-input--code${invalidFieldKey === 'code' ? ' is-invalid' : ''}`}
+              placeholder="6 位数字验证码"
+              value={emailVerifyCode}
+              onChange={(e) => {
+                setEmailVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                refreshIdempotencyKey();
+                setErrorMsg(null);
+                if (invalidFieldKey === 'code') {
+                  setInvalidFieldKey(null);
+                }
+              }}
+              aria-invalid={invalidFieldKey === 'code'}
               required
             />
             <button
               type="button"
-              className="store-btn store-btn--soft"
-              style={{ whiteSpace: 'nowrap' }}
+              className="store-btn store-btn--soft store-code-send-btn"
               disabled={sendingCode || sendCooldown > 0}
               onClick={() => void handleSendEmailCode()}
             >
@@ -472,35 +543,7 @@ export function CheckoutPanel({
                   : '获取验证码'}
             </button>
           </div>
-          <p className="store-field-hint">
-            免注册直买：付款后自动发货，并将订单号与发货内容同步备份至该邮箱。
-          </p>
-        </div>
-
-        {/* 6-digit Email Verification Code (v0.3.2) */}
-        <div className="store-field">
-          <label htmlFor="buyer-email-code" className="store-label">
-            <span>
-              6 位邮箱验证码<span className="store-required-star">*</span>
-            </span>
-          </label>
-          <input
-            id="buyer-email-code"
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
-            autoComplete="one-time-code"
-            className="store-input"
-            placeholder="请输入 6 位数字验证码"
-            value={emailVerifyCode}
-            onChange={(e) => {
-              setEmailVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-              refreshIdempotencyKey();
-              setErrorMsg(null);
-            }}
-            required
-          />
-          <p className="store-field-hint">
+          <p className="store-field-hint store-field-hint--desktop">
             验证码 10 分钟内有效，同一邮箱每分钟限发 1 次。
           </p>
         </div>
@@ -537,13 +580,19 @@ export function CheckoutPanel({
                   </label>
                   <div className="store-input-wrap">
                     <input
+                      ref={(node) => {
+                        dynamicFieldRefs.current[key] = node;
+                      }}
                       id={`cf-${key}`}
                       type={isSecret && !isVisible ? 'password' : 'text'}
                       autoComplete="off"
-                      className={`store-input ${isSecret ? 'store-input--with-toggle' : ''}`}
+                      className={`store-input ${isSecret ? 'store-input--with-toggle' : ''}${
+                        invalidFieldKey === `cf:${key}` ? ' is-invalid' : ''
+                      }`}
                       placeholder={field.placeholder ?? `请输入${field.label ?? ''}`}
                       value={customerFields[key] ?? ''}
                       onChange={(e) => handleFieldChange(key, e.target.value)}
+                      aria-invalid={invalidFieldKey === `cf:${key}`}
                       required={Boolean(field.required)}
                     />
                     {isSecret ? (
@@ -567,14 +616,31 @@ export function CheckoutPanel({
           </div>
         ) : null}
 
-        {/* Purchase Notice / Must-Read Ack */}
+        {/* Purchase Notice / Must-Read Ack (collapsible on mobile, always expanded on desktop) */}
         {options?.mustRead || options?.mustReadAck ? (
           <div
             ref={mustReadBoxRef}
-            className={`store-mustread ${mustReadHighlight ? 'is-highlight' : ''}`}
+            className={`store-mustread${mustReadHighlight || invalidFieldKey === 'mustRead' ? ' is-highlight' : ''}${
+              mustReadExpanded ? ' is-expanded' : ''
+            }`}
           >
             {options.mustRead ? (
-              <p className="store-mustread-body">{options.mustRead}</p>
+              <>
+                <button
+                  type="button"
+                  className="store-mustread-toggle"
+                  aria-expanded={mustReadExpanded}
+                  onClick={() => setMustReadExpanded((prev) => !prev)}
+                >
+                  <span className="store-mustread-preview">
+                    购买须知：{options.mustRead.replace(/\s+/g, ' ').trim()}
+                  </span>
+                  <span className="store-mustread-toggle-text">
+                    {mustReadExpanded ? '收起 ▴' : '展开全文 ▾'}
+                  </span>
+                </button>
+                <p className="store-mustread-body">{options.mustRead}</p>
+              </>
             ) : null}
             {options.mustReadAck ? (
               <label className="store-checkbox-label">
@@ -585,6 +651,9 @@ export function CheckoutPanel({
                     setMustReadChecked(e.target.checked);
                     if (e.target.checked) {
                       setMustReadHighlight(false);
+                      if (invalidFieldKey === 'mustRead') {
+                        setInvalidFieldKey(null);
+                      }
                       setErrorMsg(null);
                     }
                   }}
@@ -610,7 +679,7 @@ export function CheckoutPanel({
 
         <button
           type="submit"
-          className="store-btn store-btn--dark store-btn--lg store-btn--full"
+          className="store-btn store-btn--dark store-btn--lg store-btn--full store-checkout-submit-desktop"
           disabled={optionsLoading || !isAvailable || submitting}
         >
           {submitting
@@ -622,6 +691,32 @@ export function CheckoutPanel({
                 : `立即支付 ${formatPrice(payableAmount, currency)}`}
         </button>
       </form>
+
+      {/* Mobile sticky warm-gold checkout bar */}
+      <div className="store-mobile-checkout-bar" role="region" aria-label="底部结算栏">
+        <div className="store-mobile-checkout-price">
+          <span className="store-mobile-checkout-label">
+            {selectedPayment?.name ? `${selectedPayment.name}实付` : '实付金额'}
+          </span>
+          <span className="store-mobile-checkout-val">
+            {formatPrice(payableAmount, currency)}
+          </span>
+        </div>
+        <button
+          type="submit"
+          form="store-checkout-form"
+          className="store-btn store-btn--accent store-mobile-checkout-cta"
+          disabled={optionsLoading || !isAvailable || submitting}
+        >
+          {submitting
+            ? '创建中...'
+            : optionsLoading
+              ? '加载中...'
+              : !isAvailable
+                ? '暂不可购'
+                : `立即支付 ${formatPrice(payableAmount, currency)}`}
+        </button>
+      </div>
     </section>
   );
 }

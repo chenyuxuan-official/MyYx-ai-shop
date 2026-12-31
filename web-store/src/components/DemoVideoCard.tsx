@@ -66,7 +66,8 @@ export function DemoVideoCard({
             rel="noopener noreferrer"
             className="store-v5-video-ext-btn"
           >
-            {linkLabel} ↗
+            <span className="store-label-desktop">{linkLabel} ↗</span>
+            <span className="store-label-mobile">观看视频</span>
           </a>
         </div>
       </div>
