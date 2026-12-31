@@ -15,8 +15,6 @@ interface StorefrontPageProps {
   brandIdParam?: string;
 }
 
-type FulfillmentFilter = 'ALL' | 'VOUCHER' | 'MANUAL';
-
 interface CatalogRow {
   brand: ProductBrandVO;
   spec: ProductSpecSummaryVO;
@@ -42,7 +40,6 @@ export function StorefrontPage({ siteConfig, brandIdParam }: StorefrontPageProps
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [brands, setBrands] = useState<ProductBrandVO[]>([]);
   const [searchKeyword, setSearchKeyword] = useState<string>('');
-  const [fulfillmentFilter, setFulfillmentFilter] = useState<FulfillmentFilter>('ALL');
 
   const [loadingCatalog, setLoadingCatalog] = useState<boolean>(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -146,11 +143,6 @@ export function StorefrontPage({ siteConfig, brandIdParam }: StorefrontPageProps
           return false;
         }
       }
-      if (fulfillmentFilter !== 'ALL') {
-        if (!row.fulfillmentTypes.includes(fulfillmentFilter)) {
-          return false;
-        }
-      }
       if (kw.length > 0) {
         const haystack = [
           row.displayName,
@@ -166,7 +158,7 @@ export function StorefrontPage({ siteConfig, brandIdParam }: StorefrontPageProps
       }
       return true;
     });
-  }, [allRows, brandIdParam, selectedCategoryId, fulfillmentFilter, searchKeyword]);
+  }, [allRows, brandIdParam, selectedCategoryId, searchKeyword]);
 
   const upcomingBrands = useMemo(() => {
     const existingNames = new Set(
@@ -440,33 +432,6 @@ export function StorefrontPage({ siteConfig, brandIdParam }: StorefrontPageProps
               aria-label="搜索商品"
             />
           </div>
-
-          <div className="store-v5-filter-chips" role="group" aria-label="发货方式筛选">
-            <button
-              type="button"
-              className={`store-v5-chip ${fulfillmentFilter === 'ALL' ? 'is-active' : ''}`}
-              onClick={() => setFulfillmentFilter('ALL')}
-            >
-              <span className="store-label-desktop">全部方式</span>
-              <span className="store-label-mobile">全部</span>
-            </button>
-            <button
-              type="button"
-              className={`store-v5-chip ${fulfillmentFilter === 'VOUCHER' ? 'is-active' : ''}`}
-              onClick={() => setFulfillmentFilter('VOUCHER')}
-            >
-              <span className="store-label-desktop">自动发卡</span>
-              <span className="store-label-mobile">发卡</span>
-            </button>
-            <button
-              type="button"
-              className={`store-v5-chip ${fulfillmentFilter === 'MANUAL' ? 'is-active' : ''}`}
-              onClick={() => setFulfillmentFilter('MANUAL')}
-            >
-              <span className="store-label-desktop">人工代充</span>
-              <span className="store-label-mobile">代充</span>
-            </button>
-          </div>
         </div>
 
         {filteredRows.length === 0 ? (
@@ -479,7 +444,6 @@ export function StorefrontPage({ siteConfig, brandIdParam }: StorefrontPageProps
               className="store-btn store-btn--ghost store-btn--sm"
               onClick={() => {
                 setSelectedCategoryId('ALL');
-                setFulfillmentFilter('ALL');
                 setSearchKeyword('');
               }}
             >

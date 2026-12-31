@@ -1496,13 +1496,11 @@ textarea {
 .store-v5-filter-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .store-v5-search-wrap {
   flex: 1;
-  min-width: 240px;
+  min-width: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -1531,35 +1529,6 @@ textarea {
 .store-v5-search-input:focus {
   border-color: var(--store-accent);
   box-shadow: 0 0 0 3px var(--store-accent-soft);
-}
-
-.store-v5-filter-chips {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.store-v5-chip {
-  background: var(--store-bg-surface);
-  border: 1px solid var(--store-border-strong);
-  color: var(--store-text-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 8px 14px;
-  border-radius: var(--store-radius-btn);
-  cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-
-.store-v5-chip:hover {
-  background: var(--store-bg-subtle);
-}
-
-.store-v5-chip.is-active {
-  background: var(--store-cta-bg);
-  color: var(--store-cta-fg);
-  border-color: var(--store-cta-bg);
 }
 
 .store-v5-table {
@@ -2117,7 +2086,7 @@ textarea {
     text-overflow: ellipsis;
   }
 
-  /* 2. Plan B Compact Shelf Dock (Category Pills + Upcoming + Inline Search & Segmented Filter) */
+  /* 2. Plan B Compact Shelf Dock (Category Pills + Upcoming + Full-Width Search) */
   .store-v5-shell {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -2215,8 +2184,6 @@ textarea {
     padding: 4px 12px 9px;
     background: var(--store-bg-surface);
     border-bottom: 1px solid var(--store-border-default);
-    flex-wrap: nowrap;
-    gap: 6px;
   }
 
   .store-v5-search-wrap {
@@ -2225,45 +2192,18 @@ textarea {
   }
 
   .store-v5-search-icon {
-    left: 9px;
+    left: 10px;
     font-size: 13px;
   }
 
   .store-v5-search-input {
     min-width: 0;
     height: 36px;
-    padding: 0 10px 0 30px;
+    padding: 0 12px 0 32px;
     font-size: 16px;
     border-radius: 9px;
     background: var(--store-bg-canvas);
     border-width: 1px;
-  }
-
-  .store-v5-filter-chips {
-    flex-shrink: 0;
-    flex-wrap: nowrap;
-    gap: 2px;
-    background: var(--store-bg-subtle);
-    border: 1px solid var(--store-border-default);
-    border-radius: 9px;
-    padding: 2px;
-  }
-
-  .store-v5-chip {
-    border: none;
-    background: transparent;
-    padding: 5px 8px;
-    border-radius: 7px;
-    font-size: 11.5px;
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--store-text-secondary);
-  }
-
-  .store-v5-chip.is-active {
-    background: var(--store-bg-surface);
-    color: var(--store-text-primary);
-    box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
   }
 
   /* Plan B Independent Rounded Shelf Cards */
