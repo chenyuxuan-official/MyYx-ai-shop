@@ -92,16 +92,22 @@ public class AdminAuthController {
         return ApiResult.ok(adminAuthService.me(principal.adminId()), TraceIdFilter.currentTraceId());
     }
 
+    @Operation(summary = "查询 TOTP 状态")
     @GetMapping("/totp/status")
     public ApiResult<AdminAuthService.TotpStatus> totpStatus(HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.totpStatus(p.adminId()), TraceIdFilter.currentTraceId()); }
+    @Operation(summary = "生成待确认 TOTP 密钥")
     @PostMapping("/totp/setup")
     public ApiResult<AdminAuthService.TotpSetup> totpSetup(@Valid @RequestBody TotpSetupBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.setup(p.adminId(), body.currentPassword(), false, null, AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    @Operation(summary = "重绑 TOTP")
     @PostMapping("/totp/reset")
     public ApiResult<AdminAuthService.TotpSetup> totpReset(@Valid @RequestBody TotpResetBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.setup(p.adminId(), body.currentPassword(), true, body.currentCode(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    @Operation(summary = "确认启用 TOTP")
     @PostMapping("/totp/enable")
-    public ApiResult<AdminAuthService.TotpEnableResult> totpEnable(@Valid @RequestBody TotpCodeBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.enable(p.adminId(), body.code(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    public ApiResult<AdminAuthService.TotpEnableResult> totpEnable(@Valid @RequestBody TotpCodeBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.enable(p.adminId(), p.sessionId(), body.code(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
+    @Operation(summary = "关闭 TOTP")
     @PostMapping("/totp/disable")
     public ApiResult<Void> totpDisable(@Valid @RequestBody TotpDisableBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); adminAuthService.disable(p.adminId(), body.currentPassword(), body.code(), AdminAuthInterceptor.resolveClientIp(request)); return ApiResult.ok(TraceIdFilter.currentTraceId()); }
+    @Operation(summary = "重置 TOTP 恢复码")
     @PostMapping("/totp/recovery-codes/reset")
     public ApiResult<List<String>> resetRecoveryCodes(@Valid @RequestBody TotpResetBody body, HttpServletRequest request) { var p=AdminAuthInterceptor.currentPrincipal(request); return ApiResult.ok(adminAuthService.resetRecoveryCodes(p.adminId(), body.currentPassword(), body.currentCode(), AdminAuthInterceptor.resolveClientIp(request)), TraceIdFilter.currentTraceId()); }
 

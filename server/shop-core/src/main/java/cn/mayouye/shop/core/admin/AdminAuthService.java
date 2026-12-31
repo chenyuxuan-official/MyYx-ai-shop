@@ -183,7 +183,7 @@ public class AdminAuthService {
             throw new BusinessException(ErrorCode.ADMIN_SESSION_INVALID);
         }
 
-        AdminUserEntity user = adminUserMapper.selectById(session.getAdminId());
+        AdminUserEntity user = adminUserMapper.selectByIdForUpdate(session.getAdminId());
         if (user == null || !"ACTIVE".equals(user.getStatus())) {
             throw new BusinessException(ErrorCode.ADMIN_SESSION_INVALID);
         }
@@ -208,8 +208,6 @@ public class AdminAuthService {
         }
 
         redisGuardService.deleteKey("admin:totp:fail:" + user.getId());
-        redisGuardService.deleteKey(lockKey);
-
         if (step >= 0) {
             Long last = user.getTotpLastUsedStep();
             if (last != null && step <= last) {
@@ -220,7 +218,10 @@ public class AdminAuthService {
             }
             user.setTotpLastUsedStep(step);
             redisGuardService.setValue("admin:totp:used:" + user.getId() + ":" + step, "1", Duration.ofSeconds(120));
+        } else if (recovery) {
+            auditService.record(user.getId(), "ADMIN_TOTP_RECOVERY_CODE_USED", "ADMIN_SESSION", String.valueOf(session.getId()), Map.of(), ip);
         }
+        redisGuardService.deleteKey(lockKey);
 
         session.setTotpVerified(1);
         session.setLastSeenAt(now);
@@ -279,7 +280,7 @@ public class AdminAuthService {
     }
 
     public TotpStatus totpStatus(Long adminId) {
-        AdminUserEntity user = requireUser(adminId);
+        AdminUserEntity user = adminUserMapper.selectByIdForUpdate(adminId);
         int remaining = recoveryCodeMapper.selectCount(new LambdaQueryWrapper<AdminTotpRecoveryCodeEntity>()
                 .eq(AdminTotpRecoveryCodeEntity::getAdminId, adminId).isNull(AdminTotpRecoveryCodeEntity::getUsedAt)).intValue();
         return new TotpStatus(user.getTotpEnabled() != null && user.getTotpEnabled() == 1,
@@ -288,10 +289,11 @@ public class AdminAuthService {
 
     @Transactional
     public TotpSetup setup(Long adminId, String currentPassword, boolean resetting, String currentCode, String ip) {
-        AdminUserEntity user = requireUser(adminId);
+        AdminUserEntity user = adminUserMapper.selectByIdForUpdate(adminId);
         checkPassword(user, currentPassword, ip);
         if (resetting) {
             if (user.getTotpEnabled() == null || user.getTotpEnabled() != 1 || !verifyTotpOrRecovery(user, currentCode)) {
+                recordTotpFailure(user, ip);
                 throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "当前 TOTP 或恢复码无效");
             }
         } else if (user.getTotpEnabled() != null && user.getTotpEnabled() == 1) {
@@ -307,12 +309,12 @@ public class AdminAuthService {
     }
 
     @Transactional
-    public TotpEnableResult enable(Long adminId, String code, String ip) {
-        AdminUserEntity user = requireUser(adminId);
+    public TotpEnableResult enable(Long adminId, Long currentSessionId, String code, String ip) {
+        AdminUserEntity user = adminUserMapper.selectByIdForUpdate(adminId);
         String encrypted = redisGuardService.getValue(setupKey(adminId));
         String secret = encrypted == null ? null : decryptTotpSecret(encrypted);
         long step = matchingTotpStep(secret, code, Instant.now());
-        if (step < 0) throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "TOTP 验证码无效");
+        if (step < 0) { recordTotpFailure(user, ip); throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "TOTP 验证码无效"); }
         Instant now = Instant.now();
         user.setTotpSecretCiphertext(Base64.getEncoder().encodeToString(aesGcmCryptoService.encrypt(secret)));
         user.setTotpKeyVersion((int) aesGcmCryptoService.keyVersion()); user.setTotpEnabled(1); user.setTotpBoundAt(now); user.setTotpLastUsedStep(step); user.setUpdatedAt(now);
@@ -320,24 +322,32 @@ public class AdminAuthService {
         recoveryCodeMapper.delete(new LambdaQueryWrapper<AdminTotpRecoveryCodeEntity>().eq(AdminTotpRecoveryCodeEntity::getAdminId, adminId));
         List<String> codes = issueRecoveryCodes(adminId, now);
         redisGuardService.deleteKey(setupKey(adminId));
-        int revoked = logoutAll(adminId, ip);
+        int revoked = adminSessionMapper.update(null, new LambdaUpdateWrapper<AdminSessionEntity>()
+                .eq(AdminSessionEntity::getAdminId, adminId).ne(AdminSessionEntity::getId, currentSessionId)
+                .isNull(AdminSessionEntity::getRevokedAt).set(AdminSessionEntity::getRevokedAt, now));
         auditService.record(adminId, "ADMIN_TOTP_ENABLED", "ADMIN_USER", String.valueOf(adminId), Map.of("revokedOtherSessions", Math.max(0, revoked - 1)), ip);
         return new TotpEnableResult(toProfile(user), codes, Math.max(0, revoked - 1));
     }
 
     @Transactional
     public void disable(Long adminId, String password, String code, String ip) {
-        AdminUserEntity user = requireUser(adminId); checkPassword(user, password, ip);
-        if (!verifyTotpOrRecovery(user, code)) throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "当前 TOTP 或恢复码无效");
-        user.setTotpEnabled(0); user.setTotpSecretCiphertext(null); user.setTotpBoundAt(null); user.setTotpLastUsedStep(null); user.setUpdatedAt(Instant.now()); adminUserMapper.updateById(user);
+        AdminUserEntity user = adminUserMapper.selectByIdForUpdate(adminId); if (user == null) throw new BusinessException(ErrorCode.ADMIN_SESSION_INVALID); checkPassword(user, password, ip);
+        if (user.getTotpEnabled() == null || user.getTotpEnabled() != 1) throw new BusinessException(ErrorCode.INVALID_PARAM, "TOTP 未启用");
+        if (!verifyTotpOrRecovery(user, code)) { recordTotpFailure(user, ip); throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "当前 TOTP 或恢复码无效"); }
+        Instant now = Instant.now();
+        adminUserMapper.update(null, new LambdaUpdateWrapper<AdminUserEntity>().eq(AdminUserEntity::getId, adminId)
+                .set(AdminUserEntity::getTotpEnabled, 0).set(AdminUserEntity::getTotpSecretCiphertext, null)
+                .set(AdminUserEntity::getTotpBoundAt, null).set(AdminUserEntity::getTotpLastUsedStep, null).set(AdminUserEntity::getUpdatedAt, now));
         recoveryCodeMapper.delete(new LambdaQueryWrapper<AdminTotpRecoveryCodeEntity>().eq(AdminTotpRecoveryCodeEntity::getAdminId, adminId));
+        redisGuardService.deleteKey(setupKey(adminId));
         auditService.record(adminId, "ADMIN_TOTP_DISABLED", "ADMIN_USER", String.valueOf(adminId), Map.of(), ip);
     }
 
     @Transactional
     public List<String> resetRecoveryCodes(Long adminId, String password, String code, String ip) {
-        AdminUserEntity user = requireUser(adminId); checkPassword(user, password, ip);
-        if (!verifyTotpOnly(user, code)) throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "TOTP 验证码无效");
+        AdminUserEntity user = adminUserMapper.selectByIdForUpdate(adminId); if (user == null) throw new BusinessException(ErrorCode.ADMIN_SESSION_INVALID); checkPassword(user, password, ip);
+        if (user.getTotpEnabled() == null || user.getTotpEnabled() != 1) throw new BusinessException(ErrorCode.INVALID_PARAM, "TOTP 未启用");
+        if (!verifyTotpOnly(user, code)) { recordTotpFailure(user, ip); throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "TOTP 验证码无效"); }
         recoveryCodeMapper.delete(new LambdaQueryWrapper<AdminTotpRecoveryCodeEntity>().eq(AdminTotpRecoveryCodeEntity::getAdminId, adminId));
         List<String> codes = issueRecoveryCodes(adminId, Instant.now());
         auditService.record(adminId, "ADMIN_TOTP_RECOVERY_RESET", "ADMIN_USER", String.valueOf(adminId), Map.of("count", 8), ip); return codes;
@@ -526,6 +536,12 @@ public class AdminAuthService {
         }
         redisGuardService.deleteKey("admin:totp:password:fail:" + user.getId());
     }
+    private void recordTotpFailure(AdminUserEntity user, String ip) {
+        long n = redisGuardService.incrementWithTtl("admin:totp:fail:" + user.getId(), LOGIN_LOCK_DURATION);
+        auditService.record(user.getId(), "ADMIN_TOTP_VERIFY_FAILED", "ADMIN_USER", String.valueOf(user.getId()), Map.of(), ip);
+        if (n >= MAX_LOGIN_FAILURES) redisGuardService.setValue("admin:totp:lock:" + user.getId(), "1", LOGIN_LOCK_DURATION);
+        if (n >= MAX_LOGIN_FAILURES) throw new BusinessException(ErrorCode.ADMIN_LOGIN_LOCKED);
+    }
     private String setupKey(Long id) { return "admin:totp:setup:" + id; }
     private String generateBase32Secret() {
         byte[] bytes = new byte[20]; secureRandom.nextBytes(bytes); StringBuilder b = new StringBuilder(32); int buffer=0,bits=0;
@@ -541,14 +557,14 @@ public class AdminAuthService {
     private boolean verifyTotpOnly(AdminUserEntity u, String code) { return matchingTotpStep(decryptTotpSecret(u.getTotpSecretCiphertext()), code, Instant.now()) >= 0; }
     private boolean verifyTotpOrRecovery(AdminUserEntity u, String code) { return verifyTotpOnly(u, code) || consumeRecoveryCode(u.getId(), code, Instant.now()); }
     private boolean consumeRecoveryCode(Long adminId, String code, Instant now) {
-        if (code == null) return false; String normalized=code.replace("-", "").trim().toUpperCase(Locale.ROOT); if(!normalized.matches("[A-Z0-9]{8}")) return false;
+        if (code == null) return false; String normalized=code.replaceAll("[\\s-]+", "").trim().toUpperCase(Locale.ROOT); if(!normalized.matches("[A-Z0-9]{8}")) return false;
         String hash=hmacBlindIndexService.hashNormalizedCode(normalized); AdminTotpRecoveryCodeEntity e=recoveryCodeMapper.selectOne(new LambdaQueryWrapper<AdminTotpRecoveryCodeEntity>().eq(AdminTotpRecoveryCodeEntity::getAdminId,adminId).eq(AdminTotpRecoveryCodeEntity::getCodeHash,hash).isNull(AdminTotpRecoveryCodeEntity::getUsedAt).last("LIMIT 1"));
         return e != null && recoveryCodeMapper.consume(e.getId(), adminId, now) == 1;
     }
     private List<String> issueRecoveryCodes(Long adminId, Instant now) {
         List<String> result=new ArrayList<>(); for(int i=0;i<8;i++){ String raw=randomRecoveryCode(); AdminTotpRecoveryCodeEntity e=new AdminTotpRecoveryCodeEntity(); e.setAdminId(adminId); e.setCodeHash(hmacBlindIndexService.hashNormalizedCode(raw.replace("-", ""))); e.setCreatedAt(now); recoveryCodeMapper.insert(e); result.add(raw); } return result;
     }
-    private String randomRecoveryCode() { byte[] b=new byte[5]; secureRandom.nextBytes(b); String s=Base64.getUrlEncoder().withoutPadding().encodeToString(b).replace("-","A").replace("_","B").toUpperCase(Locale.ROOT); return s.substring(0,4)+"-"+s.substring(4,8); }
+    private String randomRecoveryCode() { String alphabet="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; StringBuilder s=new StringBuilder(8); for(int i=0;i<8;i++) s.append(alphabet.charAt(secureRandom.nextInt(alphabet.length()))); return s.substring(0,4)+"-"+s.substring(4); }
 
     private static byte[] decodeBase32(String input) {
         String clean = input.replaceAll("[\\s=-]", "").toUpperCase(Locale.ROOT);

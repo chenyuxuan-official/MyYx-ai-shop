@@ -1833,12 +1833,6 @@
         }
       }
     },
-    "/api/admin/auth/totp/status" : { "get" : { "tags" : [ "Admin Auth" ], "summary" : "查询管理员 TOTP 状态", "operationId" : "totpStatus", "responses" : { "200" : { "description" : "OK" } } } },
-    "/api/admin/auth/totp/setup" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "生成 TOTP 待绑定密钥", "operationId" : "totpSetup", "responses" : { "200" : { "description" : "OK" } } } },
-    "/api/admin/auth/totp/reset" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "重绑 TOTP", "operationId" : "totpReset", "responses" : { "200" : { "description" : "OK" } } } },
-    "/api/admin/auth/totp/enable" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "确认启用 TOTP 并签发恢复码", "operationId" : "totpEnable", "responses" : { "200" : { "description" : "OK" } } } },
-    "/api/admin/auth/totp/disable" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "关闭 TOTP", "operationId" : "totpDisable", "responses" : { "200" : { "description" : "OK" } } } },
-    "/api/admin/auth/totp/recovery-codes/reset" : { "post" : { "tags" : [ "Admin Auth" ], "summary" : "重置 TOTP 恢复码", "operationId" : "resetRecoveryCodes", "responses" : { "200" : { "description" : "OK" } } } },
     "/api/admin/auth/totp/verify" : {
       "post" : {
         "tags" : [ "Admin Auth" ],
@@ -1861,6 +1855,151 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultAdminProfileVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/setup" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "生成待确认 TOTP 密钥",
+        "operationId" : "totpSetup",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TotpSetupBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultTotpSetup"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/reset" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "重绑 TOTP",
+        "operationId" : "totpReset",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TotpResetBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultTotpSetup"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/recovery-codes/reset" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "重置 TOTP 恢复码",
+        "operationId" : "resetRecoveryCodes",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TotpResetBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListString"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/enable" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "确认启用 TOTP",
+        "operationId" : "totpEnable",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TotpCodeBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultTotpEnableResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/disable" : {
+      "post" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "关闭 TOTP",
+        "operationId" : "totpDisable",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TotpDisableBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
                 }
               }
             }
@@ -2818,6 +2957,25 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultDashboardSummaryVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/auth/totp/status" : {
+      "get" : {
+        "tags" : [ "Admin Auth" ],
+        "summary" : "查询 TOTP 状态",
+        "operationId" : "totpStatus",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultTotpStatus"
                 }
               }
             }
@@ -4784,6 +4942,161 @@
           "timestamp" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "TotpSetupBody" : {
+        "type" : "object",
+        "properties" : {
+          "currentPassword" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ApiResultTotpSetup" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TotpSetup"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "TotpSetup" : {
+        "type" : "object",
+        "properties" : {
+          "secret" : {
+            "type" : "string"
+          },
+          "otpauthUri" : {
+            "type" : "string"
+          },
+          "issuer" : {
+            "type" : "string"
+          },
+          "accountName" : {
+            "type" : "string"
+          },
+          "expiresInSeconds" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "resetting" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "TotpResetBody" : {
+        "type" : "object",
+        "properties" : {
+          "currentPassword" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "currentCode" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ApiResultListString" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "TotpCodeBody" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ApiResultTotpEnableResult" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TotpEnableResult"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "TotpEnableResult" : {
+        "type" : "object",
+        "properties" : {
+          "admin" : {
+            "$ref" : "#/components/schemas/AdminProfileVO"
+          },
+          "recoveryCodes" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "revokedOtherSessions" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "TotpDisableBody" : {
+        "type" : "object",
+        "properties" : {
+          "currentPassword" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
           }
         }
       },
@@ -6780,6 +7093,47 @@
           "timestamp" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultTotpStatus" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/TotpStatus"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "TotpStatus" : {
+        "type" : "object",
+        "properties" : {
+          "enabled" : {
+            "type" : "boolean"
+          },
+          "boundAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "remainingRecoveryCodes" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pendingSetupActive" : {
+            "type" : "boolean"
           }
         }
       },
