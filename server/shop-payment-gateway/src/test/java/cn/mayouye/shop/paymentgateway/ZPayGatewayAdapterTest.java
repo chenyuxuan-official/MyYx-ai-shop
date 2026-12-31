@@ -3,6 +3,7 @@ package cn.mayouye.shop.paymentgateway;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.sun.net.httpserver.HttpServer;
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -534,6 +535,147 @@ class ZPayGatewayAdapterTest {
         assertFalse(mock.query(paymentNo).paid());
         mock.markPaid(paymentNo, "MOCK_TRADE_1", new BigDecimal("19.90"));
         assertTrue(mock.query(paymentNo).paid());
+    }
+
+    @Test
+    void parseZPayJsonObjectUnwrapsDoubleEncodedObjectAndRejectsEmpty() {
+        JsonNode node = ZPayGatewayAdapter.parseZPayJsonObject("\"{\\\"code\\\":1,\\\"payurl\\\":\\\"https://pay.example/1\\\"}\"");
+        assertEquals("1", node.path("code").asText());
+        assertEquals("https://pay.example/1", node.path("payurl").asText());
+        assertThrows(PaymentGatewayException.class, () -> ZPayGatewayAdapter.parseZPayJsonObject("  "));
+    }
+
+    @Test
+    void httpCallsAvoidApplicationJsonAcceptAndUnwrapDoubleEncodedResponses() throws Exception {
+        String secretKey = "DOUBLE_JSON_SECRET_123";
+        ZPayConfig cfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "MAPI", true);
+        String paymentNo = "202612310800001234567890";
+
+        // 1. mapi.php returns double-encoded JSON string
+        AtomicReference<String> mapiAccept = new AtomicReference<>();
+        String doubleMapi = "\"{\\\"code\\\":1,\\\"msg\\\":\\\"success\\\",\\\"trade_no\\\":\\\"ZP_DBL_1\\\",\\\"payurl\\\":\\\"https://qr.alipay.com/dbl01\\\",\\\"qrcode\\\":\\\"https://qr.alipay.com/dbl01\\\"}\"";
+        server = startServerWithAccept("/mapi.php", 200, doubleMapi, mapiAccept);
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                cfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentCreateResult created = adapter.createPayment(new PaymentRequest(
+                paymentNo,
+                new BigDecimal("0.01"),
+                "测试商品001",
+                "ALIPAY",
+                "https://shop.example.com/api/callbacks/zpay",
+                "https://shop.example.com/api/callbacks/zpay/return",
+                "203.0.113.10",
+                "ORD_DBL_01"));
+        assertNotEquals("application/json", mapiAccept.get());
+        assertEquals("https://qr.alipay.com/dbl01", created.actionUrl());
+        assertEquals("ZP_DBL_1", created.formFields().get("trade_no"));
+        server.stop(0);
+
+        // 2. api.php?act=order returns double-encoded JSON string
+        AtomicReference<String> queryAccept = new AtomicReference<>();
+        String doubleQuery = "\"{\\\"code\\\":1,\\\"msg\\\":\\\"ok\\\",\\\"trade_no\\\":\\\"ZP_DBL_1\\\",\\\"out_trade_no\\\":\\\"202612310800001234567890\\\",\\\"pid\\\":\\\"20220715225121\\\",\\\"money\\\":\\\"0.01\\\",\\\"status\\\":1,\\\"endtime\\\":\\\"2026-12-31 18:00:00\\\"}\"";
+        server = startServerWithAccept("/api.php", 200, doubleQuery, queryAccept);
+        adapter = new ZPayGatewayAdapter(
+                cfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentQuery queried = adapter.query(paymentNo);
+        assertNotEquals("application/json", queryAccept.get());
+        assertTrue(queried.querySucceeded());
+        assertTrue(queried.paid());
+        assertEquals("ZP_DBL_1", queried.channelTradeNo());
+        server.stop(0);
+
+        // 3. api.php?act=refund returns double-encoded JSON string
+        AtomicReference<String> refundAccept = new AtomicReference<>();
+        String doubleRefund = "\"{\\\"code\\\":1,\\\"msg\\\":\\\"已退款\\\"}\"";
+        server = startServerWithAccept("/api.php", 200, doubleRefund, refundAccept);
+        adapter = new ZPayGatewayAdapter(
+                cfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        RefundResult refunded = adapter.refund(paymentNo, new BigDecimal("0.01"), new BigDecimal("0.01"));
+        assertNotEquals("application/json", refundAccept.get());
+        assertEquals("SUCCEEDED", refunded.status());
+    }
+
+    @Test
+    void mapiNullMsgAndEmptyBodyThrowPaymentGatewayExceptionWithoutLeakingKey() throws Exception {
+        String secretKey = "RAW_SECRET_NO_PREFIX_999";
+        ZPayConfig cfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "MAPI", false);
+        PaymentRequest req = new PaymentRequest(
+                ZPayGatewayAdapter.generatePaymentNo(),
+                new BigDecimal("0.01"),
+                "测试单",
+                "ALIPAY",
+                "https://shop.example.com/api/callbacks/zpay",
+                "https://shop.example.com/api/callbacks/zpay/return",
+                "127.0.0.1",
+                null);
+
+        for (String body : new String[] {
+            "{\"code\":0,\"msg\":null}",
+            "{\"code\":0}",
+            "",
+            "{\"code\":\"error\",\"msg\":\"raw secret " + secretKey + " sign=abc123def\"}"
+        }) {
+            if (server != null) {
+                server.stop(0);
+            }
+            server = startServerWithAccept("/mapi.php", 200, body, new AtomicReference<>());
+            ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                    cfg,
+                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    Duration.ofSeconds(2));
+            PaymentGatewayException ex = assertThrows(PaymentGatewayException.class, () -> adapter.createPayment(req));
+            assertFalse(ex.getMessage().contains(secretKey), "Must redact raw secret key in exception message");
+            assertFalse(ex.getMessage().contains("abc123def"), "Must redact sign= value in exception message");
+        }
+    }
+
+    @Test
+    void queryReturnsFailedStateInsteadOfThrowingOnEmptyOrMalformedBody() throws Exception {
+        ZPayConfig cfg = new ZPayConfig("https://zpayz.cn", "20220715225121", "query-secret-999", "", "MAPI", false);
+        String paymentNo = "202612310800001234567891";
+
+        for (String body : new String[] {"", "<html>502 Bad Gateway</html>"}) {
+            if (server != null) {
+                server.stop(0);
+            }
+            server = startServerWithAccept("/api.php", 200, body, new AtomicReference<>());
+            ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                    cfg,
+                    HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                    "http://127.0.0.1:" + server.getAddress().getPort(),
+                    Duration.ofSeconds(2));
+            PaymentQuery result = assertDoesNotThrow(() -> adapter.query(paymentNo));
+            assertFalse(result.querySucceeded());
+            assertFalse(result.paid());
+            assertFalse(result.orderNotFound());
+        }
+    }
+
+    private static HttpServer startServerWithAccept(
+            String path, int statusCode, String responseBody, AtomicReference<String> capturedAccept)
+            throws IOException {
+        HttpServer httpServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        httpServer.createContext(path, exchange -> {
+            capturedAccept.set(exchange.getRequestHeaders().getFirst("Accept"));
+            exchange.getRequestBody().readAllBytes();
+            byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(statusCode, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        httpServer.start();
+        return httpServer;
     }
 
     private static HttpServer startServer(

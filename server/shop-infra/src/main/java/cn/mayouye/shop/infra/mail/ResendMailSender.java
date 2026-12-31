@@ -120,7 +120,9 @@ public class ResendMailSender implements MailSender {
                     maskedTo,
                     status,
                     safeErr);
-            return new MailSendResult(false, "", safeErr, status == 429 || status >= 500);
+            boolean invalidRecipient = status == 422
+                    || (status == 400 && response.body() != null && response.body().contains("validation_error"));
+            return new MailSendResult(false, "", safeErr, !invalidRecipient && (status == 429 || status >= 500), invalidRecipient);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             log.warn(

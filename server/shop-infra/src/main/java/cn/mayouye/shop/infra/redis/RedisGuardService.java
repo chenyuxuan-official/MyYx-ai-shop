@@ -42,24 +42,31 @@ public class RedisGuardService {
 
     /**
      * Lua 原子校验并一次性消费下单验证码，同时支持同一 Idempotency-Key 的瞬时并发重放（如双击提交）：
-     * - 返回 1：首次命中并原子删除验证码，且将 (emailHash, code) 短暂绑定到当前 idempotencyKey（30s）；
-     * - 返回 2：验证码已被同一 idempotencyKey 的并发请求消费，放行至数据库幂等回查；
+     * - 返回剩余 TTL 秒数（>0）：首次命中并原子删除验证码；
+     * - 返回 -2：验证码已被同一 idempotencyKey 的并发请求消费；
      * - 返回 0：不匹配、已过期或已被其他 idempotencyKey 消费。
      */
     private static final DefaultRedisScript<Long> CONSUME_CHECKOUT_CODE_SCRIPT = new DefaultRedisScript<>(
             "local val = redis.call('GET', KEYS[1]); "
                     + "if val and val == ARGV[1] then "
+                    + "  local ttl = redis.call('TTL', KEYS[1]); "
                     + "  redis.call('DEL', KEYS[1]); "
                     + "  if ARGV[2] and ARGV[2] ~= '' then "
                     + "    redis.call('SET', KEYS[2], ARGV[2], 'EX', 30); "
                     + "  end; "
-                    + "  return 1; "
+                    + "  if ttl < 1 then ttl = 1 end; "
+                    + "  return ttl; "
                     + "end; "
                     + "if ARGV[2] and ARGV[2] ~= '' then "
                     + "  local owner = redis.call('GET', KEYS[2]); "
-                    + "  if owner and owner == ARGV[2] then return 2 end; "
+                    + "  if owner and owner == ARGV[2] then return -2 end; "
                     + "end; "
                     + "return 0;",
+            Long.class);
+
+    private static final DefaultRedisScript<Long> RESTORE_CHECKOUT_CODE_SCRIPT = new DefaultRedisScript<>(
+            "if ARGV[3] ~= '' and redis.call('GET', KEYS[2]) == ARGV[3] then redis.call('DEL', KEYS[2]); end; "
+                    + "if redis.call('EXISTS', KEYS[1]) == 0 then redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', tonumber(ARGV[2])); return 1; end; return 0;",
             Long.class);
 
     private record LocalEntry(String value, Instant expiresAt) {
@@ -144,25 +151,62 @@ public class RedisGuardService {
         return consumeCheckoutCodeIfMatches(emailHash, candidateCode, "");
     }
 
-    public boolean consumeCheckoutCodeIfMatches(
-            String emailHash, String candidateCode, String idempotencyKey) {
-        if (candidateCode == null || candidateCode.isBlank()) {
-            return false;
-        }
+    public record CheckoutCodeConsumeResult(long remainingTtlSeconds) {
+        public boolean newlyConsumed() { return remainingTtlSeconds > 0; }
+        public boolean sameIdempotencyReplay() { return remainingTtlSeconds == -2; }
+        public boolean failed() { return remainingTtlSeconds == 0; }
+    }
+
+    public CheckoutCodeConsumeResult consumeCheckoutCode(String emailHash, String candidateCode, String idempotencyKey) {
+        if (candidateCode == null || candidateCode.isBlank()) return new CheckoutCodeConsumeResult(0);
         String trimmedCode = candidateCode.trim();
         String trimmedIdem = idempotencyKey == null ? "" : idempotencyKey.trim();
         String fullKey = "checkout:code:" + emailHash;
         String idemBindKey = "checkout:code:idem:" + emailHash + ":" + trimmedCode;
         if (isUsingRealRedis()) {
             try {
-                Long res = redisTemplate.execute(
-                        CONSUME_CHECKOUT_CODE_SCRIPT, List.of(fullKey, idemBindKey), trimmedCode, trimmedIdem);
-                return Long.valueOf(1L).equals(res) || Long.valueOf(2L).equals(res);
+                Long res = redisTemplate.execute(CONSUME_CHECKOUT_CODE_SCRIPT,
+                        List.of(fullKey, idemBindKey), trimmedCode, trimmedIdem);
+                return new CheckoutCodeConsumeResult(res == null ? 0 : res);
             } catch (RuntimeException ex) {
                 log.warn("Redis checkout atomic consume failed for key={}, fallback to local memory: {}", fullKey, ex.getMessage());
             }
         }
-        return localConsumeCheckoutIfMatches(fullKey, idemBindKey, trimmedCode, trimmedIdem);
+        return new CheckoutCodeConsumeResult(localConsumeCheckoutIfMatchesWithTtl(fullKey, idemBindKey, trimmedCode, trimmedIdem));
+    }
+
+    public boolean consumeCheckoutCodeIfMatches(
+            String emailHash, String candidateCode, String idempotencyKey) {
+        CheckoutCodeConsumeResult result = consumeCheckoutCode(emailHash, candidateCode, idempotencyKey);
+        return result.newlyConsumed() || result.sameIdempotencyReplay();
+    }
+
+    public boolean restoreCheckoutCodeIfAbsent(String emailHash, String code, long ttlSeconds, String idempotencyKey) {
+        if (ttlSeconds <= 0 || code == null || code.isBlank()) return false;
+        String codeKey = "checkout:code:" + emailHash;
+        String bindKey = "checkout:code:idem:" + emailHash + ":" + code.trim();
+        if (isUsingRealRedis()) {
+            try {
+                Long result = redisTemplate.execute(RESTORE_CHECKOUT_CODE_SCRIPT,
+                        List.of(codeKey, bindKey), code.trim(), String.valueOf(ttlSeconds), idempotencyKey == null ? "" : idempotencyKey.trim());
+                return Long.valueOf(1L).equals(result);
+            } catch (RuntimeException ex) {
+                log.warn("Redis checkout code restore failed for key={}, fallback to local memory: {}", codeKey, ex.getMessage());
+            }
+        }
+        synchronized (localFallback) {
+            Instant now = Instant.now();
+            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+                LocalEntry owner = localFallback.get(bindKey);
+                if (owner != null && idempotencyKey.trim().equals(owner.value())) {
+                    localFallback.remove(bindKey);
+                }
+            }
+            LocalEntry current = localFallback.get(codeKey);
+            if (current != null && !current.isExpired(now)) return false;
+            localFallback.put(codeKey, new LocalEntry(code.trim(), now.plusSeconds(ttlSeconds)));
+            return true;
+        }
     }
 
     public boolean isCheckoutLocked(String emailHash) {
@@ -179,6 +223,10 @@ public class RedisGuardService {
 
     public void clearCheckoutState(String emailHash) {
         deleteKey("checkout:code:" + emailHash);
+        clearCheckoutFailureState(emailHash);
+    }
+
+    public void clearCheckoutFailureState(String emailHash) {
         deleteKey("checkout:fail:" + emailHash);
         deleteKey("checkout:lock:" + emailHash);
     }
@@ -262,7 +310,7 @@ public class RedisGuardService {
     }
 
     public void clearRecoveryState(String emailHash, String codeKey) {
-        deleteKey("recovery:code:" + codeKey);
+        deleteRecoveryCode(codeKey);
         deleteKey("recovery:fail:" + emailHash);
         deleteKey("recovery:lock:" + emailHash);
     }
@@ -361,31 +409,23 @@ public class RedisGuardService {
         return millis <= 0 ? 0L : (long) Math.ceil(millis / 1000.0);
     }
 
-    private boolean localConsumeCheckoutIfMatches(
-            String codeKey, String idemBindKey, String candidate, String idempotencyKey) {
+    private long localConsumeCheckoutIfMatchesWithTtl(String codeKey, String idemBindKey, String candidate, String idempotencyKey) {
         Instant now = Instant.now();
         synchronized (localFallback) {
             LocalEntry existing = localFallback.get(codeKey);
             if (existing != null && !existing.isExpired(now) && candidate.equals(existing.value())) {
+                long ttl = Math.max(1L, (long) Math.ceil(Duration.between(now, existing.expiresAt()).toMillis() / 1000.0));
                 localFallback.remove(codeKey);
-                if (!idempotencyKey.isEmpty()) {
-                    localFallback.put(idemBindKey, new LocalEntry(idempotencyKey, now.plusSeconds(30)));
-                }
-                return true;
+                if (!idempotencyKey.isEmpty()) localFallback.put(idemBindKey, new LocalEntry(idempotencyKey, now.plusSeconds(30)));
+                return ttl;
             }
-            if (existing != null && existing.isExpired(now)) {
-                localFallback.remove(codeKey);
-            }
+            if (existing != null && existing.isExpired(now)) localFallback.remove(codeKey);
             if (!idempotencyKey.isEmpty()) {
                 LocalEntry owner = localFallback.get(idemBindKey);
-                if (owner != null && !owner.isExpired(now) && idempotencyKey.equals(owner.value())) {
-                    return true;
-                }
-                if (owner != null && owner.isExpired(now)) {
-                    localFallback.remove(idemBindKey);
-                }
+                if (owner != null && !owner.isExpired(now) && idempotencyKey.equals(owner.value())) return -2;
+                if (owner != null && owner.isExpired(now)) localFallback.remove(idemBindKey);
             }
-            return false;
+            return 0;
         }
     }
 

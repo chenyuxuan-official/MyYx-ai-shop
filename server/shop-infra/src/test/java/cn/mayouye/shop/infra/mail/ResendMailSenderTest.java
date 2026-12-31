@@ -185,6 +185,7 @@ class ResendMailSenderTest {
 
             assertFalse(result.success());
             assertFalse(result.retryable(), "HTTP " + status + " must be non-retryable");
+            assertTrue(result.invalidRecipient(), "HTTP " + status + " validation_error must mark invalid recipient");
             assertEquals("", result.providerMessageId());
             assertTrue(result.errorMessage().contains(String.valueOf(status)));
             assertTrue(result.errorMessage().contains("validation_error"));

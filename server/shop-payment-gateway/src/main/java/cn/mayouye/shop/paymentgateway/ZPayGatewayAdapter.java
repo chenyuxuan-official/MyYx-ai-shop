@@ -25,6 +25,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * ZPay 支付宝聚合支付适配器（严格遵循《ZPAY-INTEGRATION-SPEC.md》全部安全与协议红线）。
@@ -32,9 +34,12 @@ import java.util.regex.Pattern;
  */
 public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
 
+    private static final Logger log = LoggerFactory.getLogger(ZPayGatewayAdapter.class);
+
     private static final Pattern PAYMENT_NO_PATTERN = Pattern.compile("^\\d{24}$");
     private static final Pattern FORBIDDEN_SUBJECT_CHARS = Pattern.compile("[&=<>\"]|'");
     private static final Pattern KEY_QUERY_REDACT = Pattern.compile("(?i)(key=)[^&\\s\"']+");
+    private static final Pattern SIGN_QUERY_REDACT = Pattern.compile("(?i)(sign=)[^&\\s\"']+");
     private static final Pattern ORDER_NOT_FOUND_PATTERN =
             Pattern.compile("(?i).*?(不存在|not[ _-]?found|not[ _-]?exist).*");
     private static final DateTimeFormatter PAYMENT_NO_TS =
@@ -135,20 +140,21 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(endpointBaseUrl + "/mapi.php"))
                     .timeout(requestTimeout)
                     .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                    .header("Accept", "application/json")
+                    .header("Accept", "*/*")
                     .POST(HttpRequest.BodyPublishers.ofString(formBody, StandardCharsets.UTF_8))
                     .build();
             HttpResponse<String> response =
                     httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IllegalStateException("ZPay mapi.php HTTP " + response.statusCode());
+                throw gatewayFailure(request.paymentNo(), response.statusCode(), null,
+                        "ZPay mapi.php HTTP " + response.statusCode());
             }
             // P0 实测约束（T-27）：ZPay 4 个端点均返回 Content-Type: text/html; charset=utf-8，必须按 String 读取后手动 readTree 解析
-            JsonNode root = OBJECT_MAPPER.readTree(response.body());
+            JsonNode root = parseZPayJsonObject(response.body());
             String codeText = root.path("code").asText("");
             if (!"1".equals(codeText)) {
                 String msg = redact(root.path("msg").asText("ZPay mapi error"));
-                throw new IllegalStateException("ZPay mapi.php rejected: " + msg);
+                throw gatewayFailure(request.paymentNo(), response.statusCode(), root, msg);
             }
             String payUrl = firstNonBlank(
                     root.path("payurl").asText(""),
@@ -156,7 +162,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                     root.path("urlscheme").asText(""),
                     root.path("img").asText(""));
             if (payUrl.isBlank()) {
-                throw new IllegalStateException("ZPay mapi.php response missing payurl/qrcode");
+                throw gatewayFailure(request.paymentNo(), response.statusCode(), root, "response missing payurl/qrcode", true);
             }
             Map<String, String> meta = new LinkedHashMap<>();
             String tradeNo = root.path("trade_no").isNull() ? "" : root.path("trade_no").asText("");
@@ -179,11 +185,11 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                     Collections.unmodifiableMap(meta));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("ZPay mapi.php request interrupted", ex);
-        } catch (IllegalStateException ex) {
+            throw new PaymentGatewayException("ZPay mapi.php request interrupted", ex);
+        } catch (PaymentGatewayException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new IllegalStateException("ZPay mapi.php request failed: " + redact(ex.getMessage()), ex);
+            throw new PaymentGatewayException("ZPay mapi.php request failed: " + redact(ex.getMessage()), ex);
         }
     }
 
@@ -227,7 +233,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                     .timeout(requestTimeout)
-                    .header("Accept", "application/json")
+                    .header("Accept", "*/*")
                     .GET()
                     .build();
             HttpResponse<String> response =
@@ -245,6 +251,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             if (safeErr.isBlank()) {
                 safeErr = ex.getClass().getSimpleName();
             }
+            log.warn("ZPay query failed out_trade_no={} error={}", redactPaymentNo(paymentNo), safeErr);
             return new PaymentQuery(paymentNo, null, false, false, null, null, safeErr, false);
         }
     }
@@ -258,11 +265,14 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
      */
     public PaymentQuery parseQueryResponse(String expectedPaymentNo, String responseJson) {
         try {
-            JsonNode root = OBJECT_MAPPER.readTree(responseJson);
+            JsonNode root = parseZPayJsonObject(responseJson);
             String codeText = root.path("code").asText("");
             String msg = redact(root.path("msg").asText(""));
             if (!"1".equals(codeText)) {
                 boolean missing = ORDER_NOT_FOUND_PATTERN.matcher(msg).matches();
+                if (!missing) {
+                    gatewayFailure(expectedPaymentNo, 200, root, msg.isBlank() ? "ZPay query rejected" : msg);
+                }
                 return new PaymentQuery(expectedPaymentNo, null, false, false, null, null, msg, missing, false);
             }
 
@@ -314,7 +324,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             return new PaymentQuery(
                     outTradeNo, tradeNo, true, paid, paidAmount, paidAtUtc, msg, false, refunded);
         } catch (Exception e) {
-            throw new IllegalStateException(
+            throw new PaymentGatewayException(
                     "Failed to parse ZPay query response: " + redact(e.getMessage()), e);
         }
     }
@@ -353,7 +363,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(endpointBaseUrl + "/api.php?act=refund"))
                     .timeout(requestTimeout)
                     .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                    .header("Accept", "application/json")
+                    .header("Accept", "*/*")
                     .POST(HttpRequest.BodyPublishers.ofString(encodeForm(formParams), StandardCharsets.UTF_8))
                     .build();
             HttpResponse<String> response =
@@ -365,7 +375,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                         true,
                         "ZPay refund HTTP " + response.statusCode() + " (result unknown, manual check required)");
             }
-            JsonNode root = OBJECT_MAPPER.readTree(response.body());
+            JsonNode root = parseZPayJsonObject(response.body());
             String codeText = root.path("code").asText("");
             String msg = redact(root.path("msg").asText(""));
             if ("1".equals(codeText)) {
@@ -375,6 +385,9 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                         true,
                         msg.isBlank() ? "ZPay refund succeeded" : msg);
             }
+            log.warn("ZPay refund rejected out_trade_no={} httpStatus={} code={} msg={} nodeType={} fields={}",
+                    redactPaymentNo(paymentNo), response.statusCode(), codeText, msg,
+                    root == null ? "null" : root.getNodeType(), safeFieldNames(root));
             return new RefundResult(
                     "GATEWAY_ORIGINAL",
                     "FAILED",
@@ -395,6 +408,56 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                     true,
                     "ZPay refund outcome unknown (" + (safeErr.isBlank() ? ex.getClass().getSimpleName() : safeErr) + ")");
         }
+    }
+
+    /** 兼容 ZPay 在部分 Accept 头下返回的二次 JSON 编码字符串。 */
+    public static JsonNode parseZPayJsonObject(String body) {
+        if (body == null || body.isBlank()) {
+            throw new PaymentGatewayException("ZPay response body is empty");
+        }
+        try {
+            JsonNode node = OBJECT_MAPPER.readTree(body);
+            if (node == null || node.isNull()) {
+                throw new PaymentGatewayException("ZPay response body is null");
+            }
+            if (node.isTextual() && node.asText().trim().startsWith("{")) {
+                node = OBJECT_MAPPER.readTree(node.asText());
+            }
+            if (node == null || !node.isObject()) {
+                throw new PaymentGatewayException("ZPay response is not a JSON object");
+            }
+            return node;
+        } catch (PaymentGatewayException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new PaymentGatewayException("ZPay response JSON parse failed", ex);
+        }
+    }
+
+    private PaymentGatewayException gatewayFailure(String paymentNo, int status, JsonNode node, String fallback) {
+        return gatewayFailure(paymentNo, status, node, fallback, false);
+    }
+
+    private PaymentGatewayException gatewayFailure(
+            String paymentNo, int status, JsonNode node, String fallback, boolean preferFallback) {
+        String code = node == null ? "" : node.path("code").asText("");
+        String msg = (node == null || preferFallback) ? redact(fallback) : redact(node.path("msg").asText(fallback));
+        log.warn("ZPay failure out_trade_no={} httpStatus={} code={} msg={} nodeType={} fields={}",
+                redactPaymentNo(paymentNo), status, code, msg,
+                node == null ? "null" : node.getNodeType(), safeFieldNames(node));
+        return new PaymentGatewayException("ZPay gateway rejected: " + (msg.isBlank() ? "unknown error" : msg));
+    }
+
+    private static String safeFieldNames(JsonNode node) {
+        if (node == null || !node.isObject()) return "[]";
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        node.fieldNames().forEachRemaining(k -> { if (!k.equalsIgnoreCase("key") && !k.equalsIgnoreCase("sign")) keys.add(k); });
+        return keys.toString();
+    }
+
+    private static String redactPaymentNo(String value) {
+        if (value == null || value.length() <= 6) return "***";
+        return value.substring(0, 3) + "***" + value.substring(value.length() - 3);
     }
 
     /**
@@ -492,6 +555,7 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             return "";
         }
         String redacted = KEY_QUERY_REDACT.matcher(text).replaceAll("$1***");
+        redacted = SIGN_QUERY_REDACT.matcher(redacted).replaceAll("$1***");
         if (secretKey != null && secretKey.length() >= 4) {
             redacted = redacted.replace(secretKey, "***");
             String encoded = urlEncode(secretKey);

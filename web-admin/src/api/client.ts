@@ -92,7 +92,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const message = payload?.message ?? `请求失败（HTTP ${response.status}）`;
 
   if (!skipAuthRedirect) {
-    if (response.status === 401 || bizCode === 20003) {
+    if (bizCode === 20003 || (response.status === 401 && bizCode !== 20001)) {
       onUnauthorizedHandler?.();
     } else if (response.status === 403 && bizCode === 20002) {
       onTotpRequiredHandler?.();

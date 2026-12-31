@@ -77,13 +77,17 @@ class AdminTotp2faIntegrationTest {
                 .andExpect(jsonPath("$.data.enabled").value(false))
                 .andExpect(jsonPath("$.data.remainingRecoveryCodes").value(0));
 
-        // Wrong password rejected
+        // Wrong password rejected AND persisted as ADMIN_TOTP_PASSWORD_FAILED audit log (REQUIRES_NEW)
         mockMvc.perform(post("/api/admin/auth/totp/setup")
                         .cookie(new Cookie("admin_session", cookieA))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"currentPassword\":\"WrongPass!\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(20001));
+        assertTrue(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE action='ADMIN_TOTP_PASSWORD_FAILED' AND admin_id=?",
+                Integer.class, user.getId()) >= 1,
+                "Failed password verification audit log must survive outer transaction rollback");
 
         // Setup returns Base32 secret and otpauth URI
         MvcResult setup = mockMvc.perform(post("/api/admin/auth/totp/setup")
@@ -180,12 +184,36 @@ class AdminTotp2faIntegrationTest {
         mockMvc.perform(get("/api/admin/auth/me").cookie(new Cookie("admin_session", pendingCookie1)))
                 .andExpect(status().isOk());
 
-        // Replaying the exact same 6-digit TOTP code on a new login must be rejected
+        // Replaying the exact same 6-digit TOTP code on a new login must be rejected AND audited
         String pendingCookie2 = loginExpectingTotpRequired();
         mockMvc.perform(post("/api/admin/auth/totp/verify")
                         .cookie(new Cookie("admin_session", pendingCookie2))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + currentCode + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10004));
+        assertTrue(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_log WHERE action='ADMIN_TOTP_VERIFY_FAILED' AND admin_id=?",
+                Integer.class, user.getId()) >= 1,
+                "Failed TOTP verification audit log must persist via REQUIRES_NEW");
+
+        // Replaying the already-used login TOTP code on sensitive management endpoints (disable / reset / recovery-codes/reset) must also be blocked
+        mockMvc.perform(post("/api/admin/auth/totp/disable")
+                        .cookie(new Cookie("admin_session", pendingCookie1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"" + PASSWORD + "\",\"code\":\"" + currentCode + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10004));
+        mockMvc.perform(post("/api/admin/auth/totp/reset")
+                        .cookie(new Cookie("admin_session", pendingCookie1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"" + PASSWORD + "\",\"currentCode\":\"" + currentCode + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(10004));
+        mockMvc.perform(post("/api/admin/auth/totp/recovery-codes/reset")
+                        .cookie(new Cookie("admin_session", pendingCookie1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"" + PASSWORD + "\",\"currentCode\":\"" + currentCode + "\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(10004));
 

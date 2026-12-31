@@ -867,7 +867,7 @@ onBeforeUnmount(() => {
 
       <div v-if="rebindStep === 1">
         <p class="dialog-lead">
-          第 1 步（共 2 步）：先核验当前密码与现有验证器的 6 位动态码（或未使用的恢复码 `XXXX-XXXX`）。
+          第 1 步（共 2 步）：先核验当前密码与现有验证器的 6 位动态码（或未使用的恢复码 <code class="mono-text">XXXX-XXXX</code>）。
         </p>
         <el-form label-position="top" @submit.prevent="handleStartRebind">
           <el-form-item label="当前管理员密码" required>

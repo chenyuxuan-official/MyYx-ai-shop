@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 管理端操作审计日志服务（所有敏感读取与写操作统一留痕）。
@@ -35,6 +37,7 @@ public class AdminAuditService {
         this.auditLogMapper = auditLogMapper;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void record(
             Long adminId,
             String action,

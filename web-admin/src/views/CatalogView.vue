@@ -935,7 +935,7 @@ onMounted(() => {
 
           <el-table-column label="最终售价" width="120">
             <template #default="{ row }">
-              <strong class="price-text mono-text">¥{{ formatAmount(row.price) }}</strong>
+              <strong class="price-text mono-text">{{ formatAmount(row.price) }}</strong>
             </template>
           </el-table-column>
 

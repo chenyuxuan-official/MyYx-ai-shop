@@ -41,6 +41,7 @@ import cn.mayouye.shop.infra.redis.RedisGuardService;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
 import cn.mayouye.shop.paymentgateway.PaymentCreateResult;
 import cn.mayouye.shop.paymentgateway.PaymentGatewayAdapter;
+import cn.mayouye.shop.paymentgateway.PaymentGatewayException;
 import cn.mayouye.shop.paymentgateway.PaymentQuery;
 import cn.mayouye.shop.paymentgateway.PaymentRequest;
 import cn.mayouye.shop.paymentgateway.ZPayGatewayAdapter;
@@ -69,12 +70,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * M1-A 核心交易订单服务（真实 MyBatis-Plus + MySQL 8 事务 + Redis 限流/冷却/验证码 + AES-GCM 卡密）。
  */
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private static final DateTimeFormatter ORDER_DATE =
             DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC);
@@ -436,9 +441,9 @@ public class OrderService {
         if (redisGuardService.isCheckoutLocked(checkoutEmailHash)) {
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "验证码失败次数过多，已临时锁定");
         }
-        boolean consumed = redisGuardService.consumeCheckoutCodeIfMatches(
+        RedisGuardService.CheckoutCodeConsumeResult consumeResult = redisGuardService.consumeCheckoutCode(
                 checkoutEmailHash, emailVerifyCode, normalizedIdemKey);
-        if (!consumed) {
+        if (consumeResult.failed()) {
             long failures = redisGuardService.recordCheckoutFailure(
                     checkoutEmailHash, CHECKOUT_MAX_FAILURES, CHECKOUT_LOCK_DURATION);
             if (failures >= CHECKOUT_MAX_FAILURES) {
@@ -446,11 +451,22 @@ public class OrderService {
             }
             throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE);
         }
-        redisGuardService.clearCheckoutState(checkoutEmailHash);
+        redisGuardService.clearCheckoutFailureState(checkoutEmailHash);
 
         String orderNo = generateOrderNo();
         String paymentNo = ZPayGatewayAdapter.generatePaymentNo();
-        String payUrl = resolvePayUrl(pm, paymentNo, unitPrice, spec.getName(), normalizedIp, orderNo);
+        String payUrl;
+        try {
+            payUrl = resolvePayUrl(pm, paymentNo, unitPrice, spec.getName(), normalizedIp, orderNo);
+        } catch (PaymentGatewayException ex) {
+            restoreCheckoutAfterFailure(checkoutEmailHash, emailVerifyCode, normalizedIdemKey, consumeResult);
+            log.warn("Payment gateway unavailable while creating order, traceId={} orderNo={} paymentNo={}",
+                    TraceIdFilter.currentTraceId(), redactOrderNo(orderNo), redactPaymentNo(paymentNo));
+            throw new BusinessException(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE, "支付渠道暂不可用，请稍后重试");
+        } catch (RuntimeException ex) {
+            restoreCheckoutAfterFailure(checkoutEmailHash, emailVerifyCode, normalizedIdemKey, consumeResult);
+            throw ex;
+        }
         Instant now = Instant.now();
         Instant expiredAt = "MANUAL_QR".equals(pm.getChannelType())
                 ? now.plus(Duration.ofHours(24))
@@ -554,10 +570,33 @@ public class OrderService {
                 return toCreateResponse(order, paymentRecord, pm.getSubChannel());
             });
         } catch (DuplicateKeyException dup) {
-            return findMatchingExistingByIdempotencyKey(
+            Optional<CreateResponse> matched = findMatchingExistingByIdempotencyKey(
                             normalizedIdemKey, email, specId, fulfillmentMethodId, paymentMethodId, request.quantity())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT));
+                    ;
+            if (matched.isPresent()) return matched.get();
+            restoreCheckoutAfterFailure(checkoutEmailHash, emailVerifyCode, normalizedIdemKey, consumeResult);
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT);
+        } catch (RuntimeException ex) {
+            restoreCheckoutAfterFailure(checkoutEmailHash, emailVerifyCode, normalizedIdemKey, consumeResult);
+            throw ex;
         }
+    }
+
+    private void restoreCheckoutAfterFailure(String emailHash, String code, String idemKey,
+            RedisGuardService.CheckoutCodeConsumeResult consumeResult) {
+        if (consumeResult != null && consumeResult.newlyConsumed()) {
+            redisGuardService.restoreCheckoutCodeIfAbsent(emailHash, code, consumeResult.remainingTtlSeconds(), idemKey);
+        }
+    }
+
+    private static String redactOrderNo(String orderNo) {
+        if (orderNo == null || orderNo.length() <= 6) return "***";
+        return orderNo.substring(0, 3) + "***" + orderNo.substring(orderNo.length() - 3);
+    }
+
+    private static String redactPaymentNo(String paymentNo) {
+        if (paymentNo == null || paymentNo.length() <= 6) return "***";
+        return paymentNo.substring(0, 3) + "***" + paymentNo.substring(paymentNo.length() - 3);
     }
 
     private record ManualFieldsPrepared(
@@ -845,6 +884,11 @@ public class OrderService {
         MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
                 null, normalized, "ORDER_CHECKOUT_EMAIL_CODE", "【麻油夜宵AI小铺】下单验证码",
                 "您的下单验证码为：" + code + "，10 分钟内有效，请勿泄露给他人。"));
+        if (result != null && result.invalidRecipient()) {
+            redisGuardService.deleteKey("checkout:code:" + emailHash);
+            redisGuardService.clearCheckoutSendCooldown(emailHash);
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "邮箱地址无效或不受支持");
+        }
         if (result == null || !result.success()) {
             redisGuardService.deleteKey("checkout:code:" + emailHash);
             redisGuardService.clearCheckoutSendCooldown(emailHash);
@@ -885,12 +929,17 @@ public class OrderService {
         redisGuardService.storeRecoveryCode(codeKey, code, RECOVERY_CODE_TTL);
 
         // 统一发信（脱敏 Mock 发送器绝不记录明文验证码）；不泄露邮箱是否下过单
-        mailSender.send(new MailSender.MailMessage(
+        MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(
                 null,
                 normalized,
                 "ORDER_RECOVERY_CODE",
                 "【麻油夜宵AI小铺】订单找回验证码",
                 "您的订单找回验证码为：" + code + "，10 分钟内有效，请勿泄露给他人。"));
+        if (result != null && result.invalidRecipient()) {
+            redisGuardService.deleteRecoveryCode(codeKey);
+            redisGuardService.deleteKey("recovery:cd:" + emailHash);
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "邮箱地址无效或不受支持");
+        }
     }
 
     public List<Summary> verifyCode(String email, String code, String orderNo) {

@@ -12,7 +12,14 @@ import cn.mayouye.shop.common.BusinessException;
 import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.order.OrderService;
+import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import cn.mayouye.shop.infra.mail.MailSender;
+import cn.mayouye.shop.paymentgateway.PaymentCreateResult;
+import cn.mayouye.shop.paymentgateway.PaymentGatewayAdapter;
+import cn.mayouye.shop.paymentgateway.PaymentGatewayException;
+import cn.mayouye.shop.paymentgateway.PaymentQuery;
+import cn.mayouye.shop.paymentgateway.PaymentRequest;
+import cn.mayouye.shop.paymentgateway.RefundResult;
 import cn.mayouye.shop.infra.persistence.entity.CategoryEntity;
 import cn.mayouye.shop.infra.persistence.entity.FulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentMethodEntity;
@@ -73,6 +80,7 @@ class CheckoutEmailCodeIntegrationTest {
     @Autowired private SpecPaymentMethodMapper specPaymentMethodMapper;
     @Autowired private VoucherPoolMapper voucherPoolMapper;
     @Autowired private VoucherInventoryService voucherInventoryService;
+    @Autowired private PaymentGatewayRegistry paymentGatewayRegistry;
 
     private final String email = "checkout-code-test@example.com";
     private final String otherEmail = "other-checkout@example.com";
@@ -210,6 +218,7 @@ class CheckoutEmailCodeIntegrationTest {
     @AfterEach
     void tearDown() {
         ReflectionTestUtils.setField(orderService, "mailSender", originalMailSender);
+        paymentGatewayRegistry.register(paymentGatewayRegistry.mock());
         cleanAll();
     }
 
@@ -467,5 +476,164 @@ class CheckoutEmailCodeIntegrationTest {
         OrderService.CheckoutEmailCodeResponse retryRes = orderService.sendCheckoutEmailCode(email, ip);
         assertEquals(60, retryRes.cooldownSeconds());
         assertNotNull(redis.getCheckoutCode(hash));
+    }
+
+    @Test
+    void gatewayFailureMapsTo400PaymentChannelUnavailableAndPreservesCheckoutCodeForImmediateRetry() throws Exception {
+        orderService.sendCheckoutEmailCode(email, ip);
+        String hash = orderService.checkoutEmailHash(email);
+        String code = redis.getCheckoutCode(hash);
+        assertNotNull(code);
+
+        PaymentGatewayAdapter failingGateway = new PaymentGatewayAdapter() {
+            @Override
+            public String providerCode() {
+                return "MOCK";
+            }
+
+            @Override
+            public PaymentCreateResult createPayment(PaymentRequest request) {
+                throw new PaymentGatewayException("Simulated ZPay mapi failure");
+            }
+
+            @Override
+            public PaymentQuery query(String paymentNo) {
+                return new PaymentQuery(paymentNo, null, false, false, null, null, "ERR", false);
+            }
+
+            @Override
+            public RefundResult refund(String paymentNo, BigDecimal expectedPaidAmount, BigDecimal refundAmount) {
+                return new RefundResult("OFFLINE_RECORD", "PENDING_MANUAL", false, "ERR");
+            }
+        };
+
+        String firstIdemKey = "idem-gw-fail-" + UUID.randomUUID();
+        String payload = """
+                {
+                  "specId": "%d",
+                  "fulfillmentMethodId": "%d",
+                  "paymentMethodId": "%d",
+                  "quantity": 1,
+                  "email": "%s",
+                  "emailVerifyCode": "%s",
+                  "mustReadAck": true
+                }
+                """.formatted(specId, voucherMethodId, mockPaymentMethodId, email, code);
+
+        paymentGatewayRegistry.register(failingGateway);
+        try {
+            mockMvc.perform(post("/api/shop/orders")
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Idempotency-Key", firstIdemKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE.code()))
+                    .andExpect(jsonPath("$.message", containsString("支付渠道暂不可用")));
+        } finally {
+            paymentGatewayRegistry.register(paymentGatewayRegistry.mock());
+        }
+
+        // 网关失败后原验证码必须保留，顾客无需重等 60 秒
+        assertEquals(code, redis.getCheckoutCode(hash), "Gateway failure must not consume checkout OTP");
+
+        // 使用换新的 Idempotency-Key 与同一验证码立即重试必须建单成功
+        String retryIdemKey = "idem-gw-retry-new-" + UUID.randomUUID();
+        mockMvc.perform(post("/api/shop/orders")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Idempotency-Key", retryIdemKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.orderNo").isNotEmpty());
+
+        // 建单成功后同一验证码不可再被新幂等键复用
+        mockMvc.perform(post("/api/shop/orders")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Idempotency-Key", "idem-gw-replay-" + UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_VERIFY_CODE.code()));
+
+        // 验证同 Idempotency-Key 在网关失败后也可直接重试成功
+        redis.clearCheckoutAllForTest(hash, orderService.checkoutIpHash(ip));
+        orderService.sendCheckoutEmailCode(email, ip);
+        String code2 = redis.getCheckoutCode(hash);
+        String sameIdemKey = "idem-gw-same-" + UUID.randomUUID();
+        String payload2 = """
+                {
+                  "specId": "%d",
+                  "fulfillmentMethodId": "%d",
+                  "paymentMethodId": "%d",
+                  "quantity": 1,
+                  "email": "%s",
+                  "emailVerifyCode": "%s",
+                  "mustReadAck": true
+                }
+                """.formatted(specId, voucherMethodId, mockPaymentMethodId, email, code2);
+        paymentGatewayRegistry.register(failingGateway);
+        try {
+            mockMvc.perform(post("/api/shop/orders")
+                            .with(req -> { req.setRemoteAddr(ip); return req; })
+                            .header("Idempotency-Key", sameIdemKey)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(payload2))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE.code()));
+        } finally {
+            paymentGatewayRegistry.register(paymentGatewayRegistry.mock());
+        }
+        assertEquals(code2, redis.getCheckoutCode(hash));
+        mockMvc.perform(post("/api/shop/orders")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .header("Idempotency-Key", sameIdemKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload2))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value(0));
+    }
+
+    @Test
+    void resendValidationError422MapsTo400InvalidParamAndRollsBackCooldown() throws Exception {
+        MailSender invalidRecipientSender = message -> new MailSender.MailSendResult(
+                false, "", "Resend HTTP 422 (validation_error: Invalid to field)", false, true);
+        ReflectionTestUtils.setField(orderService, "mailSender", invalidRecipientSender);
+
+        mockMvc.perform(post("/api/shop/orders/email-code/send")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_PARAM.code()))
+                .andExpect(jsonPath("$.message", containsString("邮箱地址无效或不受支持")));
+        String checkoutHash = orderService.checkoutEmailHash(email);
+        assertNull(redis.getCheckoutCode(checkoutHash));
+        assertEquals(0, redis.getCheckoutSendCooldownRemainingSec(checkoutHash));
+
+        mockMvc.perform(post("/api/shop/orders/recovery/send-code")
+                        .with(req -> { req.setRemoteAddr(ip); return req; })
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_PARAM.code()))
+                .andExpect(jsonPath("$.message", containsString("邮箱地址无效或不受支持")));
+        String recoveryHash = orderService.recoveryEmailHash(email);
+        String recoveryCodeKey = orderService.recoveryCodeKey(recoveryHash, null);
+        assertNull(redis.getRecoveryCode(recoveryCodeKey));
+        assertNull(redis.getValue("recovery:cd:" + recoveryHash));
+    }
+
+    @Test
+    void unknownApiPathsReturnStandard404InsteadOf500() throws Exception {
+        mockMvc.perform(get("/api/shop/not-exist-path"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404))
+                .andExpect(jsonPath("$.message", containsString("不存在")));
+
+        mockMvc.perform(get("/api/unknown-endpoint"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
     }
 }

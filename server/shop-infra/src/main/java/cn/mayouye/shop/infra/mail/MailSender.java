@@ -14,7 +14,11 @@ public interface MailSender {
         }
     }
 
-    record MailSendResult(boolean success, String providerMessageId, String errorMessage, boolean retryable) {
+    record MailSendResult(boolean success, String providerMessageId, String errorMessage, boolean retryable,
+                          boolean invalidRecipient) {
+        public MailSendResult(boolean success, String providerMessageId, String errorMessage, boolean retryable) {
+            this(success, providerMessageId, errorMessage, retryable, false);
+        }
         public MailSendResult(boolean success, String providerMessageId, String errorMessage) {
             this(success, providerMessageId, errorMessage, !success);
         }

@@ -28,6 +28,7 @@ function setDigitRef(el: unknown, index: number): void {
 function syncStepFromState(): void {
   if (authState.totpRequired || currentRoute.value.query.step === 'totp') {
     step.value = 'totp';
+    form.password = '';
     void nextTick(() => {
       digitRefs.value[0]?.focus();
     });
@@ -56,6 +57,7 @@ async function handlePasswordLogin(): Promise<void> {
     if (res.totpRequired) {
       step.value = 'totp';
       verifyMode.value = 'totp';
+      form.password = '';
       totpDigits.value = ['', '', '', '', '', ''];
       recoveryCodeInput.value = '';
       ElMessage.info('密码已通过验证，请输入 6 位 TOTP 动态验证码');
@@ -78,6 +80,7 @@ async function handlePasswordLogin(): Promise<void> {
       if (err.code === 20002 || (err.httpStatus === 403 && err.code === 20002)) {
         step.value = 'totp';
         verifyMode.value = 'totp';
+        form.password = '';
         totpDigits.value = ['', '', '', '', '', ''];
         recoveryCodeInput.value = '';
         await nextTick();
@@ -218,12 +221,16 @@ async function handleVerifyTotp(): Promise<void> {
 }
 
 function backToPassword(): void {
+  authState.totpRequired = false;
   step.value = 'password';
   verifyMode.value = 'totp';
   errorBanner.value = '';
   lockedWarning.value = false;
   totpDigits.value = ['', '', '', '', '', ''];
   recoveryCodeInput.value = '';
+  if (currentRoute.value.query.step === 'totp') {
+    navigateTo('/login', { replace: true });
+  }
 }
 </script>
 
