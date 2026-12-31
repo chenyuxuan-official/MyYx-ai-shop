@@ -301,6 +301,7 @@ public class AdminAuthService {
                 recordTotpFailure(user, ip);
                 throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "当前 TOTP 或恢复码无效");
             }
+            clearTotpFailures(adminId);
         } else if (user.getTotpEnabled() != null && user.getTotpEnabled() == 1) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "TOTP 已启用");
         }
@@ -322,6 +323,7 @@ public class AdminAuthService {
         String secret = encrypted == null ? null : decryptTotpSecret(encrypted);
         long step = matchingTotpStep(secret, code, Instant.now());
         if (step < 0) { recordTotpFailure(user, ip); throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "TOTP 验证码无效"); }
+        clearTotpFailures(adminId);
         Instant now = Instant.now();
         user.setTotpSecretCiphertext(Base64.getEncoder().encodeToString(aesGcmCryptoService.encrypt(secret)));
         user.setTotpKeyVersion((int) aesGcmCryptoService.keyVersion()); user.setTotpEnabled(1); user.setTotpBoundAt(now); user.setTotpLastUsedStep(step); user.setUpdatedAt(now);
@@ -342,6 +344,7 @@ public class AdminAuthService {
         if (!"ACTIVE".equals(user.getStatus())) throw new BusinessException(ErrorCode.ADMIN_SESSION_INVALID); ensureTotpUnlocked(adminId);
         if (user.getTotpEnabled() == null || user.getTotpEnabled() != 1) throw new BusinessException(ErrorCode.INVALID_PARAM, "TOTP 未启用");
         if (!verifyTotpOrRecovery(user, code)) { recordTotpFailure(user, ip); throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "当前 TOTP 或恢复码无效"); }
+        clearTotpFailures(adminId);
         Instant now = Instant.now();
         adminUserMapper.update(null, new LambdaUpdateWrapper<AdminUserEntity>().eq(AdminUserEntity::getId, adminId)
                 .set(AdminUserEntity::getTotpEnabled, 0).set(AdminUserEntity::getTotpSecretCiphertext, null)
@@ -357,9 +360,15 @@ public class AdminAuthService {
         if (!"ACTIVE".equals(user.getStatus())) throw new BusinessException(ErrorCode.ADMIN_SESSION_INVALID); ensureTotpUnlocked(adminId);
         if (user.getTotpEnabled() == null || user.getTotpEnabled() != 1) throw new BusinessException(ErrorCode.INVALID_PARAM, "TOTP 未启用");
         if (!verifyTotpOnly(user, code)) { recordTotpFailure(user, ip); throw new BusinessException(ErrorCode.INVALID_VERIFY_CODE, "TOTP 验证码无效"); }
+        clearTotpFailures(adminId);
         recoveryCodeMapper.delete(new LambdaQueryWrapper<AdminTotpRecoveryCodeEntity>().eq(AdminTotpRecoveryCodeEntity::getAdminId, adminId));
         List<String> codes = issueRecoveryCodes(adminId, Instant.now());
         auditService.record(adminId, "ADMIN_TOTP_RECOVERY_RESET", "ADMIN_USER", String.valueOf(adminId), Map.of("count", 8), ip); return codes;
+    }
+
+    private void clearTotpFailures(Long adminId) {
+        redisGuardService.deleteKey("admin:totp:fail:" + adminId);
+        redisGuardService.deleteKey("admin:totp:lock:" + adminId);
     }
 
     @Transactional
