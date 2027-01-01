@@ -8,6 +8,7 @@ import type {
   BrandBody,
   BrandVO,
   CancelOrderBody,
+  CardStatusSyncRequest,
   CategoryBody,
   CategoryDeleteResultVO,
   CompleteManualBody,
@@ -16,6 +17,7 @@ import type {
   ConfirmRefundBody,
   CreateRefundBody,
   DashboardSummaryVO,
+  ExportRequest,
   FailManualBody,
   FulfillmentMethodBody,
   FulfillmentMethodVO,
@@ -41,6 +43,7 @@ import type {
   PaymentMethodUpdateBody,
   PaymentSyncResultVO,
   ReasonBody,
+  RecycleRequest,
   ResendEmailVO,
   SpecBody,
   SpecDeleteResultVO,
@@ -59,6 +62,10 @@ import type {
   TotpVerifyBody,
   UpdateSiteConfigBody,
   UploadedFileVO,
+  UpstreamCardRecycleResultVO,
+  UpstreamCardRevealVO,
+  UpstreamCardSyncStatusResultVO,
+  UpstreamCardVaultPageVO,
   UpstreamChannelBody,
   UpstreamChannelDashboardVO,
   UpstreamChannelVO,
@@ -71,7 +78,7 @@ import type {
   VoucherPoolVO,
   VoucherRevealVO,
 } from '@shop/api-types';
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 
 // ==================== Auth ====================
 export function loginAdmin(body: LoginBody): Promise<LoginResponseVO> {
@@ -667,6 +674,114 @@ export function listUpstreamChannelSkus(
     `/api/admin/upstream-channels/${encodeURIComponent(id)}/skus`,
     { query },
   );
+}
+
+// ==================== Upstream Card Vault ====================
+export function listUpstreamCards(params?: {
+  channelId?: string;
+  deliveryCategory?: string;
+  redeemStage?: string;
+  recyclableOnly?: boolean;
+  keyword?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<UpstreamCardVaultPageVO> {
+  return apiRequest<UpstreamCardVaultPageVO>('/api/admin/upstream-cards', {
+    query: params,
+  });
+}
+
+export function revealUpstreamCard(id: string): Promise<UpstreamCardRevealVO> {
+  return apiRequest<UpstreamCardRevealVO>(
+    `/api/admin/upstream-cards/${encodeURIComponent(id)}/reveal`,
+    { method: 'POST' },
+  );
+}
+
+export function syncUpstreamCardStatus(
+  body?: CardStatusSyncRequest,
+): Promise<UpstreamCardSyncStatusResultVO> {
+  return apiRequest<UpstreamCardSyncStatusResultVO>('/api/admin/upstream-cards/sync-status', {
+    method: 'POST',
+    body: body ?? {},
+  });
+}
+
+export function recycleUpstreamCard(
+  id: string,
+  body: RecycleRequest,
+): Promise<UpstreamCardRecycleResultVO> {
+  return apiRequest<UpstreamCardRecycleResultVO>(
+    `/api/admin/upstream-cards/${encodeURIComponent(id)}/recycle`,
+    { method: 'POST', body },
+  );
+}
+
+export async function exportUpstreamCardsCsv(body: ExportRequest): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch('/api/admin/upstream-cards/export', {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/csv, application/json',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError('无法连接到后端服务，请检查网络或服务状态', -1, 0);
+  }
+
+  if (!response.ok) {
+    let message = `导出失败（HTTP ${response.status}）`;
+    let bizCode = response.status;
+    let traceId: string | undefined;
+    try {
+      const errJson = (await response.json()) as {
+        code?: number;
+        message?: string;
+        traceId?: string;
+      };
+      if (errJson?.message) message = errJson.message;
+      if (typeof errJson?.code === 'number') bizCode = errJson.code;
+      traceId = errJson?.traceId;
+    } catch {
+      // keep default HTTP status message
+    }
+    throw new ApiError(message, bizCode, response.status, traceId);
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') ?? '';
+  let filename = `upstream-cards-${new Date().toISOString().slice(0, 10)}.csv`;
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+  if (utf8Match?.[1]) {
+    try {
+      filename = decodeURIComponent(utf8Match[1]);
+    } catch {
+      filename = utf8Match[1];
+    }
+  } else if (plainMatch?.[1]) {
+    filename = plainMatch[1];
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+  return filename;
 }
 
 export function listOutboxTasks(query?: {

@@ -21,6 +21,7 @@ import {
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
 import { currentRoute, navigateTo } from '../router';
+import UpstreamCardVaultTab from '../components/UpstreamCardVaultTab.vue';
 import {
   copyToClipboard,
   formatShanghaiTime,
@@ -30,6 +31,8 @@ import {
 } from '../utils/format';
 
 const activeTab = ref('pools');
+const upstreamRecyclableCount = ref(0);
+const vaultTabRef = ref<InstanceType<typeof UpstreamCardVaultTab> | null>(null);
 const loadingPools = ref(false);
 const pools = ref<VoucherPoolVO[]>([]);
 const specs = ref<SpecSummaryVO[]>([]);
@@ -68,6 +71,10 @@ function syncPoolFromQuery(): void {
   const query = currentRoute.value.query;
   lowStockOnly.value = query.lowStockOnly === 'true';
   highlightedSpecId.value = query.specId ?? '';
+  if (query.tab === 'upstream' || query.tab === 'logs' || query.tab === 'pools') {
+    activeTab.value = query.tab;
+    if (query.tab === 'logs') void loadLogs();
+  }
 
   if (highlightedSpecId.value && pools.value.length > 0) {
     const matched = pools.value.find((p) => p.specId === highlightedSpecId.value);
@@ -374,23 +381,36 @@ watch(
   },
 );
 
+function handleTabChange(name: string | number): void {
+  const tabName = String(name);
+  if (tabName === 'logs') void loadLogs();
+  if (tabName === 'upstream') vaultTabRef.value?.reload();
+  navigateTo('/vouchers', {
+    replace: true,
+    query: {
+      ...currentRoute.value.query,
+      tab: tabName === 'pools' ? undefined : tabName,
+    },
+  });
+}
+
 onMounted(() => {
   lowStockOnly.value = currentRoute.value.query.lowStockOnly === 'true';
   highlightedSpecId.value = currentRoute.value.query.specId ?? '';
+  const queryTab = currentRoute.value.query.tab;
+  if (queryTab === 'upstream' || queryTab === 'logs' || queryTab === 'pools') {
+    activeTab.value = queryTab;
+  }
   void loadPoolsAndSpecs();
+  if (activeTab.value === 'logs') {
+    void loadLogs();
+  }
 });
 </script>
 
 <template>
   <div class="page-stack">
-    <el-tabs
-      v-model="activeTab"
-      @tab-change="
-        (name: string | number) => {
-          if (String(name) === 'logs') void loadLogs();
-        }
-      "
-    >
+    <el-tabs v-model="activeTab" @tab-change="handleTabChange">
       <el-tab-pane label="库存池与卡密明细" name="pools">
         <div class="page-stack">
           <el-card shadow="never" class="section-card">
@@ -632,6 +652,23 @@ onMounted(() => {
           </div>
         </el-card>
       </el-tab-pane>
+
+      <el-tab-pane name="upstream">
+        <template #label>
+          <span class="vault-tab-label">
+            <span>上游出卡台账</span>
+            <span v-if="upstreamRecyclableCount > 0" class="vault-tab-badge">
+              {{ upstreamRecyclableCount }} 待回收
+            </span>
+          </span>
+        </template>
+        <UpstreamCardVaultTab
+          ref="vaultTabRef"
+          :pools="pools"
+          @recycled="loadPoolsAndSpecs"
+          @summary-change="(count) => (upstreamRecyclableCount = count)"
+        />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 新建/编辑库存池 Dialog -->
@@ -765,5 +802,22 @@ onMounted(() => {
 
 :deep(.is-selected-pool-row td) {
   background-color: #fdf3e3 !important;
+}
+
+.vault-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vault-tab-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fff3e0;
+  color: #c2410c;
+  border: 1px solid #fdba74;
 }
 </style>

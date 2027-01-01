@@ -524,7 +524,7 @@ public class AdminInventoryService {
         return true;
     }
 
-    private int wakeUpOutOfStockOrders(VoucherPoolEntity pool, Long adminId) {
+    public int wakeUpOutOfStockOrders(VoucherPoolEntity pool, Long adminId) {
         List<ShopOrderEntity> waitingOrders = shopOrderMapper.selectList(
                 new LambdaQueryWrapper<ShopOrderEntity>()
                         .eq(ShopOrderEntity::getSpecId, pool.getSpecId())
@@ -631,3 +631,4 @@ public class AdminInventoryService {
         return upper;
     }
 }
+
