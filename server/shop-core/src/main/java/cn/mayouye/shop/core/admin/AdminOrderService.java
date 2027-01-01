@@ -5,7 +5,9 @@ import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.common.PageData;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.payment.PaymentConfirmService;
+import cn.mayouye.shop.core.upstream.UpstreamChannelService;
 import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
+import cn.mayouye.shop.infra.crypto.HmacBlindIndexService;
 import cn.mayouye.shop.infra.outbox.OutboxDispatcher;
 import cn.mayouye.shop.infra.persistence.entity.ManualWorkOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.NotificationRecordEntity;
@@ -15,6 +17,8 @@ import cn.mayouye.shop.infra.persistence.entity.PaymentProofEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.RefundRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamChannelEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamFulfillmentRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
 import cn.mayouye.shop.infra.persistence.mapper.ManualWorkOrderMapper;
@@ -25,6 +29,8 @@ import cn.mayouye.shop.infra.persistence.mapper.PaymentProofMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.RefundRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamChannelMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamFulfillmentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
@@ -179,6 +185,31 @@ public class AdminOrderService {
             String orderNo,
             Map<String, String> secretFields) {}
 
+    public record UpstreamOrderFulfillmentVO(
+            String id,
+            String channelId,
+            String channelName,
+            String upstreamProductId,
+            String upstreamSkuId,
+            String upstreamOrderId,
+            String sourceType,
+            String status,
+            String maxCostPrice,
+            String actualCostPrice,
+            String codeMask,
+            String failureCode,
+            String failureMessage,
+            int attemptCount,
+            Instant lastAttemptAt,
+            Instant succeededAt,
+            String channelLastBalance,
+            String channelLowBalanceThreshold) {}
+
+    public record UpstreamRetryResultVO(
+            String orderNo,
+            String outboxTaskId,
+            String status) {}
+
     public record AdminOrderDetailVO(
             AdminOrderSummaryVO order,
             String redeemUrlSnapshot,
@@ -192,7 +223,8 @@ public class AdminOrderService {
             List<OrderNotificationItemVO> notifications,
             List<OrderStatusLogItemVO> statusLogs,
             ManualWorkOrderVO manualWorkOrder,
-            List<OrderRefundItemVO> refunds) {}
+            List<OrderRefundItemVO> refunds,
+            UpstreamOrderFulfillmentVO upstreamFulfillment) {}
 
     public record ConfirmPaymentResultVO(
             String orderNo,
@@ -208,12 +240,15 @@ public class AdminOrderService {
     private final RefundRecordMapper refundRecordMapper;
     private final VoucherPoolMapper voucherPoolMapper;
     private final VoucherCodeMapper voucherCodeMapper;
+    private final UpstreamChannelMapper upstreamChannelMapper;
+    private final UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper;
     private final OutboxTaskMapper outboxTaskMapper;
     private final OutboxDispatcher outboxDispatcher;
     private final VoucherInventoryService voucherInventoryService;
     private final PaymentConfirmService paymentConfirmService;
     private final AdminInventoryService adminInventoryService;
     private final AesGcmCryptoService aesGcmCryptoService;
+    private final HmacBlindIndexService hmacBlindIndexService;
     private final AdminAuditService auditService;
 
     public AdminOrderService(
@@ -226,12 +261,15 @@ public class AdminOrderService {
             RefundRecordMapper refundRecordMapper,
             VoucherPoolMapper voucherPoolMapper,
             VoucherCodeMapper voucherCodeMapper,
+            UpstreamChannelMapper upstreamChannelMapper,
+            UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper,
             OutboxTaskMapper outboxTaskMapper,
             OutboxDispatcher outboxDispatcher,
             VoucherInventoryService voucherInventoryService,
             PaymentConfirmService paymentConfirmService,
             AdminInventoryService adminInventoryService,
             AesGcmCryptoService aesGcmCryptoService,
+            HmacBlindIndexService hmacBlindIndexService,
             AdminAuditService auditService) {
         this.shopOrderMapper = shopOrderMapper;
         this.paymentRecordMapper = paymentRecordMapper;
@@ -242,12 +280,15 @@ public class AdminOrderService {
         this.refundRecordMapper = refundRecordMapper;
         this.voucherPoolMapper = voucherPoolMapper;
         this.voucherCodeMapper = voucherCodeMapper;
+        this.upstreamChannelMapper = upstreamChannelMapper;
+        this.upstreamFulfillmentRecordMapper = upstreamFulfillmentRecordMapper;
         this.outboxTaskMapper = outboxTaskMapper;
         this.outboxDispatcher = outboxDispatcher;
         this.voucherInventoryService = voucherInventoryService;
         this.paymentConfirmService = paymentConfirmService;
         this.adminInventoryService = adminInventoryService;
         this.aesGcmCryptoService = aesGcmCryptoService;
+        this.hmacBlindIndexService = hmacBlindIndexService;
         this.auditService = auditService;
     }
 
@@ -431,6 +472,15 @@ public class AdminOrderService {
                         r.getCreatedAt()))
                 .toList();
 
+        UpstreamFulfillmentRecordEntity upRec = upstreamFulfillmentRecordMapper.selectOne(
+                new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                        .eq(UpstreamFulfillmentRecordEntity::getOrderId, orderId)
+                        .last("LIMIT 1"));
+        UpstreamOrderFulfillmentVO upstreamVO = toUpstreamOrderFulfillmentVO(upRec);
+        if (voucherMask == null && upRec != null && upRec.getCodeMask() != null && !upRec.getCodeMask().isBlank()) {
+            voucherMask = upRec.getCodeMask();
+        }
+
         return new AdminOrderDetailVO(
                 toOrderSummary(order, actionableWork),
                 order.getRedeemUrlSnapshot(),
@@ -444,7 +494,34 @@ public class AdminOrderService {
                 notifications,
                 statusLogs,
                 workVO,
-                refunds);
+                refunds,
+                upstreamVO);
+    }
+
+    private UpstreamOrderFulfillmentVO toUpstreamOrderFulfillmentVO(UpstreamFulfillmentRecordEntity rec) {
+        if (rec == null) {
+            return null;
+        }
+        UpstreamChannelEntity ch = rec.getChannelId() == null ? null : upstreamChannelMapper.selectById(rec.getChannelId());
+        return new UpstreamOrderFulfillmentVO(
+                String.valueOf(rec.getId()),
+                rec.getChannelId() == null ? null : String.valueOf(rec.getChannelId()),
+                ch == null ? "" : ch.getName(),
+                rec.getUpstreamProductId() == null ? "" : rec.getUpstreamProductId(),
+                rec.getUpstreamSkuId() == null ? "" : rec.getUpstreamSkuId(),
+                rec.getUpstreamOrderId() == null ? "" : rec.getUpstreamOrderId(),
+                rec.getSourceType() == null ? "UPSTREAM_API" : rec.getSourceType(),
+                rec.getStatus() == null ? "PENDING" : rec.getStatus(),
+                rec.getMaxCostPriceSnapshot() == null ? null : formatMoney(rec.getMaxCostPriceSnapshot()),
+                rec.getActualCostPrice() == null ? null : formatMoney(rec.getActualCostPrice()),
+                rec.getCodeMask() == null ? "" : rec.getCodeMask(),
+                rec.getFailureCode() == null ? "" : rec.getFailureCode(),
+                rec.getFailureMessage() == null ? "" : rec.getFailureMessage(),
+                rec.getAttemptCount() == null ? 0 : rec.getAttemptCount(),
+                rec.getLastAttemptAt(),
+                rec.getSucceededAt(),
+                ch == null || ch.getLastBalance() == null ? null : formatMoney(ch.getLastBalance()),
+                ch == null || ch.getLowBalanceThreshold() == null ? null : formatMoney(ch.getLowBalanceThreshold()));
     }
 
     @Transactional
@@ -521,6 +598,10 @@ public class AdminOrderService {
         order.setAttentionReason(null);
         order.setUpdatedAt(now);
         shopOrderMapper.updateById(order);
+        shopOrderMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ShopOrderEntity>()
+                        .eq(ShopOrderEntity::getId, order.getId())
+                        .set(ShopOrderEntity::getAttentionReason, null));
 
         insertStatusLog(order, order.getOrderStatus(), order.getPaymentStatus(), order.getFulfillmentStatus(),
                 adminId, "Proof rejected: " + reason.trim());
@@ -564,6 +645,237 @@ public class AdminOrderService {
         auditService.record(adminId, "ORDER_RETRY_FULFILLMENT", "SHOP_ORDER", order.getOrderNo(), Map.of("poolId", String.valueOf(pool.getId())), ip);
     }
 
+    /**
+     * 兜底方式 1：管理员手动触发「重新向上游拉卡」（异步 Outbox，仍严格执行查单防重扣 + 最高进货价熔断 + 失败回落待办）。
+     */
+    @Transactional
+    public UpstreamRetryResultVO retryUpstreamFulfillment(String orderNo, Long adminId, String ip) {
+        ShopOrderEntity lookup = requireOrderByNo(orderNo);
+        ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(lookup.getId());
+        if ("REFUNDING".equals(order.getPaymentStatus())
+                || "REFUNDED".equals(order.getPaymentStatus())
+                || "REFUNDED".equals(order.getOrderStatus())
+                || "CANCELLED".equals(order.getOrderStatus())
+                || "EXCEPTION".equals(order.getOrderStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "退款中/已退款/已取消/异常订单禁止重试上游拉卡");
+        }
+        if (!"PAID".equals(order.getPaymentStatus()) || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "仅已支付的上游 API 自动发卡订单支持重新拉卡");
+        }
+        if ("DELIVERED".equals(order.getFulfillmentStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "订单已完成发卡，禁止重复拉卡");
+        }
+        UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(
+                new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                        .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId())
+                        .last("LIMIT 1 FOR UPDATE"));
+        if (rec == null) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "未找到上游采购记录");
+        }
+        if ("SUCCEEDED".equals(rec.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "上游采购已完成，禁止重复拉卡");
+        }
+        Instant now = Instant.now();
+        // P0-2 并发互斥：拦截在途上游拉卡或活跃 Outbox 任务，防并发双扣
+        if ("PROCESSING".equals(rec.getStatus())
+                && rec.getLastAttemptAt() != null
+                && java.time.Duration.between(rec.getLastAttemptAt(), now).getSeconds() < 90L) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "上游正在自动拉卡中，请稍候刷新结果，禁止并发重拉");
+        }
+        Long activeOutbox = outboxTaskMapper.selectCount(new LambdaQueryWrapper<OutboxTaskEntity>()
+                .eq(OutboxTaskEntity::getTaskType, "UPSTREAM_FULFILL")
+                .eq(OutboxTaskEntity::getBusinessId, order.getOrderNo())
+                .in(OutboxTaskEntity::getStatus, List.of("PENDING", "PROCESSING")));
+        if (activeOutbox != null && activeOutbox > 0) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "已有进行中的上游拉卡任务，请等待其结束后再试");
+        }
+        String fromOrder = order.getOrderStatus();
+        String fromPay = order.getPaymentStatus();
+        String fromFulfill = order.getFulfillmentStatus();
+
+        order.setOrderStatus("PAID");
+        order.setFulfillmentStatus("PROCESSING");
+        order.setNeedsAttention(0);
+        order.setAttentionReason(null);
+        order.setUpdatedAt(now);
+        shopOrderMapper.updateById(order);
+        shopOrderMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ShopOrderEntity>()
+                        .eq(ShopOrderEntity::getId, order.getId())
+                        .set(ShopOrderEntity::getAttentionReason, null));
+
+        rec.setStatus("PENDING");
+        rec.setOperatorId(adminId);
+        rec.setUpdatedAt(now);
+        upstreamFulfillmentRecordMapper.updateById(rec);
+
+        insertStatusLog(order, fromOrder, fromPay, fromFulfill, adminId, "admin retry upstream fulfillment");
+
+        OutboxTaskEntity task = new OutboxTaskEntity();
+        task.setIdempotencyKey("UPSTREAM_FULFILL_RETRY:" + order.getId() + ":" + UUID.randomUUID());
+        task.setTaskType("UPSTREAM_FULFILL");
+        task.setBusinessId(order.getOrderNo());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderId", order.getId());
+        payload.put("orderNo", order.getOrderNo());
+        try {
+            task.setPayloadJson(OBJECT_MAPPER.writeValueAsString(payload));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Serialize upstream retry payload failed", ex);
+        }
+        task.setStatus("PENDING");
+        task.setAttempts(0);
+        task.setMaxAttempts(1);
+        task.setNextRetryAt(now);
+        task.setLastError("");
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
+        outboxTaskMapper.insert(task);
+        outboxDispatcher.triggerAfterCommit(task.getId());
+
+        auditService.record(
+                adminId,
+                "ORDER_UPSTREAM_RETRY",
+                "SHOP_ORDER",
+                order.getOrderNo(),
+                Map.of("outboxTaskId", String.valueOf(task.getId())),
+                ip);
+        return new UpstreamRetryResultVO(order.getOrderNo(), String.valueOf(task.getId()), "PROCESSING");
+    }
+
+    /**
+     * 兜底方式 2：管理员手动补填卡密救急（加密写入独立表 upstream_fulfillment_record，不混入本地卡密池，立即发货并邮件通知买家）。
+     */
+    @Transactional
+    public AdminOrderDetailVO manualRescueCode(
+            String orderNo, String voucherCode, String redeemUrl, String note, Long adminId, String ip) {
+        if (voucherCode == null || voucherCode.isBlank()) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "补发卡密不能为空");
+        }
+        String trimmedCode = voucherCode.trim();
+        if (trimmedCode.length() > 1024) {
+            throw new BusinessException(ErrorCode.INVALID_PARAM, "卡密长度超限");
+        }
+        if (redeemUrl != null && !redeemUrl.isBlank()) {
+            String u = redeemUrl.trim();
+            if (!u.startsWith("http://") && !u.startsWith("https://") && !u.startsWith("/redeem")) {
+                throw new BusinessException(ErrorCode.INVALID_PARAM, "兑换地址格式非法");
+            }
+        }
+        ShopOrderEntity lookup = requireOrderByNo(orderNo);
+        ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(lookup.getId());
+        if ("REFUNDING".equals(order.getPaymentStatus())
+                || "REFUNDED".equals(order.getPaymentStatus())
+                || "REFUNDED".equals(order.getOrderStatus())
+                || "CANCELLED".equals(order.getOrderStatus())
+                || "EXCEPTION".equals(order.getOrderStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "退款中/已退款/已取消/异常订单禁止补发卡密");
+        }
+        if (!"PAID".equals(order.getPaymentStatus()) || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "仅已支付的上游 API 订单支持手动补填卡密救急");
+        }
+        if ("DELIVERED".equals(order.getFulfillmentStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "订单已完成发卡，禁止重复补发");
+        }
+
+        Instant now = Instant.now();
+        byte[] cipher = aesGcmCryptoService.encrypt(trimmedCode);
+        String codeHash = hmacBlindIndexService.hashNormalizedCode(trimmedCode);
+        String codeMask = UpstreamChannelService.maskCode(trimmedCode);
+
+        UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(
+                new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                        .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId())
+                        .last("LIMIT 1 FOR UPDATE"));
+        // P0-2 防孤儿卡损：在途上游 HTTP 拉卡尚未结束时禁止手动补卡覆盖
+        if (rec != null && "PROCESSING".equals(rec.getStatus())
+                && rec.getLastAttemptAt() != null
+                && java.time.Duration.between(rec.getLastAttemptAt(), now).getSeconds() < 90L) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "上游拉卡任务正在执行中，请等待其结束后再决定是否手动补卡");
+        }
+        boolean isNew = (rec == null);
+        if (isNew) {
+            rec = new UpstreamFulfillmentRecordEntity();
+            rec.setOrderId(order.getId());
+            rec.setOrderNo(order.getOrderNo());
+            rec.setUpstreamProductId("");
+            rec.setUpstreamSkuId("");
+            rec.setUpstreamOrderId("");
+            rec.setAttemptCount(0);
+            rec.setCreatedAt(now);
+        }
+        rec.setSourceType("MANUAL_RESCUE");
+        rec.setStatus("SUCCEEDED");
+        rec.setCodeCiphertext(cipher);
+        rec.setKeyVersion((int) aesGcmCryptoService.keyVersion());
+        rec.setCodeHash(codeHash);
+        rec.setCodeMask(codeMask);
+        rec.setRedeemUrlOverride(redeemUrl == null ? "" : redeemUrl.trim());
+        rec.setFailureCode("");
+        rec.setFailureMessage("");
+        rec.setOperatorId(adminId);
+        rec.setSucceededAt(now);
+        rec.setUpdatedAt(now);
+        if (isNew) {
+            upstreamFulfillmentRecordMapper.insert(rec);
+        } else {
+            upstreamFulfillmentRecordMapper.updateById(rec);
+        }
+
+        String fromOrder = order.getOrderStatus();
+        String fromPay = order.getPaymentStatus();
+        String fromFulfill = order.getFulfillmentStatus();
+        order.setOrderStatus("COMPLETED");
+        order.setFulfillmentStatus("DELIVERED");
+        order.setCompletedAt(now);
+        order.setNeedsAttention(0);
+        order.setAttentionReason(null);
+        if (redeemUrl != null && !redeemUrl.isBlank()) {
+            order.setRedeemUrlSnapshot(redeemUrl.trim());
+        }
+        order.setUpdatedAt(now);
+        shopOrderMapper.updateById(order);
+        shopOrderMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ShopOrderEntity>()
+                        .eq(ShopOrderEntity::getId, order.getId())
+                        .set(ShopOrderEntity::getAttentionReason, null));
+
+        insertStatusLog(order, fromOrder, fromPay, fromFulfill, adminId,
+                "admin manual rescue code" + (note == null || note.isBlank() ? "" : ": " + note.trim()));
+
+        OutboxTaskEntity emailTask = new OutboxTaskEntity();
+        emailTask.setIdempotencyKey("EMAIL:DELIVERED:" + order.getId());
+        emailTask.setTaskType("SEND_EMAIL");
+        emailTask.setBusinessId(order.getOrderNo());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderId", order.getId());
+        payload.put("orderNo", order.getOrderNo());
+        payload.put("templateCode", "ORDER_DELIVERED");
+        try {
+            emailTask.setPayloadJson(OBJECT_MAPPER.writeValueAsString(payload));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Serialize rescue email payload failed", ex);
+        }
+        emailTask.setStatus("PENDING");
+        emailTask.setAttempts(0);
+        emailTask.setMaxAttempts(5);
+        emailTask.setNextRetryAt(now);
+        emailTask.setLastError("");
+        emailTask.setCreatedAt(now);
+        emailTask.setUpdatedAt(now);
+        outboxTaskMapper.insert(emailTask);
+        outboxDispatcher.triggerAfterCommit(emailTask.getId());
+
+        auditService.record(
+                adminId,
+                "ORDER_MANUAL_RESCUE_CODE",
+                "SHOP_ORDER",
+                order.getOrderNo(),
+                Map.of("codeMask", codeMask, "note", note == null ? "" : note.trim()),
+                ip);
+        return getOrderDetail(order.getOrderNo());
+    }
+
     @Transactional
     public String resendDeliveryEmail(String orderNo, Long adminId, String ip) {
         ShopOrderEntity order = requireOrderByNo(orderNo);
@@ -571,7 +883,9 @@ public class AdminOrderService {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "仅已支付且已发货的订单支持重发交付邮件");
         }
         Instant now = Instant.now();
-        String template = "VOUCHER".equals(order.getFulfillmentType()) ? "ORDER_DELIVERED" : "MANUAL_COMPLETED";
+        String template = ("VOUCHER".equals(order.getFulfillmentType()) || "UPSTREAM_API".equals(order.getFulfillmentType()))
+                ? "ORDER_DELIVERED"
+                : "MANUAL_COMPLETED";
         OutboxTaskEntity task = new OutboxTaskEntity();
         task.setIdempotencyKey("EMAIL:RESEND:" + order.getId() + ":" + UUID.randomUUID());
         task.setTaskType("SEND_EMAIL");
@@ -624,6 +938,10 @@ public class AdminOrderService {
         order.setAttentionReason(null);
         order.setUpdatedAt(now);
         shopOrderMapper.updateById(order);
+        shopOrderMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<ShopOrderEntity>()
+                        .eq(ShopOrderEntity::getId, order.getId())
+                        .set(ShopOrderEntity::getAttentionReason, null));
 
         String effectiveReason = (reason == null || reason.isBlank()) ? "admin cancel" : reason.trim();
         insertStatusLog(order, fromOrder, fromPay, fromFulfill, adminId, effectiveReason);

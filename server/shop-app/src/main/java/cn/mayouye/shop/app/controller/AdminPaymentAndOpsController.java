@@ -73,7 +73,8 @@ public class AdminPaymentAndOpsController {
             String supportWechat,
             String supportEmail,
             String supportHours,
-            List<String> upcomingBrands) {}
+            List<String> upcomingBrands,
+            String ownerAlertEmail) {}
 
     // ==================== Payment Methods ====================
 
@@ -235,15 +236,15 @@ public class AdminPaymentAndOpsController {
 
     // ==================== Site Config ====================
 
-    @Operation(summary = "读取站点配置（GAP-03）")
+    @Operation(summary = "读取站点配置（含管理端专用店主告警邮箱，GAP-03）")
     @GetMapping("/site-config")
-    public ApiResult<SiteConfigVO> getSiteConfig() {
+    public ApiResult<AdminPaymentAndOpsService.AdminSiteConfigVO> getSiteConfig() {
         return ApiResult.ok(service.getSiteConfig(), TraceIdFilter.currentTraceId());
     }
 
-    @Operation(summary = "更新站点公告、客服方式与预告标签（自动失效 Redis 缓存 + 写审计日志）")
+    @Operation(summary = "更新站点公告、客服方式、店主告警邮箱与预告标签（自动失效 Redis 缓存 + 写审计日志）")
     @PutMapping("/site-config")
-    public ApiResult<SiteConfigVO> updateSiteConfig(
+    public ApiResult<AdminPaymentAndOpsService.AdminSiteConfigVO> updateSiteConfig(
             @RequestBody UpdateSiteConfigBody body, HttpServletRequest request) {
         var p = AdminAuthInterceptor.currentPrincipal(request);
         return ApiResult.ok(
@@ -255,7 +256,8 @@ public class AdminPaymentAndOpsController {
                                 body.supportWechat(),
                                 body.supportEmail(),
                                 body.supportHours(),
-                                body.upcomingBrands()),
+                                body.upcomingBrands(),
+                                body.ownerAlertEmail()),
                         p.adminId(),
                         AdminAuthInterceptor.resolveClientIp(request)),
                 TraceIdFilter.currentTraceId());

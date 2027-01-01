@@ -15,6 +15,7 @@ const form = reactive({
   supportWechat: '',
   supportEmail: '',
   supportHours: '',
+  ownerAlertEmail: '',
   upcomingBrands: [] as string[],
 });
 
@@ -28,6 +29,7 @@ async function loadConfig(): Promise<void> {
     form.supportWechat = cfg.supportContact?.wechat ?? '';
     form.supportEmail = cfg.supportContact?.email ?? '';
     form.supportHours = cfg.supportContact?.hours ?? '';
+    form.ownerAlertEmail = cfg.ownerAlertEmail ?? '';
     form.upcomingBrands = [...(cfg.upcomingBrands ?? [])];
   } catch (err) {
     ElMessage.error(getErrorMessage(err, '加载站点配置失败'));
@@ -63,6 +65,7 @@ async function handleSave(): Promise<void> {
       supportWechat: form.supportWechat.trim(),
       supportEmail: form.supportEmail.trim(),
       supportHours: form.supportHours.trim(),
+      ownerAlertEmail: form.ownerAlertEmail.trim(),
       upcomingBrands: form.upcomingBrands,
     });
     ElMessage.success('站点配置已保存并自动刷新缓存');
@@ -119,6 +122,16 @@ onMounted(() => {
             <el-input v-model="form.supportHours" placeholder="如：每日 10:00 - 24:00 (UTC+8)" />
           </el-form-item>
         </div>
+
+        <el-form-item label="店主告警邮箱（ownerAlertEmail · 仅后台内部使用）">
+          <el-input
+            v-model="form.ownerAlertEmail"
+            placeholder="alerts@example.com"
+          />
+          <div class="muted-text" style="margin-top: 4px">
+            用于接收上游低余额预警、拉卡失败或涨价熔断等运维告警邮件，绝不对顾客端公开。
+          </div>
+        </el-form-item>
 
         <el-form-item label="即将上线品牌预告（upcomingBrands）">
           <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px">

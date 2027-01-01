@@ -4,6 +4,7 @@ import type {
   AdminOrderDetailVO,
   AdminProfileVO,
   AdminRefundVO,
+  AdminSiteConfigVO,
   BrandBody,
   BrandVO,
   CancelOrderBody,
@@ -25,6 +26,7 @@ import type {
   LoginResponseVO,
   LogoutAllVO,
   ManualQrConfigBody,
+  ManualRescueCodeBody,
   ManualSecretRevealVO,
   ManualWorkOrderVO,
   PageDataAdminOrderSummaryVO,
@@ -40,7 +42,6 @@ import type {
   PaymentSyncResultVO,
   ReasonBody,
   ResendEmailVO,
-  SiteConfigVO,
   SpecBody,
   SpecDeleteResultVO,
   SpecDetailVO,
@@ -58,6 +59,13 @@ import type {
   TotpVerifyBody,
   UpdateSiteConfigBody,
   UploadedFileVO,
+  UpstreamChannelBody,
+  UpstreamChannelDashboardVO,
+  UpstreamChannelVO,
+  UpstreamPingResultVO,
+  UpstreamRetryResultVO,
+  UpstreamSkuVO,
+  UpstreamSyncResultVO,
   VoucherImportResultVO,
   VoucherPoolBody,
   VoucherPoolVO,
@@ -178,6 +186,23 @@ export function listOrders(query?: {
 
 export function getOrderDetail(orderNo: string): Promise<AdminOrderDetailVO> {
   return apiRequest<AdminOrderDetailVO>(`/api/admin/orders/${encodeURIComponent(orderNo)}`);
+}
+
+export function retryUpstreamOrder(orderNo: string): Promise<UpstreamRetryResultVO> {
+  return apiRequest<UpstreamRetryResultVO>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/upstream-retry`,
+    { method: 'POST' },
+  );
+}
+
+export function manualRescueOrderCode(
+  orderNo: string,
+  body: ManualRescueCodeBody,
+): Promise<AdminOrderDetailVO> {
+  return apiRequest<AdminOrderDetailVO>(
+    `/api/admin/orders/${encodeURIComponent(orderNo)}/manual-rescue-code`,
+    { method: 'POST', body },
+  );
 }
 
 export function confirmOrderPayment(
@@ -408,7 +433,10 @@ export function deleteBrand(id: string): Promise<Record<string, never>> {
   });
 }
 
-export function listSpecs(brandId?: string, includeArchived?: boolean): Promise<SpecSummaryVO[]> {
+export function listSpecs(
+  brandId?: string,
+  includeArchived?: boolean,
+): Promise<SpecSummaryVO[]> {
   return apiRequest<SpecSummaryVO[]>('/api/admin/specs', {
     query: { brandId, includeArchived },
   });
@@ -577,15 +605,68 @@ export function getAdminPrivateFileUrl(fileKey?: string): string {
   return `/api/admin/files/${encodeURIComponent(fileKey)}`;
 }
 
-export function getSiteConfig(): Promise<SiteConfigVO> {
-  return apiRequest<SiteConfigVO>('/api/admin/site-config');
+export function getSiteConfig(): Promise<AdminSiteConfigVO> {
+  return apiRequest<AdminSiteConfigVO>('/api/admin/site-config');
 }
 
-export function updateSiteConfig(body: UpdateSiteConfigBody): Promise<SiteConfigVO> {
-  return apiRequest<SiteConfigVO>('/api/admin/site-config', {
+export function updateSiteConfig(body: UpdateSiteConfigBody): Promise<AdminSiteConfigVO> {
+  return apiRequest<AdminSiteConfigVO>('/api/admin/site-config', {
     method: 'PUT',
     body,
   });
+}
+
+// ==================== Upstream Channels ====================
+export function getUpstreamChannelDashboard(): Promise<UpstreamChannelDashboardVO> {
+  return apiRequest<UpstreamChannelDashboardVO>('/api/admin/upstream-channels');
+}
+
+export function createUpstreamChannel(body: UpstreamChannelBody): Promise<UpstreamChannelVO> {
+  return apiRequest<UpstreamChannelVO>('/api/admin/upstream-channels', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function updateUpstreamChannel(
+  id: string,
+  body: UpstreamChannelBody,
+): Promise<UpstreamChannelVO> {
+  return apiRequest<UpstreamChannelVO>(`/api/admin/upstream-channels/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body,
+  });
+}
+
+export function deleteUpstreamChannel(id: string): Promise<Record<string, never>> {
+  return apiRequest<Record<string, never>>(
+    `/api/admin/upstream-channels/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function pingUpstreamChannel(id: string): Promise<UpstreamPingResultVO> {
+  return apiRequest<UpstreamPingResultVO>(
+    `/api/admin/upstream-channels/${encodeURIComponent(id)}/ping`,
+    { method: 'POST' },
+  );
+}
+
+export function syncUpstreamChannelSkus(id: string): Promise<UpstreamSyncResultVO> {
+  return apiRequest<UpstreamSyncResultVO>(
+    `/api/admin/upstream-channels/${encodeURIComponent(id)}/sync-skus`,
+    { method: 'POST' },
+  );
+}
+
+export function listUpstreamChannelSkus(
+  id: string,
+  query?: { keyword?: string; availableOnly?: boolean },
+): Promise<UpstreamSkuVO[]> {
+  return apiRequest<UpstreamSkuVO[]>(
+    `/api/admin/upstream-channels/${encodeURIComponent(id)}/skus`,
+    { query },
+  );
 }
 
 export function listOutboxTasks(query?: {

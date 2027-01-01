@@ -33,6 +33,7 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
   const [syncing, setSyncing] = useState<boolean>(false);
   const [syncCooldown, setSyncCooldown] = useState<number>(0);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [upstreamPolling, setUpstreamPolling] = useState<boolean>(false);
 
   const [mockPaying, setMockPaying] = useState<boolean>(false);
   const [copiedOrderNo, setCopiedOrderNo] = useState<boolean>(false);
@@ -80,6 +81,11 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
   }, []);
 
   const isPendingPayment = detail?.orderStatus === 'PENDING_PAYMENT';
+  const isUpstreamApi = detail?.fulfillmentType === 'UPSTREAM_API';
+  const isUpstreamProcessing =
+    isUpstreamApi &&
+    detail?.paymentStatus === 'PAID' &&
+    (detail?.fulfillmentStatus === 'PENDING' || detail?.fulfillmentStatus === 'PROCESSING');
   const expiredMs = detail?.expiredAt ? new Date(detail.expiredAt).getTime() : 0;
   const remainingMs = expiredMs > 0 ? Math.max(0, expiredMs - nowMs) : 0;
   const isExpired = expiredMs > 0 && remainingMs <= 0;
@@ -158,6 +164,67 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isPendingPayment, isExpired]);
+
+  const pollUpstreamStatus = useCallback(
+    async (manual = false) => {
+      if (!orderNo) return;
+      if (manual) {
+        setUpstreamPolling(true);
+      }
+      try {
+        const status = await getOrderPaymentStatus(orderNo, false);
+        if (
+          status.orderStatus !== detail?.orderStatus ||
+          status.paymentStatus !== detail?.paymentStatus ||
+          status.fulfillmentStatus !== detail?.fulfillmentStatus
+        ) {
+          await loadDetail();
+        } else if (manual) {
+          await loadDetail();
+        }
+      } catch {
+        // 静默容错，等待下一次轮询
+      } finally {
+        if (manual) {
+          setUpstreamPolling(false);
+        }
+      }
+    },
+    [orderNo, detail, loadDetail],
+  );
+
+  const pollUpstreamRef = useRef(pollUpstreamStatus);
+  pollUpstreamRef.current = pollUpstreamStatus;
+
+  // 每 2 秒轮询 /payment-status?sync=false 自动切出卡态（UPSTREAM_API + PROCESSING/PENDING）
+  useEffect(() => {
+    if (!isUpstreamProcessing) {
+      return;
+    }
+    let inFlight = false;
+    const tick = async () => {
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      try {
+        await pollUpstreamRef.current(false);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const interval = window.setInterval(() => {
+      void tick();
+    }, 2000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        void tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [isUpstreamProcessing]);
 
   const handleMockComplete = async () => {
     const paymentNo = detail?.payment?.paymentNo;
@@ -300,11 +367,161 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
           />
         </div>
 
-        <OrderProgressSteps
-          orderStatus={detail.orderStatus}
-          paymentStatus={detail.paymentStatus}
-          fulfillmentStatus={detail.fulfillmentStatus}
-        />
+        {isUpstreamProcessing ? (
+          <div className="store-b-issuing-wrap" aria-live="polite">
+            {/* 桌面端横向 3 步进度条 */}
+            <div className="store-b-dsteps" aria-label="自动出卡进度">
+              <div className="store-b-dstep">
+                <span className="store-b-dot store-b-dot--done" aria-hidden="true">
+                  ✓
+                </span>
+                <div>
+                  <div className="store-b-dstep-title">1. 支付成功</div>
+                  <div className="store-b-dstep-sub">
+                    {formatShanghaiTime(detail.paidAt || detail.createdAt, true)} 已到账
+                  </div>
+                </div>
+              </div>
+              <div className="store-b-dstep">
+                <span className="store-b-dot store-b-dot--active" aria-hidden="true">
+                  2
+                </span>
+                <div>
+                  <div className="store-b-dstep-title is-active">2. 提取卡密中</div>
+                  <div className="store-b-dstep-sub">约 2~5 秒自动刷新</div>
+                </div>
+              </div>
+              <div className="store-b-dstep is-wait">
+                <span className="store-b-dot store-b-dot--wait" aria-hidden="true">
+                  3
+                </span>
+                <div>
+                  <div className="store-b-dstep-title">3. 出卡发邮件</div>
+                  <div className="store-b-dstep-sub">同步备份收货邮箱</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="store-b-dactive-card">
+              <div className="store-b-active-box" style={{ marginTop: 0 }}>
+                <div className="store-b-active-row">
+                  <span>● 正在为您分配专属卡密，页面自动刷新中…</span>
+                  <span className="store-b-mono">
+                    {detail.orderNo} · {formatPrice(detail.totalAmount, detail.currency)}
+                  </span>
+                </div>
+                <div className="store-b-active-sub">
+                  出卡完成后将在此直接展开「第 1 步复制卡密 + 第 2 步直达兑换页」，同时发邮件至{' '}
+                  {detail.emailMasked ?? '您的收货邮箱'}。
+                </div>
+              </div>
+            </div>
+
+            {/* 手机端竖向 3 步时间线 */}
+            <div className="store-b-timeline" aria-label="出卡步骤时间线">
+              <div className="store-b-tl-item">
+                <div className="store-b-tl-axis">
+                  <span className="store-b-dot store-b-dot--done" aria-hidden="true">
+                    ✓
+                  </span>
+                  <span className="store-b-tl-line store-b-tl-line--done" aria-hidden="true" />
+                </div>
+                <div className="store-b-tl-content">
+                  <div className="store-b-tl-title">
+                    <span>1. 支付成功，已确认收款</span>
+                    <span className="store-b-tl-time">
+                      {formatShanghaiTime(detail.paidAt || detail.createdAt, true).slice(-8)}
+                    </span>
+                  </div>
+                  <div className="store-b-tl-desc">
+                    {getPaymentChannelLabel(detail.payment?.channelType, detail.payment?.subChannel)}
+                    实付 {formatPrice(detail.totalAmount, detail.currency)} 已到账，订单已自动进入发卡队列。
+                  </div>
+                </div>
+              </div>
+
+              <div className="store-b-tl-item">
+                <div className="store-b-tl-axis">
+                  <span className="store-b-dot store-b-dot--active" aria-hidden="true">
+                    2
+                  </span>
+                  <span className="store-b-tl-line" aria-hidden="true" />
+                </div>
+                <div className="store-b-tl-content">
+                  <div className="store-b-tl-title">
+                    <span className="is-active">2. 正在向仓库提取专属卡密</span>
+                    <span className="store-b-tl-time is-active">进行中</span>
+                  </div>
+                  <div className="store-b-active-box">
+                    <div className="store-b-active-row">
+                      <span>● 正在自动出卡中…</span>
+                      <span>约 2~5 秒</span>
+                    </div>
+                    <div className="store-b-active-sub">
+                      页面每 2 秒自动刷新进度，请稍候片刻，无需重复付款。
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="store-b-tl-item">
+                <div className="store-b-tl-axis">
+                  <span className="store-b-dot store-b-dot--wait" aria-hidden="true">
+                    3
+                  </span>
+                </div>
+                <div className="store-b-tl-content">
+                  <div className="store-b-tl-title is-wait">
+                    <span>3. 出卡完成并同步发送邮件</span>
+                    <span className="store-b-tl-time">待完成</span>
+                  </div>
+                  <div className="store-b-tl-desc is-wait">
+                    完成后本页立刻展示卡密，并自动备份至 {detail.emailMasked ?? '您的收货邮箱'}。
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="store-b-reassure-bar">
+              <span>如页面超过 10 秒未跳转可手动刷新</span>
+              <button
+                type="button"
+                className="store-b-reassure-btn"
+                disabled={upstreamPolling}
+                onClick={() => void pollUpstreamStatus(true)}
+              >
+                {upstreamPolling ? '刷新中...' : '刷新进度'}
+              </button>
+            </div>
+          </div>
+        ) : isUpstreamApi && isDelivered ? (
+          <div className="store-b-hstepper" aria-label="订单已完成三步">
+            <div className="store-b-hstep">
+              <span className="store-b-hstep-dot" aria-hidden="true">
+                ✓
+              </span>
+              <span className="store-b-hstep-label">支付成功</span>
+            </div>
+            <div className="store-b-hstep">
+              <span className="store-b-hstep-dot" aria-hidden="true">
+                ✓
+              </span>
+              <span className="store-b-hstep-label">已提取卡密</span>
+            </div>
+            <div className="store-b-hstep">
+              <span className="store-b-hstep-dot" aria-hidden="true">
+                ✓
+              </span>
+              <span className="store-b-hstep-label">已发卡+邮件</span>
+            </div>
+          </div>
+        ) : (
+          <OrderProgressSteps
+            orderStatus={detail.orderStatus}
+            paymentStatus={detail.paymentStatus}
+            fulfillmentStatus={detail.fulfillmentStatus}
+          />
+        )}
 
         {/* Order Snapshot */}
         <div className="store-summary-box">
@@ -449,10 +666,36 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
 
         {/* Paid + Out of Stock Reassurance */}
         {isOutOfStock ? (
-          <div className="store-alert store-alert--warn">
-            <div className="store-alert-title">已确认收到您的付款 · 当前备货中</div>
-            当前备货中，店主补货后将自动发卡并邮件通知。系统已按付款顺序为您排入优先补发队列；如您不愿等待，可联系客服为您办理全额退款。
-          </div>
+          isUpstreamApi ? (
+            <div className="store-alert store-alert--warn">
+              <div className="store-alert-title">已确认收到您的付款 · 正在为您人工优先配货</div>
+              您的款项已安全到账，订单已自动进入人工优先配货队列。配货完成后本页将自动展示卡密，并同步发送至您的收货邮箱（
+              {detail.emailMasked ?? '已填写邮箱'}），请放心等待；如需加急或办理全额退款，请随时联系客服。
+              {contact?.email || contact?.wechat || contact?.tg ? (
+                <div style={{ marginTop: 6, fontSize: 12.5 }}>
+                  客服联系方式：
+                  {contact.wechat ? `微信 ${contact.wechat} ` : ''}
+                  {contact.tg ? `Telegram ${contact.tg} ` : ''}
+                  {contact.email ? `邮箱 ${contact.email}` : ''}
+                </div>
+              ) : null}
+              <div className="store-action-bar">
+                <button
+                  type="button"
+                  className="store-btn store-btn--ghost store-btn--sm"
+                  disabled={upstreamPolling}
+                  onClick={() => void pollUpstreamStatus(true)}
+                >
+                  {upstreamPolling ? '正在刷新...' : '刷新配货进度'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="store-alert store-alert--warn">
+              <div className="store-alert-title">已确认收到您的付款 · 当前备货中</div>
+              当前备货中，店主补货后将自动发卡并邮件通知。系统已按付款顺序为您排入优先补发队列；如您不愿等待，可联系客服为您办理全额退款。
+            </div>
+          )
         ) : null}
 
         {/* Manual Fulfillment In Progress */}

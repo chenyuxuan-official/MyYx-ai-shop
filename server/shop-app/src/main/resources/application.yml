@@ -83,3 +83,9 @@ shop:
       original-refund-enabled: ${SHOP_ZPAY_ORIGINAL_REFUND_ENABLED:false}
   demo-seed:
     enabled: ${SHOP_DEMO_SEED_ENABLED:false}
+  upstream:
+    allow-private-network: ${SHOP_UPSTREAM_ALLOW_PRIVATE_NETWORK:false}
+    connect-timeout-ms: ${SHOP_UPSTREAM_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${SHOP_UPSTREAM_READ_TIMEOUT_MS:15000}
+  alert:
+    owner-email: ${SHOP_OWNER_ALERT_EMAIL:}

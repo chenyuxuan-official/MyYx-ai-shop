@@ -9,6 +9,7 @@ import { OrderDetailPage } from './pages/OrderDetailPage';
 import { OrdersCenterPage } from './pages/OrdersCenterPage';
 import { PayReturnPage } from './pages/PayReturnPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
+import { RedeemPage } from './pages/RedeemPage';
 import { StorefrontPage } from './pages/StorefrontPage';
 
 const DEFAULT_SITE_CONFIG: SiteConfigVO = {
@@ -47,6 +48,14 @@ function StoreRoutes({ siteConfig }: { siteConfig: SiteConfigVO }) {
     return (
       <Layout siteConfig={siteConfig} hideAnnouncement>
         <ProductDetailPage specId={decodeURIComponent(productMatch[1])} />
+      </Layout>
+    );
+  }
+
+  if (path === '/redeem') {
+    return (
+      <Layout siteConfig={siteConfig} hideAnnouncement>
+        <RedeemPage siteConfig={siteConfig} />
       </Layout>
     );
   }

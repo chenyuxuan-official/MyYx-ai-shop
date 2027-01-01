@@ -9,6 +9,8 @@ import cn.mayouye.shop.infra.persistence.entity.OrderStatusLogEntity;
 import cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity;
 import cn.mayouye.shop.infra.persistence.entity.PaymentRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
+import cn.mayouye.shop.infra.persistence.entity.SpecFulfillmentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamFulfillmentRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
 import cn.mayouye.shop.infra.persistence.mapper.InventoryLogMapper;
@@ -17,6 +19,8 @@ import cn.mayouye.shop.infra.persistence.mapper.OrderStatusLogMapper;
 import cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper;
 import cn.mayouye.shop.infra.persistence.mapper.PaymentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
+import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamFulfillmentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
@@ -43,6 +47,7 @@ public class PaymentConfirmService {
     public enum ConfirmOutcome {
         DELIVERED,
         OUT_OF_STOCK,
+        UPSTREAM_PENDING,
         MANUAL_PENDING,
         DUPLICATE,
         DUPLICATE_PAYMENT,
@@ -61,6 +66,8 @@ public class PaymentConfirmService {
     private final ManualWorkOrderMapper manualWorkOrderMapper;
     private final OrderStatusLogMapper orderStatusLogMapper;
     private final OutboxTaskMapper outboxTaskMapper;
+    private final SpecFulfillmentMethodMapper specFulfillmentMethodMapper;
+    private final UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper;
     private final OutboxDispatcher outboxDispatcher;
 
     public PaymentConfirmService(
@@ -72,6 +79,8 @@ public class PaymentConfirmService {
             ManualWorkOrderMapper manualWorkOrderMapper,
             OrderStatusLogMapper orderStatusLogMapper,
             OutboxTaskMapper outboxTaskMapper,
+            SpecFulfillmentMethodMapper specFulfillmentMethodMapper,
+            UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper,
             OutboxDispatcher outboxDispatcher) {
         this.shopOrderMapper = shopOrderMapper;
         this.paymentRecordMapper = paymentRecordMapper;
@@ -81,6 +90,8 @@ public class PaymentConfirmService {
         this.manualWorkOrderMapper = manualWorkOrderMapper;
         this.orderStatusLogMapper = orderStatusLogMapper;
         this.outboxTaskMapper = outboxTaskMapper;
+        this.specFulfillmentMethodMapper = specFulfillmentMethodMapper;
+        this.upstreamFulfillmentRecordMapper = upstreamFulfillmentRecordMapper;
         this.outboxDispatcher = outboxDispatcher;
     }
 
@@ -267,6 +278,55 @@ public class PaymentConfirmService {
                 return new ConfirmResult(
                         ConfirmOutcome.OUT_OF_STOCK, order.getId(), order.getOrderNo(), null, oosTask.getId());
             }
+        } else if ("UPSTREAM_API".equals(order.getFulfillmentType())) {
+            // 上游 API 自动发卡：事务内严禁任何外部 HTTP I/O，写独立采购记录 + Outbox 后 afterCommit 异步拉卡
+            SpecFulfillmentMethodEntity sfm = specFulfillmentMethodMapper.selectOne(
+                    new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                            .eq(SpecFulfillmentMethodEntity::getSpecId, order.getSpecId())
+                            .eq(SpecFulfillmentMethodEntity::getMethodId, order.getFulfillmentMethodId())
+                            .last("LIMIT 1"));
+
+            order.setOrderStatus("PAID");
+            order.setFulfillmentStatus("PROCESSING");
+            order.setNeedsAttention(0);
+            order.setAttentionReason(null);
+            shopOrderMapper.updateById(order);
+
+            UpstreamFulfillmentRecordEntity existingRec = upstreamFulfillmentRecordMapper.selectOne(
+                    new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                            .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId())
+                            .last("LIMIT 1"));
+            if (existingRec == null) {
+                UpstreamFulfillmentRecordEntity rec = new UpstreamFulfillmentRecordEntity();
+                rec.setOrderId(order.getId());
+                rec.setOrderNo(order.getOrderNo());
+                rec.setChannelId(sfm == null ? null : sfm.getUpstreamChannelId());
+                rec.setUpstreamProductId(sfm == null || sfm.getUpstreamProductId() == null ? "" : sfm.getUpstreamProductId());
+                rec.setUpstreamSkuId(sfm == null || sfm.getUpstreamSkuId() == null ? "" : sfm.getUpstreamSkuId());
+                rec.setUpstreamOrderId("");
+                rec.setSourceType("UPSTREAM_API");
+                rec.setStatus("PENDING");
+                rec.setMaxCostPriceSnapshot(sfm == null ? null : sfm.getMaxCostPrice());
+                rec.setKeyVersion(1);
+                rec.setCodeHash("");
+                rec.setCodeMask("");
+                rec.setRedeemUrlOverride("");
+                rec.setFailureCode("");
+                rec.setFailureMessage("");
+                rec.setAttemptCount(0);
+                rec.setCreatedAt(now);
+                rec.setUpdatedAt(now);
+                upstreamFulfillmentRecordMapper.insert(rec);
+            }
+
+            insertStatusLog(order, fromOrderStatus, fromPaymentStatus, fromFulfillmentStatus,
+                    effectiveSource, "Payment confirmed and queued for upstream API fulfillment");
+
+            OutboxTaskEntity upstreamTask = insertUpstreamFulfillOutboxTask(order, now);
+            outboxDispatcher.triggerAfterCommit(upstreamTask.getId());
+
+            return new ConfirmResult(
+                    ConfirmOutcome.UPSTREAM_PENDING, order.getId(), order.getOrderNo(), null, upstreamTask.getId());
         } else {
             // 人工代充：同事务激活/建唯一 manual_work_order + 受理邮件 Outbox
             order.setOrderStatus("PAID");
@@ -366,6 +426,31 @@ public class PaymentConfirmService {
         task.setStatus("PENDING");
         task.setAttempts(0);
         task.setMaxAttempts(5);
+        task.setNextRetryAt(now);
+        task.setLastError("");
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
+        outboxTaskMapper.insert(task);
+        return task;
+    }
+
+    private OutboxTaskEntity insertUpstreamFulfillOutboxTask(ShopOrderEntity order, Instant now) {
+        OutboxTaskEntity task = new OutboxTaskEntity();
+        task.setIdempotencyKey("UPSTREAM_FULFILL:" + order.getId());
+        task.setTaskType("UPSTREAM_FULFILL");
+        task.setBusinessId(order.getOrderNo());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("orderId", order.getId());
+        payload.put("orderNo", order.getOrderNo());
+        try {
+            task.setPayloadJson(OBJECT_MAPPER.writeValueAsString(payload));
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize upstream outbox payload", ex);
+        }
+        task.setStatus("PENDING");
+        task.setAttempts(0);
+        // 严禁盲目自动重试上游下单扣款，单次交由 Handler 精准执行先查单/熔断/转待办
+        task.setMaxAttempts(1);
         task.setNextRetryAt(now);
         task.setLastError("");
         task.setCreatedAt(now);

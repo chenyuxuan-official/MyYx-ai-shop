@@ -25,7 +25,7 @@ interface CatalogRow {
 }
 
 function getFulfillmentTypeLabel(type: string): string {
-  if (type === 'VOUCHER') {
+  if (type === 'VOUCHER' || type === 'UPSTREAM_API') {
     return '自动发卡';
   }
   if (type === 'MANUAL') {

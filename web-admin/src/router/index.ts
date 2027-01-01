@@ -7,6 +7,7 @@ export type RouteName =
   | 'order-detail'
   | 'vouchers'
   | 'catalog'
+  | 'settings-upstream'
   | 'settings-payments'
   | 'settings-site'
   | 'settings-security'
@@ -138,6 +139,16 @@ function matchPath(pathname: string, search: string): RouteMatch {
       query,
       title: '商品与分类',
       menuKey: '/catalog',
+    };
+  }
+  if (normalized === '/settings/upstream') {
+    return {
+      name: 'settings-upstream',
+      path: '/settings/upstream',
+      params: {},
+      query,
+      title: '上游渠道看板',
+      menuKey: '/settings/upstream',
     };
   }
   if (normalized === '/settings/payments') {

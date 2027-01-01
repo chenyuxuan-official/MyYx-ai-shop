@@ -94,7 +94,7 @@ public class PaymentCallbackService {
         PaymentConfirmService.ConfirmResult confirmResult = paymentConfirmService.confirm(
                 paymentNo, callbackAmount, channelTradeNo, "CALLBACK");
         String processResult = switch (confirmResult.outcome()) {
-            case DELIVERED, OUT_OF_STOCK, MANUAL_PENDING -> "SUCCESS";
+            case DELIVERED, OUT_OF_STOCK, UPSTREAM_PENDING, MANUAL_PENDING -> "SUCCESS";
             case DUPLICATE -> "DUPLICATE";
             case DUPLICATE_PAYMENT, PAID_AFTER_CANCEL -> "ANOMALY";
             case AMOUNT_MISMATCH -> "REJECTED_AMOUNT";

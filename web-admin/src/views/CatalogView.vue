@@ -10,6 +10,8 @@ import type {
   SpecDetailVO,
   SpecFulfillmentBindingVO,
   SpecSummaryVO,
+  UpstreamChannelVO,
+  UpstreamSkuVO,
   VoucherPoolVO,
 } from '@shop/api-types';
 import {
@@ -19,9 +21,11 @@ import {
   deleteCategory,
   deleteSpec,
   getSpecDetail,
+  getUpstreamChannelDashboard,
   listCategories,
   listPaymentMethods,
   listSpecs,
+  listUpstreamChannelSkus,
   listVoucherPools,
   offlineSpec,
   publishSpec,
@@ -30,10 +34,10 @@ import {
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
 import { currentRoute, navigateTo } from '../router';
-import { formatAmount, formatShanghaiTime, getSpecStatusMeta } from '../utils/format';
+import { formatAmount, formatShanghaiTime, getSpecStatusMeta, toSafeNumber } from '../utils/format';
 
 type ActiveTab = 'specs' | 'categories';
-type FulfillmentChoice = 'AUTO_CARD' | 'MANUAL_TOPUP';
+type FulfillmentChoice = 'AUTO_CARD' | 'UPSTREAM_API' | 'MANUAL_TOPUP';
 
 interface BuyerFieldRow {
   key: string;
@@ -49,6 +53,9 @@ const categories = ref<AdminCategoryVO[]>([]);
 const specs = ref<SpecSummaryVO[]>([]);
 const voucherPools = ref<VoucherPoolVO[]>([]);
 const paymentMethods = ref<PaymentMethodAdminVO[]>([]);
+const upstreamChannels = ref<UpstreamChannelVO[]>([]);
+const upstreamSkus = ref<UpstreamSkuVO[]>([]);
+const upstreamSkusLoading = ref(false);
 
 // 列表筛选
 const selectedCategoryId = ref<string>('ALL');
@@ -93,6 +100,9 @@ function resolveFulfillmentKind(
   binding: SpecFulfillmentBindingVO | null,
 ): FulfillmentChoice | null {
   if (!binding) return null;
+  if (binding.fulfillmentType === 'UPSTREAM_API' || binding.methodType === 'UPSTREAM_API') {
+    return 'UPSTREAM_API';
+  }
   if (binding.fulfillmentType === 'MANUAL_TOPUP' || binding.methodType === 'MANUAL') {
     return 'MANUAL_TOPUP';
   }
@@ -155,17 +165,19 @@ async function loadAll(): Promise<void> {
   const seq = ++loadSeq;
   loading.value = true;
   try {
-    const [catList, specList, poolList, payList] = await Promise.all([
+    const [catList, specList, poolList, payList, upstreamDash] = await Promise.all([
       listCategories(),
       listSpecs(undefined, showArchived.value),
       listVoucherPools(),
       listPaymentMethods(),
+      getUpstreamChannelDashboard().catch(() => null),
     ]);
     if (seq !== loadSeq) return;
     categories.value = catList;
     specs.value = specList;
     voucherPools.value = poolList;
     paymentMethods.value = payList;
+    upstreamChannels.value = upstreamDash?.channels ?? [];
   } catch (err) {
     if (seq !== loadSeq) return;
     ElMessage.error(getErrorMessage(err, '加载商品与分类数据失败'));
@@ -173,6 +185,22 @@ async function loadAll(): Promise<void> {
     if (seq === loadSeq) {
       loading.value = false;
     }
+  }
+}
+
+async function loadUpstreamSkusForChannel(channelId: string): Promise<void> {
+  if (!channelId) {
+    upstreamSkus.value = [];
+    return;
+  }
+  upstreamSkusLoading.value = true;
+  try {
+    upstreamSkus.value = await listUpstreamChannelSkus(channelId, { availableOnly: false });
+  } catch (err) {
+    upstreamSkus.value = [];
+    ElMessage.error(getErrorMessage(err, '加载该渠道已同步 SKU 失败'));
+  } finally {
+    upstreamSkusLoading.value = false;
   }
 }
 
@@ -245,6 +273,7 @@ const specDrawerLoading = ref(false);
 const specSaving = ref(false);
 const editingSpecId = ref<string | null>(null);
 const editingSpecStatus = ref<string>('DRAFT');
+const editingLocalVoucherCount = ref<number>(0);
 const advancedPanels = ref<string[]>([]);
 
 const specForm = reactive({
@@ -262,16 +291,74 @@ const specForm = reactive({
   redeemBtnText: '',
   redeemGuide: '',
   demoVideoUrl: '',
-  // 发货方式二选一
+  // 发货方式三选一
   fulfillmentType: 'AUTO_CARD' as FulfillmentChoice,
   autoDescription: '',
   allowBackorder: false,
+  upstreamDescription: '',
+  upstreamChannelId: '',
+  upstreamSkuId: '',
+  upstreamProductId: '',
+  maxCostPrice: undefined as number | undefined,
+  upstreamCurrentPriceSnapshot: null as string | null,
   manualDescription: '',
   manualDailyLimit: undefined as number | undefined,
   manualTotalLimit: undefined as number | undefined,
   // 支付渠道
   paymentMethodIds: [] as string[],
 });
+
+const selectedUpstreamChannel = computed(
+  () => upstreamChannels.value.find((ch) => ch.id === specForm.upstreamChannelId) ?? null,
+);
+
+const selectedUpstreamSku = computed(
+  () => upstreamSkus.value.find((sku) => sku.upstreamSkuId === specForm.upstreamSkuId) ?? null,
+);
+
+const upstreamCurrentPriceNum = computed<number | null>(() => {
+  if (selectedUpstreamSku.value?.upstreamPrice) {
+    return toSafeNumber(selectedUpstreamSku.value.upstreamPrice);
+  }
+  if (specForm.upstreamCurrentPriceSnapshot) {
+    return toSafeNumber(specForm.upstreamCurrentPriceSnapshot);
+  }
+  return null;
+});
+
+const estimatedGrossProfit = computed<number | null>(() => {
+  if (upstreamCurrentPriceNum.value === null) return null;
+  return Number((toSafeNumber(specForm.price) - upstreamCurrentPriceNum.value).toFixed(2));
+});
+
+const estimatedGrossMarginPct = computed<number | null>(() => {
+  const sale = toSafeNumber(specForm.price);
+  if (estimatedGrossProfit.value === null || sale <= 0) return null;
+  return Math.round((estimatedGrossProfit.value / sale) * 100);
+});
+
+const minGuaranteedProfit = computed<number | null>(() => {
+  if (specForm.maxCostPrice === undefined || specForm.maxCostPrice === null) return null;
+  return Number((toSafeNumber(specForm.price) - toSafeNumber(specForm.maxCostPrice)).toFixed(2));
+});
+
+function handleUpstreamChannelChange(channelId: string): void {
+  specForm.upstreamSkuId = '';
+  specForm.upstreamProductId = '';
+  specForm.upstreamCurrentPriceSnapshot = null;
+  void loadUpstreamSkusForChannel(channelId);
+}
+
+function handleUpstreamSkuChange(skuId: string): void {
+  const sku = upstreamSkus.value.find((item) => item.upstreamSkuId === skuId);
+  if (sku) {
+    specForm.upstreamProductId = sku.upstreamProductId ?? '';
+    specForm.upstreamCurrentPriceSnapshot = sku.upstreamPrice ?? null;
+  } else {
+    specForm.upstreamProductId = '';
+    specForm.upstreamCurrentPriceSnapshot = null;
+  }
+}
 
 const buyerFields = ref<BuyerFieldRow[]>([]);
 
@@ -376,7 +463,9 @@ function getDefaultEnabledPaymentIds(): string[] {
 function resetSpecForm(): void {
   editingSpecId.value = null;
   editingSpecStatus.value = 'DRAFT';
+  editingLocalVoucherCount.value = 0;
   advancedPanels.value = [];
+  upstreamSkus.value = [];
 
   const activeCategory = categories.value.find((c) => c.status !== 'OFFLINE') ?? categories.value[0];
   specForm.categoryId =
@@ -396,6 +485,12 @@ function resetSpecForm(): void {
   specForm.fulfillmentType = 'AUTO_CARD';
   specForm.autoDescription = '付款后秒发卡密与兑换指引，同步发送至收货邮箱';
   specForm.allowBackorder = false;
+  specForm.upstreamDescription = '付款后 2~5 秒自动向合作货源提取专属卡密并发送邮件';
+  specForm.upstreamChannelId = upstreamChannels.value.find((c) => c.active)?.id ?? '';
+  specForm.upstreamSkuId = '';
+  specForm.upstreamProductId = '';
+  specForm.maxCostPrice = undefined;
+  specForm.upstreamCurrentPriceSnapshot = null;
   specForm.manualDescription = '付款后店主人工接单处理，支持交付后一键擦除敏感资料';
   specForm.manualDailyLimit = undefined;
   specForm.manualTotalLimit = undefined;
@@ -438,6 +533,11 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
   try {
     const detail: SpecDetailVO = await getSpecDetail(spec.id);
     editingSpecStatus.value = detail.status ?? 'DRAFT';
+    editingLocalVoucherCount.value =
+      detail.localAvailableVoucherCount ??
+      spec.localAvailableVoucherCount ??
+      voucherPoolBySpecId.value.get(spec.id)?.availableCount ??
+      0;
     specForm.categoryId = detail.categoryId ?? spec.categoryId ?? '';
     specForm.name = detail.name ?? '';
     specForm.price = detail.price ? Number(detail.price) : 0;
@@ -464,6 +564,22 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
     if (kind === 'AUTO_CARD') {
       specForm.autoDescription = primary?.description ?? '';
       specForm.allowBackorder = Boolean(primary?.allowBackorder);
+    } else if (kind === 'UPSTREAM_API') {
+      specForm.allowBackorder = false;
+      specForm.upstreamDescription = primary?.description ?? '';
+      specForm.upstreamChannelId = primary?.upstreamChannelId ?? '';
+      specForm.upstreamSkuId = primary?.upstreamSkuId ?? '';
+      specForm.upstreamProductId = primary?.upstreamProductId ?? '';
+      specForm.maxCostPrice =
+        primary?.maxCostPrice !== undefined &&
+        primary?.maxCostPrice !== null &&
+        primary?.maxCostPrice !== ''
+          ? Number(primary.maxCostPrice)
+          : undefined;
+      specForm.upstreamCurrentPriceSnapshot = primary?.upstreamCurrentPrice ?? null;
+      if (specForm.upstreamChannelId) {
+        void loadUpstreamSkusForChannel(specForm.upstreamChannelId);
+      }
     } else {
       specForm.allowBackorder = false;
       specForm.manualDescription = primary?.description ?? '';
@@ -491,30 +607,46 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
 }
 
 function buildSpecPayload(): SpecBody {
-  const inlineItem: InlineFulfillmentCommand =
-    specForm.fulfillmentType === 'AUTO_CARD'
-      ? {
-          fulfillmentType: 'AUTO_CARD',
-          description: specForm.autoDescription.trim() || undefined,
-          allowBackorder: Boolean(specForm.allowBackorder),
-          active: true,
-          sortOrder: 0,
-        }
-      : {
-          fulfillmentType: 'MANUAL_TOPUP',
-          description: specForm.manualDescription.trim() || undefined,
-          dailyLimit:
-            specForm.manualDailyLimit !== undefined && specForm.manualDailyLimit > 0
-              ? Math.floor(specForm.manualDailyLimit)
-              : undefined,
-          totalLimit:
-            specForm.manualTotalLimit !== undefined && specForm.manualTotalLimit > 0
-              ? Math.floor(specForm.manualTotalLimit)
-              : undefined,
-          requiredFieldsJson: serializeBuyerFields(),
-          active: true,
-          sortOrder: 0,
-        };
+  let inlineItem: InlineFulfillmentCommand;
+  if (specForm.fulfillmentType === 'AUTO_CARD') {
+    inlineItem = {
+      fulfillmentType: 'AUTO_CARD',
+      description: specForm.autoDescription.trim() || undefined,
+      allowBackorder: Boolean(specForm.allowBackorder),
+      active: true,
+      sortOrder: 0,
+    };
+  } else if (specForm.fulfillmentType === 'UPSTREAM_API') {
+    inlineItem = {
+      fulfillmentType: 'UPSTREAM_API',
+      description: specForm.upstreamDescription.trim() || undefined,
+      upstreamChannelId: specForm.upstreamChannelId || undefined,
+      upstreamSkuId: specForm.upstreamSkuId || undefined,
+      upstreamProductId: specForm.upstreamProductId || undefined,
+      maxCostPrice:
+        specForm.maxCostPrice !== undefined && !Number.isNaN(specForm.maxCostPrice)
+          ? Number(specForm.maxCostPrice)
+          : undefined,
+      active: true,
+      sortOrder: 0,
+    };
+  } else {
+    inlineItem = {
+      fulfillmentType: 'MANUAL_TOPUP',
+      description: specForm.manualDescription.trim() || undefined,
+      dailyLimit:
+        specForm.manualDailyLimit !== undefined && specForm.manualDailyLimit > 0
+          ? Math.floor(specForm.manualDailyLimit)
+          : undefined,
+      totalLimit:
+        specForm.manualTotalLimit !== undefined && specForm.manualTotalLimit > 0
+          ? Math.floor(specForm.manualTotalLimit)
+          : undefined,
+      requiredFieldsJson: serializeBuyerFields(),
+      active: true,
+      sortOrder: 0,
+    };
+  }
 
   return {
     categoryId: specForm.categoryId,
@@ -550,6 +682,16 @@ async function submitSpec(publishImmediately: boolean): Promise<void> {
   if (specForm.price === undefined || specForm.price <= 0) {
     ElMessage.warning('请填写大于 0 的商品售价');
     return;
+  }
+  if (specForm.fulfillmentType === 'UPSTREAM_API') {
+    if (!specForm.upstreamChannelId) {
+      ElMessage.warning('请选择绑定的上游渠道');
+      return;
+    }
+    if (!specForm.upstreamSkuId) {
+      ElMessage.warning('请选择绑定的上游商品 SKU');
+      return;
+    }
   }
   if (specForm.fulfillmentType === 'MANUAL_TOPUP') {
     const duplicateKey = findDuplicateBuyerFieldKey();
@@ -873,13 +1015,19 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="发货方式" width="130">
+          <el-table-column label="发货方式" width="145">
             <template #default="{ row }">
               <span
                 v-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
                 class="fulfill-tag is-auto"
               >
-                自动发卡
+                本地卡密
+              </span>
+              <span
+                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'UPSTREAM_API'"
+                class="fulfill-tag is-upstream"
+              >
+                ⚡ 上游 API
               </span>
               <span
                 v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'MANUAL_TOPUP'"
@@ -891,9 +1039,25 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="库存 / 额度状态" min-width="215">
+          <el-table-column label="库存 / 额度状态" min-width="225">
             <template #default="{ row }">
               <span v-if="isArchivedSpec(row)" class="muted-text">已归档停售</span>
+              <template
+                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'UPSTREAM_API'"
+              >
+                <div class="stock-row">
+                  <span class="status-dot is-ok" />
+                  <span class="muted-text" style="color: var(--admin-text-secondary)">
+                    {{ resolvePrimaryFulfillment(row.fulfillmentMethods)?.upstreamSkuName || '已绑定上游 SKU' }}
+                  </span>
+                  <span
+                    v-if="resolvePrimaryFulfillment(row.fulfillmentMethods)?.maxCostPrice"
+                    class="backorder-tag mono-text"
+                  >
+                    限价 {{ formatAmount(resolvePrimaryFulfillment(row.fulfillmentMethods)?.maxCostPrice) }}
+                  </span>
+                </div>
+              </template>
               <template
                 v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
               >
@@ -1063,19 +1227,26 @@ onMounted(() => {
       </el-card>
     </template>
 
-    <!-- 新建 / 编辑商品抽屉（二选一极简版） -->
+    <!-- 新建 / 编辑商品抽屉（三选一分段式） -->
     <el-drawer
       v-model="specDrawerVisible"
-      size="560px"
+      size="620px"
       destroy-on-close
       class="spec-drawer"
     >
       <template #header>
-        <div>
-          <div class="drawer-heading">{{ editingSpecId ? '编辑商品' : '新建商品' }}</div>
-          <div class="drawer-sub">
-            分类直挂 · 自动发卡与人工代充二选一，无需先建发货模板
+        <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; padding-right: 12px">
+          <div>
+            <div class="drawer-heading">
+              {{ editingSpecId ? `编辑商品 · ${specForm.name || ''}` : '新建商品' }}
+            </div>
+            <div class="drawer-sub">
+              分类直挂 · 本地卡密 / 上游 API / 人工代充三选一
+            </div>
           </div>
+          <span v-if="specForm.price > 0" class="section-pill mono-text">
+            店铺售价 {{ formatAmount(specForm.price) }}
+          </span>
         </div>
       </template>
 
@@ -1206,40 +1377,42 @@ onMounted(() => {
           </el-collapse>
         </div>
 
-        <!-- 2. 发货方式二选一 -->
+        <!-- 2. 发货方式三选一（分段式） -->
         <div class="form-section">
           <div class="section-head">
-            <span class="section-title">2. 发货方式（二选一）</span>
+            <span class="section-title">2. 发货方式（三选一）</span>
             <span class="muted-text">每个商品固定对应一种履约方式</span>
           </div>
 
-          <div class="fulfill-radio-grid">
+          <div class="seg-bar" role="radiogroup" aria-label="发货方式三选一">
             <button
               type="button"
-              class="fulfill-choice-card"
-              :class="{ 'is-selected': specForm.fulfillmentType === 'AUTO_CARD' }"
+              class="seg-item"
+              :class="{ 'is-active': specForm.fulfillmentType === 'AUTO_CARD' }"
               @click="specForm.fulfillmentType = 'AUTO_CARD'"
             >
-              <div class="choice-head">
-                <span class="choice-icon">⚡</span>
-                <span class="choice-title">自动发卡</span>
-                <span class="choice-radio" />
-              </div>
-              <div class="choice-desc">付款后秒发卡密与邮件，24h 无人值守</div>
+              本地卡密发卡
             </button>
-
             <button
               type="button"
-              class="fulfill-choice-card"
-              :class="{ 'is-selected': specForm.fulfillmentType === 'MANUAL_TOPUP' }"
+              class="seg-item"
+              :class="{ 'is-active': specForm.fulfillmentType === 'UPSTREAM_API' }"
+              @click="
+                specForm.fulfillmentType = 'UPSTREAM_API';
+                if (specForm.upstreamChannelId && upstreamSkus.length === 0) {
+                  void loadUpstreamSkusForChannel(specForm.upstreamChannelId);
+                }
+              "
+            >
+              ⚡ 上游 API 自动发卡
+            </button>
+            <button
+              type="button"
+              class="seg-item"
+              :class="{ 'is-active': specForm.fulfillmentType === 'MANUAL_TOPUP' }"
               @click="specForm.fulfillmentType = 'MANUAL_TOPUP'"
             >
-              <div class="choice-head">
-                <span class="choice-icon">✦</span>
-                <span class="choice-title">人工代充</span>
-                <span class="choice-radio" />
-              </div>
-              <div class="choice-desc">收集买家账号信息，店主接单代充</div>
+              人工代充
             </button>
           </div>
 
@@ -1267,6 +1440,174 @@ onMounted(() => {
             </el-form>
             <div class="auto-pool-tip">
               系统将自动为该商品维护 1:1 专属卡密池，保存后直接前往「卡密管理」批量导入卡密即可。
+            </div>
+          </div>
+
+          <!-- 上游 API 自动发卡配置区 -->
+          <div v-else-if="specForm.fulfillmentType === 'UPSTREAM_API'" class="fulfill-detail-panel">
+            <!-- 剩卡防呆确认卡 -->
+            <div v-if="editingLocalVoucherCount > 0" class="stock-guard-card">
+              <div class="stock-guard-text">
+                <strong>⚠ 本地卡密池仍有 {{ editingLocalVoucherCount }} 张未发剩卡</strong>
+                <div>切换后本地剩卡将保留不删、暂停自动发放，绝不与上游卡密混池。</div>
+              </div>
+              <el-button
+                size="small"
+                style="border-color: #f59e0b; color: #92400e; flex-shrink: 0"
+                @click="
+                  specDrawerVisible = false;
+                  navigateTo('/vouchers', { query: { specId: editingSpecId || undefined } });
+                "
+              >
+                查看这 {{ editingLocalVoucherCount }} 张 →
+              </el-button>
+            </div>
+
+            <el-form label-position="top">
+              <div class="upstream-select-grid">
+                <el-form-item label="上游渠道" required>
+                  <el-select
+                    v-model="specForm.upstreamChannelId"
+                    placeholder="选择上游渠道"
+                    style="width: 100%"
+                    @change="handleUpstreamChannelChange"
+                  >
+                    <el-option
+                      v-for="ch in upstreamChannels"
+                      :key="ch.id"
+                      :label="`${ch.name || ch.id || ''}${ch.active ? '' : '（已停用）'}`"
+                      :value="ch.id || ''"
+                    />
+                  </el-select>
+                </el-form-item>
+
+                <el-form-item label="绑定上游商品 SKU" required>
+                  <el-select
+                    v-model="specForm.upstreamSkuId"
+                    v-loading="upstreamSkusLoading"
+                    filterable
+                    placeholder="选择已同步 SKU"
+                    style="width: 100%"
+                    @change="handleUpstreamSkuChange"
+                  >
+                    <el-option
+                      v-for="sku in upstreamSkus"
+                      :key="sku.upstreamSkuId"
+                      :label="`${sku.productName || ''}${sku.skuName ? ' · ' + sku.skuName : ''} · ${formatAmount(sku.upstreamPrice, sku.currency)}`"
+                      :value="sku.upstreamSkuId || ''"
+                      :disabled="sku.available === false"
+                    />
+                  </el-select>
+                </el-form-item>
+              </div>
+
+              <!-- 实时毛利与防涨价保底三栏卡 -->
+              <div class="margin-box">
+                <div>
+                  <div class="margin-k">上游实时拿货价</div>
+                  <div class="margin-v mono-text">
+                    {{
+                      upstreamCurrentPriceNum !== null
+                        ? formatAmount(upstreamCurrentPriceNum)
+                        : '--'
+                    }}
+                  </div>
+                </div>
+                <div>
+                  <div class="margin-k">当前单笔预计毛利</div>
+                  <div
+                    class="margin-v mono-text"
+                    :class="
+                      estimatedGrossProfit === null
+                        ? ''
+                        : estimatedGrossProfit >= 0
+                          ? 'is-ok'
+                          : 'is-danger'
+                    "
+                  >
+                    <template v-if="estimatedGrossProfit !== null">
+                      {{ estimatedGrossProfit >= 0 ? '+' : '' }}{{ formatAmount(estimatedGrossProfit) }}
+                      <span v-if="estimatedGrossMarginPct !== null" style="font-size: 11px">
+                        ({{ estimatedGrossMarginPct }}%)
+                      </span>
+                    </template>
+                    <template v-else>--</template>
+                  </div>
+                </div>
+                <div>
+                  <div class="margin-k">防涨价保底毛利</div>
+                  <div
+                    class="margin-v mono-text"
+                    :class="
+                      minGuaranteedProfit === null
+                        ? ''
+                        : minGuaranteedProfit >= 0
+                          ? 'is-accent'
+                          : 'is-danger'
+                    "
+                  >
+                    <template v-if="minGuaranteedProfit !== null">
+                      ≥ {{ formatAmount(minGuaranteedProfit) }}
+                    </template>
+                    <template v-else>未设熔断</template>
+                  </div>
+                </div>
+              </div>
+
+              <el-form-item style="margin-top: 12px">
+                <template #label>
+                  <div style="display: flex; justify-content: space-between; width: 100%">
+                    <span>最高允许进货价（防涨价拦截线）</span>
+                    <span style="color: #b45309; font-size: 11.5px">超价自动拦截进待办</span>
+                  </div>
+                </template>
+                <el-input-number
+                  v-model="specForm.maxCostPrice"
+                  :min="0.01"
+                  :max="99999"
+                  :precision="2"
+                  :step="1"
+                  placeholder="留空不限制，建议设为售价以下"
+                  controls-position="right"
+                  style="width: 100%"
+                />
+                <div class="muted-text" style="margin-top: 4px">
+                  拉卡前若上游实时进货价高于此红线，系统自动拦截不扣款并邮件告警店主。
+                </div>
+              </el-form-item>
+
+              <el-form-item label="前台交付说明（选填）">
+                <el-input
+                  v-model="specForm.upstreamDescription"
+                  placeholder="如：付款后 2~5 秒自动提取专属卡密并发送邮件"
+                />
+              </el-form-item>
+            </el-form>
+
+            <div class="auto-pool-tip">
+              <template v-if="selectedUpstreamChannel">
+                当前渠道核销模式：
+                <strong>
+                  {{
+                    selectedUpstreamChannel.redeemMode === 'IN_SITE_PROXY'
+                      ? '站内直充代理（零跳转 /redeem）'
+                      : `外部白标页（${selectedUpstreamChannel.externalRedeemUrl || '未配置网址'}）`
+                  }}
+                </strong>
+              </template>
+              <template v-else>
+                尚未配置上游渠道？可先前往
+                <button
+                  type="button"
+                  class="inline-link"
+                  @click="
+                    specDrawerVisible = false;
+                    navigateTo('/settings/upstream');
+                  "
+                >
+                  上游渠道看板 →
+                </button>
+              </template>
             </div>
           </div>
 
@@ -1738,6 +2079,12 @@ onMounted(() => {
   border: 1px solid var(--admin-accent-border);
 }
 
+.fulfill-tag.is-upstream {
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
 .fulfill-tag.is-manual {
   background: #f4f1ea;
   color: #4a443d;
@@ -1883,6 +2230,94 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 600;
   color: var(--admin-text-secondary);
+}
+
+/* 分段式 3 选 1 + 毛利测算 + 剩卡防呆 */
+.seg-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  background: #f2ebe0;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.seg-item {
+  border: none;
+  background: transparent;
+  text-align: center;
+  padding: 9px 6px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #575049;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.seg-item.is-active {
+  background: #ffffff;
+  color: var(--admin-accent-dark);
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(28, 25, 23, 0.08);
+}
+
+.stock-guard-card {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 11px;
+  padding: 11px 13px;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.stock-guard-text {
+  font-size: 12px;
+  color: #92400e;
+  line-height: 1.5;
+}
+
+.upstream-select-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
+}
+
+.margin-box {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  background: linear-gradient(135deg, #fffdf9, #fdf3e3);
+  border: 1px solid var(--admin-accent-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.margin-k {
+  font-size: 11px;
+  color: #78716c;
+}
+
+.margin-v {
+  font-size: 16px;
+  font-weight: 800;
+  margin-top: 2px;
+  color: var(--admin-text-primary);
+}
+
+.margin-v.is-ok {
+  color: #15803d;
+}
+
+.margin-v.is-accent {
+  color: var(--admin-accent);
+}
+
+.margin-v.is-danger {
+  color: #dc2626;
 }
 
 /* 发货方式二选一卡片 */

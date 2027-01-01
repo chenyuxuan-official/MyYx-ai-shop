@@ -203,6 +203,13 @@ public class AdminPaymentAndOpsService {
             String contentType,
             byte[] content) {}
 
+    public record AdminSiteConfigVO(
+            String siteName,
+            String announcement,
+            SiteConfigVO.SupportContactVO supportContact,
+            List<String> upcomingBrands,
+            String ownerAlertEmail) {}
+
     public record UpdateSiteConfigCommand(
             String siteName,
             String announcement,
@@ -210,7 +217,20 @@ public class AdminPaymentAndOpsService {
             String supportWechat,
             String supportEmail,
             String supportHours,
-            List<String> upcomingBrands) {}
+            List<String> upcomingBrands,
+            String ownerAlertEmail) {
+
+        public UpdateSiteConfigCommand(
+                String siteName,
+                String announcement,
+                String supportTg,
+                String supportWechat,
+                String supportEmail,
+                String supportHours,
+                List<String> upcomingBrands) {
+            this(siteName, announcement, supportTg, supportWechat, supportEmail, supportHours, upcomingBrands, null);
+        }
+    }
 
     public record OutboxTaskVO(
             String id,
@@ -891,12 +911,22 @@ public class AdminPaymentAndOpsService {
 
     // ==================== Site Config ====================
 
-    public SiteConfigVO getSiteConfig() {
-        return siteConfigService.loadFromDb();
+    public AdminSiteConfigVO getSiteConfig() {
+        SiteConfigVO base = siteConfigService.loadFromDb();
+        SiteSettingEntity alertRow = siteSettingMapper.selectOne(new LambdaQueryWrapper<SiteSettingEntity>()
+                .eq(SiteSettingEntity::getSettingKey, "owner_alert_email")
+                .last("LIMIT 1"));
+        String ownerAlertEmail = alertRow == null || alertRow.getSettingValue() == null ? "" : alertRow.getSettingValue().trim();
+        return new AdminSiteConfigVO(
+                base.siteName(),
+                base.announcement(),
+                base.supportContact(),
+                base.upcomingBrands(),
+                ownerAlertEmail);
     }
 
     @Transactional
-    public SiteConfigVO updateSiteConfig(UpdateSiteConfigCommand cmd, Long adminId, String ip) {
+    public AdminSiteConfigVO updateSiteConfig(UpdateSiteConfigCommand cmd, Long adminId, String ip) {
         Instant now = Instant.now();
         if (cmd.siteName() != null && !cmd.siteName().isBlank()) {
             upsertSetting("site_name", cmd.siteName().trim(), adminId, now);
@@ -923,9 +953,16 @@ public class AdminPaymentAndOpsService {
                 throw new BusinessException(ErrorCode.INVALID_PARAM, "upcomingBrands 序列化失败");
             }
         }
+        if (cmd.ownerAlertEmail() != null) {
+            String trimmedAlert = cmd.ownerAlertEmail().trim();
+            if (!trimmedAlert.isEmpty() && !trimmedAlert.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
+                throw new BusinessException(ErrorCode.INVALID_PARAM, "店主告警邮箱格式不正确");
+            }
+            upsertSetting("owner_alert_email", trimmedAlert, adminId, now);
+        }
         siteConfigService.evictPublicSiteConfigCache();
         auditService.record(adminId, "SITE_CONFIG_UPDATE", "SITE_SETTING", "global", Map.of("siteName", cmd.siteName() == null ? "" : cmd.siteName()), ip);
-        return siteConfigService.loadFromDb();
+        return getSiteConfig();
     }
 
     // ==================== Outbox & Dashboard ====================
@@ -967,6 +1004,9 @@ public class AdminPaymentAndOpsService {
         if (task == null) {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "Outbox 任务不存在");
         }
+        if (!"FAILED".equals(task.getStatus()) && !"DEAD".equals(task.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "仅失败或死信状态的 Outbox 任务允许手动重试");
+        }
         Instant now = Instant.now();
         task.setStatus("PENDING");
         task.setNextRetryAt(now);
@@ -988,7 +1028,8 @@ public class AdminPaymentAndOpsService {
             trendBuckets.put(firstTrendDay.plusDays(i), new DailyAccumulator());
         }
 
-        FulfillmentAccumulator voucherAcc = new FulfillmentAccumulator("VOUCHER", "自动发卡");
+        FulfillmentAccumulator voucherAcc = new FulfillmentAccumulator("VOUCHER", "本地卡密发卡");
+        FulfillmentAccumulator upstreamAcc = new FulfillmentAccumulator("UPSTREAM_API", "上游自动发卡");
         FulfillmentAccumulator manualAcc = new FulfillmentAccumulator("MANUAL", "人工代充");
 
         List<ShopOrderEntity> allOrders = shopOrderMapper.selectList(null);
@@ -1005,7 +1046,8 @@ public class AdminPaymentAndOpsService {
             BigDecimal amount = o.getTotalAmount() == null ? BigDecimal.ZERO : o.getTotalAmount();
             boolean isManual = "MANUAL".equalsIgnoreCase(o.getFulfillmentType())
                     || "MANUAL_RECHARGE".equalsIgnoreCase(o.getFulfillmentType());
-            FulfillmentAccumulator fulfillmentAcc = isManual ? manualAcc : voucherAcc;
+            boolean isUpstream = "UPSTREAM_API".equalsIgnoreCase(o.getFulfillmentType());
+            FulfillmentAccumulator fulfillmentAcc = isManual ? manualAcc : (isUpstream ? upstreamAcc : voucherAcc);
             fulfillmentAcc.totalOrderCount++;
 
             if (o.getCreatedAt() != null) {
@@ -1059,6 +1101,7 @@ public class AdminPaymentAndOpsService {
 
         List<FulfillmentBreakdownVO> fulfillmentBreakdown = List.of(
                 voucherAcc.toVO(),
+                upstreamAcc.toVO(),
                 manualAcc.toVO());
 
         List<VoucherPoolEntity> activePools = voucherPoolMapper.selectList(

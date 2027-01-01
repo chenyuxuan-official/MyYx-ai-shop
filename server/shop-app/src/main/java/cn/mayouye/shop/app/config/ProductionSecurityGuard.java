@@ -47,6 +47,9 @@ public class ProductionSecurityGuard {
 
         requireExactlyFalse("shop.payment.mock-enabled");
         requireExactlyFalse("shop.demo-seed.enabled");
+        if ("true".equalsIgnoreCase(environment.getProperty("shop.upstream.allow-private-network", "false"))) {
+            fail("shop.upstream.allow-private-network must be false");
+        }
         requireExactlyTrue("shop.security.cookie.secure");
         requiredNonWeak("shop.payment.zpay.pid");
         requiredNonWeak("shop.payment.zpay.key");

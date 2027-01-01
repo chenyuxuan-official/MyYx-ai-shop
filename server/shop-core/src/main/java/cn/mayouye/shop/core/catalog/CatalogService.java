@@ -9,6 +9,8 @@ import cn.mayouye.shop.infra.persistence.entity.ProductBrandEntity;
 import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecFulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecPaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamChannelEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamSkuCacheEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
 import cn.mayouye.shop.infra.persistence.mapper.CategoryMapper;
 import cn.mayouye.shop.infra.persistence.mapper.FulfillmentMethodMapper;
@@ -17,6 +19,8 @@ import cn.mayouye.shop.infra.persistence.mapper.ProductBrandMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecPaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamChannelMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamSkuCacheMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -45,6 +49,8 @@ public class CatalogService {
     private final SpecPaymentMethodMapper specPaymentMethodMapper;
     private final VoucherPoolMapper voucherPoolMapper;
     private final VoucherCodeMapper voucherCodeMapper;
+    private final UpstreamChannelMapper upstreamChannelMapper;
+    private final UpstreamSkuCacheMapper upstreamSkuCacheMapper;
 
     public CatalogService(
             CategoryMapper categoryMapper,
@@ -55,7 +61,9 @@ public class CatalogService {
             PaymentMethodMapper paymentMethodMapper,
             SpecPaymentMethodMapper specPaymentMethodMapper,
             VoucherPoolMapper voucherPoolMapper,
-            VoucherCodeMapper voucherCodeMapper) {
+            VoucherCodeMapper voucherCodeMapper,
+            UpstreamChannelMapper upstreamChannelMapper,
+            UpstreamSkuCacheMapper upstreamSkuCacheMapper) {
         this.categoryMapper = categoryMapper;
         this.productBrandMapper = productBrandMapper;
         this.productSpecMapper = productSpecMapper;
@@ -65,6 +73,8 @@ public class CatalogService {
         this.specPaymentMethodMapper = specPaymentMethodMapper;
         this.voucherPoolMapper = voucherPoolMapper;
         this.voucherCodeMapper = voucherCodeMapper;
+        this.upstreamChannelMapper = upstreamChannelMapper;
+        this.upstreamSkuCacheMapper = upstreamSkuCacheMapper;
     }
 
     public List<CategoryVO> listActiveCategories() {
@@ -161,6 +171,9 @@ public class CatalogService {
             Integer manualRemaining = null;
             if ("VOUCHER".equals(fm.getType())) {
                 stockStatus = resolveVoucherStockStatus(spec.getId(), sfm);
+                available = !"OUT_OF_STOCK".equals(stockStatus);
+            } else if ("UPSTREAM_API".equals(fm.getType())) {
+                stockStatus = resolveUpstreamStockStatus(sfm);
                 available = !"OUT_OF_STOCK".equals(stockStatus);
             } else {
                 manualRemaining = specFulfillmentMethodMapper.remaining(sfm);
@@ -298,6 +311,8 @@ public class CatalogService {
             String status = "OUT_OF_STOCK";
             if ("VOUCHER".equals(fm.getType())) {
                 status = resolveVoucherStockStatus(specId, b);
+            } else if ("UPSTREAM_API".equals(fm.getType())) {
+                status = resolveUpstreamStockStatus(b);
             } else if ("MANUAL".equals(fm.getType())) {
                 Integer qty = specFulfillmentMethodMapper.remaining(b);
                 status = qty == null ? "IN_STOCK" : (qty > 0 ? (qty <= 5 ? "LOW_STOCK" : "IN_STOCK") : "OUT_OF_STOCK");
@@ -330,6 +345,26 @@ public class CatalogService {
         }
         int threshold = pool.getLowStockThreshold() == null ? 5 : pool.getLowStockThreshold();
         return available <= threshold ? "LOW_STOCK" : "IN_STOCK";
+    }
+
+    private String resolveUpstreamStockStatus(SpecFulfillmentMethodEntity binding) {
+        if (binding == null || binding.getUpstreamChannelId() == null
+                || binding.getUpstreamSkuId() == null || binding.getUpstreamSkuId().isBlank()) {
+            return "OUT_OF_STOCK";
+        }
+        UpstreamChannelEntity channel = upstreamChannelMapper.selectById(binding.getUpstreamChannelId());
+        if (channel == null || !Integer.valueOf(1).equals(channel.getIsActive())) {
+            return "OUT_OF_STOCK";
+        }
+        UpstreamSkuCacheEntity sku = upstreamSkuCacheMapper.selectOne(new LambdaQueryWrapper<UpstreamSkuCacheEntity>()
+                .eq(UpstreamSkuCacheEntity::getChannelId, binding.getUpstreamChannelId())
+                .eq(UpstreamSkuCacheEntity::getUpstreamSkuId, binding.getUpstreamSkuId())
+                .last("LIMIT 1"));
+        if (sku == null || !Integer.valueOf(1).equals(sku.getIsAvailable())
+                || "OUT_OF_STOCK".equalsIgnoreCase(sku.getStockStatus())) {
+            return "OUT_OF_STOCK";
+        }
+        return "LOW_STOCK".equalsIgnoreCase(sku.getStockStatus()) ? "LOW_STOCK" : "IN_STOCK";
     }
 
     private List<SpecOptionsVO.RequiredFieldVO> parseRequiredFields(String json) {

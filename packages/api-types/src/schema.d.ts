@@ -57,6 +57,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/upstream-channels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新上游渠道配置（留空 apiKey/apiSecret 保持原密文不变） */
+        put: operations["updateChannel"];
+        post?: never;
+        /** 删除上游渠道（存在商品规格绑定时禁止删除） */
+        delete: operations["deleteChannel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/specs/{id}": {
         parameters: {
             query?: never;
@@ -117,9 +135,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取站点配置（GAP-03） */
+        /** 读取站点配置（含管理端专用店主告警邮箱，GAP-03） */
         get: operations["getSiteConfig"];
-        /** 更新站点公告、客服方式与预告标签（自动失效 Redis 缓存 + 写审计日志） */
+        /** 更新站点公告、客服方式、店主告警邮箱与预告标签（自动失效 Redis 缓存 + 写审计日志） */
         put: operations["updateSiteConfig"];
         post?: never;
         delete?: never;
@@ -317,6 +335,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/redeem/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 步骤 2：瞬时透传一次性 Session 凭证启动直充（零落库、零日志、充完即焚） */
+        post: operations["submit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/redeem/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 步骤 3：轮询实时直充状态（processing / awaiting_captcha / succeeded / failed） */
+        post: operations["poll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/redeem/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 步骤 1：核验卡密有效性并获取动态品牌激活指引 */
+        post: operations["lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/callbacks/zpay": {
         parameters: {
             query?: never;
@@ -415,6 +484,58 @@ export interface paths {
         put?: never;
         /** 作废单条可用卡密（释放 active_code_hash + 写库存与审计日志） */
         post: operations["invalidateCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取上游渠道看板（余额总览、活跃渠道数、今日发卡统计与渠道卡片列表） */
+        get: operations["getDashboard"];
+        put?: never;
+        /** 新增上游渠道（API Key/Secret 采用 AES-256-GCM 加密存储，不回显明文） */
+        post: operations["createChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-channels/{id}/sync-skus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 一键同步上游商品分类与 SKU 价格/库存缓存 */
+        post: operations["syncSkus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-channels/{id}/ping": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 测试上游渠道连通性并刷新可用余额（低余额自动触发店主告警邮件） */
+        post: operations["pingChannel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -524,6 +645,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/orders/{orderNo}/upstream-retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 兜底方式 1：重新向上游拉卡（先查单防重扣 + 最高进货价熔断） */
+        post: operations["retryUpstreamFulfillment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/orders/{orderNo}/retry-fulfillment": {
         parameters: {
             query?: never;
@@ -586,6 +724,23 @@ export interface paths {
         put?: never;
         /** 创建退款申请（已显密或已发卡密邮件强制高危人工复核 70004） */
         post: operations["createRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/orders/{orderNo}/manual-rescue-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 兜底方式 2：手动补填卡密救急并自动邮件通知买家 */
+        post: operations["manualRescueCode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1122,6 +1277,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/redeem/google-extension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 代理下载 Google One 辅助提取插件（严格白名单渠道 SSRF 防护，禁透传上游敏感响应头） */
+        get: operations["downloadGoogleExtension"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/voucher-pools/{id}/codes": {
         parameters: {
             query?: never;
@@ -1131,6 +1303,23 @@ export interface paths {
         };
         /** 分页查看卡密列表（默认仅返脱敏掩码） */
         get: operations["listCodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-channels/{id}/skus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询指定上游渠道已同步的 SKU 列表 */
+        get: operations["listSkus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1451,9 +1640,60 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        UpstreamChannelBody: {
+            name?: string;
+            protocolType?: string;
+            baseUrl?: string;
+            apiKey?: string;
+            apiSecret?: string;
+            redeemMode?: string;
+            externalRedeemUrl?: string;
+            deliveryMode?: string;
+            lowBalanceThreshold?: number;
+            active?: boolean;
+        };
+        ApiResultUpstreamChannelVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamChannelVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamChannelVO: {
+            id?: string;
+            name?: string;
+            protocolType?: string;
+            baseUrl?: string;
+            apiKeyMasked?: string;
+            apiSecretConfigured?: boolean;
+            redeemMode?: string;
+            externalRedeemUrl?: string;
+            deliveryMode?: string;
+            lowBalanceThreshold?: string;
+            lastBalance?: string;
+            balanceCurrency?: string;
+            isLowBalance?: boolean;
+            lastPingStatus?: string;
+            /** Format: int32 */
+            lastPingLatencyMs?: number;
+            lastPingError?: string;
+            /** Format: date-time */
+            lastPingAt?: string;
+            /** Format: date-time */
+            lastSyncedAt?: string;
+            /** Format: int32 */
+            syncedSkuCount?: number;
+            active?: boolean;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
         InlineFulfillmentCommand: {
             /** @enum {string} */
-            fulfillmentType?: "AUTO_CARD" | "MANUAL_TOPUP";
+            fulfillmentType?: "AUTO_CARD" | "UPSTREAM_API" | "MANUAL_TOPUP";
             templateId?: string;
             /** Format: int32 */
             dailyLimit?: number;
@@ -1469,6 +1709,10 @@ export interface components {
             /** Format: int32 */
             sortOrder?: number;
             allowBackorder?: boolean;
+            upstreamChannelId?: string;
+            upstreamSkuId?: string;
+            upstreamProductId?: string;
+            maxCostPrice?: number;
         };
         SpecBody: {
             brandId?: string;
@@ -1526,12 +1770,14 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /** Format: int32 */
+            localAvailableVoucherCount?: number;
         };
         SpecFulfillmentBindingVO: {
             methodId?: string;
             templateId?: string;
             /** @enum {string} */
-            fulfillmentType?: "AUTO_CARD" | "MANUAL_TOPUP";
+            fulfillmentType?: "AUTO_CARD" | "UPSTREAM_API" | "MANUAL_TOPUP";
             description?: string;
             requiredFieldsJson?: string;
             /** Format: int32 */
@@ -1549,6 +1795,12 @@ export interface components {
             /** Format: int32 */
             sortOrder?: number;
             allowBackorder?: boolean;
+            upstreamChannelId?: string;
+            upstreamSkuId?: string;
+            upstreamProductId?: string;
+            maxCostPrice?: string;
+            upstreamSkuName?: string;
+            upstreamCurrentPrice?: string;
         };
         SpecPaymentBindBody: {
             paymentMethodIds?: string[];
@@ -1575,21 +1827,23 @@ export interface components {
             supportEmail?: string;
             supportHours?: string;
             upcomingBrands?: string[];
+            ownerAlertEmail?: string;
         };
-        ApiResultSiteConfigVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["SiteConfigVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        SiteConfigVO: {
+        AdminSiteConfigVO: {
             siteName?: string;
             announcement?: string;
             supportContact?: components["schemas"]["SupportContactVO"];
             upcomingBrands?: string[];
+            ownerAlertEmail?: string;
+        };
+        ApiResultAdminSiteConfigVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["AdminSiteConfigVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
         };
         SupportContactVO: {
             tg?: string;
@@ -1809,6 +2063,7 @@ export interface components {
             orderNo?: string;
             voucherCode?: string;
             deliveryGuide?: components["schemas"]["DeliveryGuideVO"];
+            redeemMode?: string;
         };
         VerifyBody: {
             email?: string;
@@ -1879,6 +2134,91 @@ export interface components {
             /** Format: int32 */
             expiresInSeconds?: number;
         };
+        SubmitBody: {
+            code?: string;
+            sessionJson?: string;
+        };
+        ApiResultRedeemSubmitVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["RedeemSubmitVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        RedeemSubmitVO: {
+            orderNo?: string;
+            code?: string;
+            status?: string;
+            message?: string;
+        };
+        PollBody: {
+            code?: string;
+            orderNo?: string;
+        };
+        ApiResultRedeemPollVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["RedeemPollVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        RedeemCaptchaVO: {
+            url?: string;
+            expiresAt?: string;
+        };
+        RedeemPollVO: {
+            orderNo?: string;
+            code?: string;
+            status?: string;
+            codeStatus?: string;
+            /** Format: int32 */
+            progress?: number;
+            stageText?: string;
+            message?: string;
+            accountMasked?: string;
+            planName?: string;
+            autoRenewDisabled?: boolean;
+            codeReturned?: boolean;
+            captcha?: components["schemas"]["RedeemCaptchaVO"];
+            completedAt?: string;
+        };
+        LookupBody: {
+            code?: string;
+        };
+        ActivationGuideVO: {
+            title?: string;
+            brandTag?: string;
+            steps?: string[];
+            sessionUrl?: string;
+            sessionButtonText?: string;
+            showExtensionDownload?: boolean;
+            extensionDownloadUrl?: string;
+            notes?: string;
+        };
+        ApiResultRedeemLookupVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["RedeemLookupVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        RedeemLookupVO: {
+            valid?: boolean;
+            code?: string;
+            status?: string;
+            planName?: string;
+            brandName?: string;
+            brandCode?: string;
+            region?: string;
+            message?: string;
+            activationGuide?: components["schemas"]["ActivationGuideVO"];
+        };
         MockCompleteBody: {
             paymentNo?: string;
             channelTradeNo?: string;
@@ -1942,6 +2282,47 @@ export interface components {
         InvalidateCodeBody: {
             reason?: string;
         };
+        ApiResultUpstreamSyncResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamSyncResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamSyncResultVO: {
+            channelId?: string;
+            /** Format: int32 */
+            syncedCount?: number;
+            /** Format: int32 */
+            availableCount?: number;
+            /** Format: int32 */
+            disabledCount?: number;
+            /** Format: date-time */
+            syncedAt?: string;
+        };
+        ApiResultUpstreamPingResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamPingResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamPingResultVO: {
+            channelId?: string;
+            ok?: boolean;
+            /** Format: int32 */
+            latencyMs?: number;
+            balance?: string;
+            currency?: string;
+            isLowBalance?: boolean;
+            message?: string;
+            /** Format: date-time */
+            checkedAt?: string;
+        };
         ConfirmRefundBody: {
             note?: string;
         };
@@ -1992,6 +2373,20 @@ export interface components {
             gatewayState?: string;
             confirmOutcome?: string;
         };
+        ApiResultUpstreamRetryResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamRetryResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamRetryResultVO: {
+            orderNo?: string;
+            outboxTaskId?: string;
+            status?: string;
+        };
         ApiResultResendEmailVO: {
             /** Format: int32 */
             code?: number;
@@ -2012,32 +2407,70 @@ export interface components {
             refundMode?: string;
             highRiskAcknowledged?: boolean;
         };
-        ConfirmPaymentBody: {
-            channelTradeNo?: string;
+        ManualRescueCodeBody: {
+            voucherCode?: string;
+            redeemUrl?: string;
             note?: string;
         };
-        ApiResultConfirmPaymentResultVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["ConfirmPaymentResultVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
+        AdminOrderDetailVO: {
+            order?: components["schemas"]["AdminOrderSummaryVO"];
+            redeemUrlSnapshot?: string;
+            redeemBtnTextSnapshot?: string;
+            redeemGuideSnapshot?: string;
+            demoVideoUrlSnapshot?: string;
+            deliveredVoucherId?: string;
+            deliveredVoucherMask?: string;
+            payments?: components["schemas"]["OrderPaymentItemVO"][];
+            proofs?: components["schemas"]["OrderProofItemVO"][];
+            notifications?: components["schemas"]["OrderNotificationItemVO"][];
+            statusLogs?: components["schemas"]["OrderStatusLogItemVO"][];
+            manualWorkOrder?: components["schemas"]["ManualWorkOrderVO"];
+            refunds?: components["schemas"]["OrderRefundItemVO"][];
+            upstreamFulfillment?: components["schemas"]["UpstreamOrderFulfillmentVO"];
         };
-        ConfirmPaymentResultVO: {
+        AdminOrderSummaryVO: {
+            id?: string;
             orderNo?: string;
-            paymentNo?: string;
-            outcome?: string;
+            email?: string;
+            productNameSnapshot?: string;
+            specNameSnapshot?: string;
+            fulfillmentNameSnapshot?: string;
+            fulfillmentType?: string;
+            totalAmount?: string;
+            currency?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            needsAttention?: boolean;
+            attentionReason?: string;
+            /** Format: date-time */
+            proofSubmittedAt?: string;
+            /** Format: date-time */
+            voucherViewedAt?: string;
+            /** Format: date-time */
+            deliveryEmailSentAt?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            completedAt?: string;
+            /** Format: date-time */
+            expiredAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            manualWorkOrderId?: string;
+            manualWorkOrderStatus?: string;
+            manualHasSecretFields?: boolean;
+            /** Format: date-time */
+            manualSecretWipedAt?: string;
+            manualPublicFields?: {
+                [key: string]: string;
+            };
         };
-        CancelOrderBody: {
-            reason?: string;
-        };
-        ApiResultManualWorkOrderVO: {
+        ApiResultAdminOrderDetailVO: {
             /** Format: int32 */
             code?: number;
             message?: string;
-            data?: components["schemas"]["ManualWorkOrderVO"];
+            data?: components["schemas"]["AdminOrderDetailVO"];
             traceId?: string;
             /** Format: date-time */
             timestamp?: string;
@@ -2068,6 +2501,139 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        OrderNotificationItemVO: {
+            id?: string;
+            channel?: string;
+            recipient?: string;
+            templateCode?: string;
+            status?: string;
+            /** Format: int32 */
+            attempts?: number;
+            providerMessageId?: string;
+            lastError?: string;
+            /** Format: date-time */
+            sentAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderPaymentItemVO: {
+            id?: string;
+            paymentNo?: string;
+            paymentMethodId?: string;
+            channelType?: string;
+            providerCode?: string;
+            channelTradeNo?: string;
+            amount?: string;
+            paidAmount?: string;
+            status?: string;
+            confirmedBy?: string;
+            /** Format: date-time */
+            paidAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderProofItemVO: {
+            id?: string;
+            paymentRecordId?: string;
+            payerTradeNo?: string;
+            /** Format: date-time */
+            paidTimeClaimed?: string;
+            proofFileKey?: string;
+            proofImageUrl?: string;
+            remark?: string;
+            reviewStatus?: string;
+            reviewedBy?: string;
+            /** Format: date-time */
+            reviewedAt?: string;
+            rejectReason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderRefundItemVO: {
+            id?: string;
+            refundNo?: string;
+            refundMode?: string;
+            amount?: string;
+            status?: string;
+            reason?: string;
+            requestedBy?: string;
+            confirmedBy?: string;
+            /** Format: date-time */
+            confirmedAt?: string;
+            /** Format: date-time */
+            succeededAt?: string;
+            failureReason?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        OrderStatusLogItemVO: {
+            id?: string;
+            fromOrderStatus?: string;
+            toOrderStatus?: string;
+            fromPaymentStatus?: string;
+            toPaymentStatus?: string;
+            fromFulfillmentStatus?: string;
+            toFulfillmentStatus?: string;
+            source?: string;
+            operatorId?: string;
+            reason?: string;
+            traceId?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        UpstreamOrderFulfillmentVO: {
+            id?: string;
+            channelId?: string;
+            channelName?: string;
+            upstreamProductId?: string;
+            upstreamSkuId?: string;
+            upstreamOrderId?: string;
+            sourceType?: string;
+            status?: string;
+            maxCostPrice?: string;
+            actualCostPrice?: string;
+            codeMask?: string;
+            failureCode?: string;
+            failureMessage?: string;
+            /** Format: int32 */
+            attemptCount?: number;
+            /** Format: date-time */
+            lastAttemptAt?: string;
+            /** Format: date-time */
+            succeededAt?: string;
+            channelLastBalance?: string;
+            channelLowBalanceThreshold?: string;
+        };
+        ConfirmPaymentBody: {
+            channelTradeNo?: string;
+            note?: string;
+        };
+        ApiResultConfirmPaymentResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ConfirmPaymentResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        ConfirmPaymentResultVO: {
+            orderNo?: string;
+            paymentNo?: string;
+            outcome?: string;
+        };
+        CancelOrderBody: {
+            reason?: string;
+        };
+        ApiResultManualWorkOrderVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["ManualWorkOrderVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
         };
         ApiResultManualSecretRevealVO: {
             /** Format: int32 */
@@ -2274,6 +2840,21 @@ export interface components {
             fulfillmentMethods?: components["schemas"]["FulfillmentOptionVO"][];
             paymentMethods?: components["schemas"]["PaymentOptionVO"][];
         };
+        ApiResultSiteConfigVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["SiteConfigVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        SiteConfigVO: {
+            siteName?: string;
+            announcement?: string;
+            supportContact?: components["schemas"]["SupportContactVO"];
+            upcomingBrands?: string[];
+        };
         ApiResultProductBrandVO: {
             /** Format: int32 */
             code?: number;
@@ -2350,6 +2931,9 @@ export interface components {
             expiredAt?: string;
             /** Format: date-time */
             createdAt?: string;
+            redeemMode?: string;
+            /** Format: date-time */
+            paidAt?: string;
         };
         LatestProofVO: {
             reviewStatus?: string;
@@ -2453,6 +3037,53 @@ export interface components {
             /** Format: date-time */
             createdAt?: string;
         };
+        ApiResultUpstreamChannelDashboardVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamChannelDashboardVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamChannelDashboardVO: {
+            totalBalance?: string;
+            /** Format: int32 */
+            activeChannelCount?: number;
+            /** Format: int32 */
+            syncedSkuCount?: number;
+            /** Format: int32 */
+            todayFulfilledCount?: number;
+            /** Format: double */
+            todaySuccessRate?: number;
+            channels?: components["schemas"]["UpstreamChannelVO"][];
+        };
+        ApiResultListUpstreamSkuVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamSkuVO"][];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamSkuVO: {
+            id?: string;
+            channelId?: string;
+            upstreamProductId?: string;
+            upstreamSkuId?: string;
+            categoryName?: string;
+            productName?: string;
+            skuName?: string;
+            upstreamPrice?: string;
+            currency?: string;
+            stockStatus?: string;
+            /** Format: int32 */
+            stockQty?: number;
+            available?: boolean;
+            /** Format: date-time */
+            syncedAt?: string;
+        };
         ApiResultListSpecSummaryVO: {
             /** Format: int32 */
             code?: number;
@@ -2484,6 +3115,8 @@ export interface components {
             createdAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+            /** Format: int32 */
+            localAvailableVoucherCount?: number;
         };
         ApiResultPageDataAdminRefundVO: {
             /** Format: int32 */
@@ -2608,44 +3241,6 @@ export interface components {
             /** Format: int32 */
             pages?: number;
         };
-        AdminOrderSummaryVO: {
-            id?: string;
-            orderNo?: string;
-            email?: string;
-            productNameSnapshot?: string;
-            specNameSnapshot?: string;
-            fulfillmentNameSnapshot?: string;
-            fulfillmentType?: string;
-            totalAmount?: string;
-            currency?: string;
-            orderStatus?: string;
-            paymentStatus?: string;
-            fulfillmentStatus?: string;
-            needsAttention?: boolean;
-            attentionReason?: string;
-            /** Format: date-time */
-            proofSubmittedAt?: string;
-            /** Format: date-time */
-            voucherViewedAt?: string;
-            /** Format: date-time */
-            deliveryEmailSentAt?: string;
-            /** Format: date-time */
-            paidAt?: string;
-            /** Format: date-time */
-            completedAt?: string;
-            /** Format: date-time */
-            expiredAt?: string;
-            /** Format: date-time */
-            createdAt?: string;
-            manualWorkOrderId?: string;
-            manualWorkOrderStatus?: string;
-            manualHasSecretFields?: boolean;
-            /** Format: date-time */
-            manualSecretWipedAt?: string;
-            manualPublicFields?: {
-                [key: string]: string;
-            };
-        };
         ApiResultPageDataAdminOrderSummaryVO: {
             /** Format: int32 */
             code?: number;
@@ -2665,110 +3260,6 @@ export interface components {
             total?: number;
             /** Format: int32 */
             pages?: number;
-        };
-        AdminOrderDetailVO: {
-            order?: components["schemas"]["AdminOrderSummaryVO"];
-            redeemUrlSnapshot?: string;
-            redeemBtnTextSnapshot?: string;
-            redeemGuideSnapshot?: string;
-            demoVideoUrlSnapshot?: string;
-            deliveredVoucherId?: string;
-            deliveredVoucherMask?: string;
-            payments?: components["schemas"]["OrderPaymentItemVO"][];
-            proofs?: components["schemas"]["OrderProofItemVO"][];
-            notifications?: components["schemas"]["OrderNotificationItemVO"][];
-            statusLogs?: components["schemas"]["OrderStatusLogItemVO"][];
-            manualWorkOrder?: components["schemas"]["ManualWorkOrderVO"];
-            refunds?: components["schemas"]["OrderRefundItemVO"][];
-        };
-        ApiResultAdminOrderDetailVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["AdminOrderDetailVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        OrderNotificationItemVO: {
-            id?: string;
-            channel?: string;
-            recipient?: string;
-            templateCode?: string;
-            status?: string;
-            /** Format: int32 */
-            attempts?: number;
-            providerMessageId?: string;
-            lastError?: string;
-            /** Format: date-time */
-            sentAt?: string;
-            /** Format: date-time */
-            createdAt?: string;
-        };
-        OrderPaymentItemVO: {
-            id?: string;
-            paymentNo?: string;
-            paymentMethodId?: string;
-            channelType?: string;
-            providerCode?: string;
-            channelTradeNo?: string;
-            amount?: string;
-            paidAmount?: string;
-            status?: string;
-            confirmedBy?: string;
-            /** Format: date-time */
-            paidAt?: string;
-            /** Format: date-time */
-            createdAt?: string;
-        };
-        OrderProofItemVO: {
-            id?: string;
-            paymentRecordId?: string;
-            payerTradeNo?: string;
-            /** Format: date-time */
-            paidTimeClaimed?: string;
-            proofFileKey?: string;
-            proofImageUrl?: string;
-            remark?: string;
-            reviewStatus?: string;
-            reviewedBy?: string;
-            /** Format: date-time */
-            reviewedAt?: string;
-            rejectReason?: string;
-            /** Format: date-time */
-            createdAt?: string;
-        };
-        OrderRefundItemVO: {
-            id?: string;
-            refundNo?: string;
-            refundMode?: string;
-            amount?: string;
-            status?: string;
-            reason?: string;
-            requestedBy?: string;
-            confirmedBy?: string;
-            /** Format: date-time */
-            confirmedAt?: string;
-            /** Format: date-time */
-            succeededAt?: string;
-            failureReason?: string;
-            /** Format: date-time */
-            createdAt?: string;
-        };
-        OrderStatusLogItemVO: {
-            id?: string;
-            fromOrderStatus?: string;
-            toOrderStatus?: string;
-            fromPaymentStatus?: string;
-            toPaymentStatus?: string;
-            fromFulfillmentStatus?: string;
-            toFulfillmentStatus?: string;
-            source?: string;
-            operatorId?: string;
-            reason?: string;
-            traceId?: string;
-            /** Format: date-time */
-            createdAt?: string;
         };
         ApiResultTodoCenterVO: {
             /** Format: int32 */
@@ -3141,6 +3632,54 @@ export interface operations {
             };
         };
     };
+    updateChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpstreamChannelBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamChannelVO"];
+                };
+            };
+        };
+    };
+    deleteChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultVoid"];
+                };
+            };
+        };
+    };
     getSpec: {
         parameters: {
             query?: never;
@@ -3278,7 +3817,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResultSiteConfigVO"];
+                    "*/*": components["schemas"]["ApiResultAdminSiteConfigVO"];
                 };
             };
         };
@@ -3302,7 +3841,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "*/*": components["schemas"]["ApiResultSiteConfigVO"];
+                    "*/*": components["schemas"]["ApiResultAdminSiteConfigVO"];
                 };
             };
         };
@@ -3627,6 +4166,78 @@ export interface operations {
             };
         };
     };
+    submit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultRedeemSubmitVO"];
+                };
+            };
+        };
+    };
+    poll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PollBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultRedeemPollVO"];
+                };
+            };
+        };
+    };
+    lookup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultRedeemLookupVO"];
+                };
+            };
+        };
+    };
     notifyGet: {
         parameters: {
             query: {
@@ -3819,6 +4430,94 @@ export interface operations {
             };
         };
     };
+    getDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamChannelDashboardVO"];
+                };
+            };
+        };
+    };
+    createChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpstreamChannelBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamChannelVO"];
+                };
+            };
+        };
+    };
+    syncSkus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamSyncResultVO"];
+                };
+            };
+        };
+    };
+    pingChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamPingResultVO"];
+                };
+            };
+        };
+    };
     listSpecs: {
         parameters: {
             query?: {
@@ -3980,6 +4679,28 @@ export interface operations {
             };
         };
     };
+    retryUpstreamFulfillment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamRetryResultVO"];
+                };
+            };
+        };
+    };
     retryFulfillment: {
         parameters: {
             query?: never;
@@ -4074,6 +4795,32 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultAdminRefundVO"];
+                };
+            };
+        };
+    };
+    manualRescueCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderNo: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualRescueCodeBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultAdminOrderDetailVO"];
                 };
             };
         };
@@ -4862,6 +5609,29 @@ export interface operations {
             };
         };
     };
+    downloadGoogleExtension: {
+        parameters: {
+            query?: {
+                code?: string;
+                channelId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+        };
+    };
     listCodes: {
         parameters: {
             query?: {
@@ -4884,6 +5654,31 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultPageDataVoucherCodeItemVO"];
+                };
+            };
+        };
+    };
+    listSkus: {
+        parameters: {
+            query?: {
+                keyword?: string;
+                availableOnly?: boolean;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultListUpstreamSkuVO"];
                 };
             };
         };

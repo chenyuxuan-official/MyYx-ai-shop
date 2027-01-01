@@ -38,3 +38,9 @@ shop:
     expiration-delay-ms: 3600000
   storage:
     local-root: ./target/test-uploads
+  upstream:
+    allow-private-network: true
+    connect-timeout-ms: 2000
+    read-timeout-ms: 3000
+  alert:
+    owner-email: owner-alert@example.com

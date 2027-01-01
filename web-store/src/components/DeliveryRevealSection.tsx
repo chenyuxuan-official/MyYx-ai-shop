@@ -7,6 +7,7 @@ import {
   getSafeHttpUrl,
   parseDeliveryItems,
 } from '../lib/format';
+import { Link } from '../lib/router';
 import { DemoVideoCard } from './DemoVideoCard';
 
 interface DeliveryRevealSectionProps {
@@ -23,11 +24,14 @@ export function DeliveryRevealSection({ detail, onRevealed }: DeliveryRevealSect
 
   const orderNo = detail.orderNo ?? '';
   const isManual = detail.fulfillmentType === 'MANUAL';
+  const isUpstreamApi = detail.fulfillmentType === 'UPSTREAM_API';
   const hasViewedBefore = Boolean(detail.voucherViewedAt);
 
   const guide: DeliveryGuideVO | undefined = revealData?.deliveryGuide ?? detail.deliveryGuide;
   const safeRedeemUrl = getSafeHttpUrl(guide?.redeemUrl);
   const safeDemoVideoUrl = getSafeHttpUrl(guide?.demoVideoUrl);
+  const effectiveRedeemMode = revealData?.redeemMode ?? detail.redeemMode ?? null;
+  const useInSiteRedeem = effectiveRedeemMode === 'IN_SITE_PROXY';
 
   const executeReveal = async () => {
     if (!orderNo || revealing) {
@@ -121,62 +125,145 @@ export function DeliveryRevealSection({ detail, onRevealed }: DeliveryRevealSect
       ) : (
         <div>
           {deliveryItems.length > 0 ? (
-            <div className="store-delivery-list">
-              {deliveryItems.map((item, idx) => {
-                const itemKey = `${idx}-${item.label}`;
-                const isCopied = copiedKey === itemKey;
-                const isPrimaryCard = !isManual && deliveryItems.length === 1;
-                return (
-                  <div
-                    key={itemKey}
-                    className={`store-delivery-item${isPrimaryCard ? ' store-delivery-item--featured' : ''}`}
-                  >
-                    <div className="store-delivery-content">
-                      <span className="store-delivery-key">{item.label}</span>
-                      <div className="store-delivery-code-box">
-                        <span className="store-delivery-val">{item.value}</span>
+            !isManual && deliveryItems.length === 1 && (isUpstreamApi || useInSiteRedeem || safeRedeemUrl) ? (
+              <div className="store-b-step-card">
+                <div className="store-b-step-card-head">
+                  <span className="store-b-step-card-title">跟着两步完成激活</span>
+                  <span className="store-b-step-card-eta">全程约 30 秒</span>
+                </div>
+
+                {/* 步骤 1：复制卡密 */}
+                <div className="store-b-step-block">
+                  <div className="store-b-step-num-row">
+                    <span className="store-b-step-badge">
+                      <span className="store-b-step-num">1</span>
+                      <span>复制您的专属卡密</span>
+                    </span>
+                    <span className="store-b-step-hint">请妥善保存</span>
+                  </div>
+                  <div className="store-b-code-line">
+                    <span className="store-b-code-text">{deliveryItems[0].value}</span>
+                    <button
+                      type="button"
+                      className={`store-b-copy-btn${copiedKey === 'primary' ? ' is-copied' : ''}`}
+                      onClick={() => void handleCopy('primary', deliveryItems[0].value)}
+                    >
+                      {copiedKey === 'primary' ? '已复制 ✓' : '一键复制'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 步骤 2：打开兑换页（站内直充零跳转 / 外部白标页） */}
+                {useInSiteRedeem || safeRedeemUrl ? (
+                  <div className="store-b-step-block">
+                    <div className="store-b-step-num-row">
+                      <span className="store-b-step-badge">
+                        <span className="store-b-step-num">2</span>
+                        <span>打开兑换页粘贴激活</span>
+                      </span>
+                      <span className="store-b-step-hint">
+                        {useInSiteRedeem ? '站内直充 · 零跳转' : '白标专属通道'}
+                      </span>
+                    </div>
+                    {useInSiteRedeem ? (
+                      <Link
+                        to={`/redeem?code=${encodeURIComponent(deliveryItems[0].value)}`}
+                        className="store-b-redeem-btn"
+                      >
+                        直达站内直充页完成充值 →
+                      </Link>
+                    ) : safeRedeemUrl ? (
+                      <a
+                        href={safeRedeemUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="store-b-redeem-btn"
+                      >
+                        {guide?.redeemBtnText || '直达白标兑换页完成充值'} →
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {/* 邮件备份确认条 */}
+                {detail.deliveryEmailSentAt ? (
+                  <div className="store-b-mail-ok">
+                    <span className="store-b-mail-ok-ic" aria-hidden="true">
+                      ✓
+                    </span>
+                    <span>
+                      <strong>已同步发邮件：</strong>卡密与兑换网址已于{' '}
+                      {formatShanghaiTime(detail.deliveryEmailSentAt, true)} 备份至{' '}
+                      <strong>{detail.emailMasked ?? '您的收货邮箱'}</strong>，随时可查。
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="store-delivery-list">
+                {deliveryItems.map((item, idx) => {
+                  const itemKey = `${idx}-${item.label}`;
+                  const isCopied = copiedKey === itemKey;
+                  const isPrimaryCard = !isManual && deliveryItems.length === 1;
+                  return (
+                    <div
+                      key={itemKey}
+                      className={`store-delivery-item${isPrimaryCard ? ' store-delivery-item--featured' : ''}`}
+                    >
+                      <div className="store-delivery-content">
+                        <span className="store-delivery-key">{item.label}</span>
+                        <div className="store-delivery-code-box">
+                          <span className="store-delivery-val">{item.value}</span>
+                        </div>
+                      </div>
+                      <div className="store-delivery-actions">
+                        <button
+                          type="button"
+                          className={`store-btn store-delivery-copy-btn ${
+                            isCopied ? 'store-btn--copied' : 'store-btn--accent'
+                          }`}
+                          onClick={() => void handleCopy(itemKey, item.value)}
+                        >
+                          {isCopied
+                            ? '已复制 ✓'
+                            : isPrimaryCard
+                              ? '一键复制卡密'
+                              : '一键复制'}
+                        </button>
+                        {isPrimaryCard && useInSiteRedeem ? (
+                          <Link
+                            to={`/redeem?code=${encodeURIComponent(item.value)}`}
+                            className="store-btn store-btn--ghost store-delivery-redeem-btn"
+                          >
+                            前往站内直充 →
+                          </Link>
+                        ) : isPrimaryCard && safeRedeemUrl ? (
+                          <a
+                            href={safeRedeemUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="store-btn store-btn--ghost store-delivery-redeem-btn"
+                          >
+                            {guide?.redeemBtnText || '兑换指引'} →
+                          </a>
+                        ) : null}
                       </div>
                     </div>
-                    <div className="store-delivery-actions">
-                      <button
-                        type="button"
-                        className={`store-btn store-delivery-copy-btn ${
-                          isCopied ? 'store-btn--copied' : 'store-btn--accent'
-                        }`}
-                        onClick={() => void handleCopy(itemKey, item.value)}
-                      >
-                        {isCopied
-                          ? '已复制 ✓'
-                          : isPrimaryCard
-                            ? '一键复制卡密'
-                            : '一键复制'}
-                      </button>
-                      {isPrimaryCard && safeRedeemUrl ? (
-                        <a
-                          href={safeRedeemUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="store-btn store-btn--ghost store-delivery-redeem-btn"
-                        >
-                          {guide?.redeemBtnText || '兑换指引'} →
-                        </a>
-                      ) : null}
-                    </div>
+                  );
+                })}
+                {deliveryItems.length > 1 && revealData.voucherCode ? (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="store-btn store-btn--ghost store-btn--sm"
+                      onClick={() => void handleCopy('all', revealData.voucherCode ?? '')}
+                    >
+                      {copiedKey === 'all' ? '已复制全部 ✓' : '复制全部内容'}
+                    </button>
                   </div>
-                );
-              })}
-              {deliveryItems.length > 1 && revealData.voucherCode ? (
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    className="store-btn store-btn--ghost store-btn--sm"
-                    onClick={() => void handleCopy('all', revealData.voucherCode ?? '')}
-                  >
-                    {copiedKey === 'all' ? '已复制全部 ✓' : '复制全部内容'}
-                  </button>
-                </div>
-              ) : null}
-            </div>
+                ) : null}
+              </div>
+            )
           ) : (
             <div className="store-alert store-alert--accent">
               已完成发货，请留意您的收货邮箱或联系客服核对。

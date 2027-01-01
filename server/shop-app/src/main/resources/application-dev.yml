@@ -13,3 +13,5 @@ shop:
       key: ${SHOP_ZPAY_KEY:DEV_PLACEHOLDER_KEY}
   demo-seed:
     enabled: true
+  upstream:
+    allow-private-network: true

@@ -47,6 +47,8 @@ public class AdminOrderController {
 
     public record ResendEmailVO(String outboxTaskId) {}
 
+    public record ManualRescueCodeBody(@NotBlank String voucherCode, String redeemUrl, String note) {}
+
     @Operation(summary = "多条件分页查询订单")
     @GetMapping("/orders")
     public ApiResult<PageData<AdminOrderService.AdminOrderSummaryVO>> listOrders(
@@ -119,6 +121,34 @@ public class AdminOrderController {
         var p = AdminAuthInterceptor.currentPrincipal(request);
         orderService.retryFulfillment(orderNo, p.adminId(), AdminAuthInterceptor.resolveClientIp(request));
         return ApiResult.ok(TraceIdFilter.currentTraceId());
+    }
+
+    @Operation(summary = "兜底方式 1：重新向上游拉卡（先查单防重扣 + 最高进货价熔断）")
+    @PostMapping("/orders/{orderNo}/upstream-retry")
+    public ApiResult<AdminOrderService.UpstreamRetryResultVO> retryUpstreamFulfillment(
+            @PathVariable String orderNo, HttpServletRequest request) {
+        var p = AdminAuthInterceptor.currentPrincipal(request);
+        return ApiResult.ok(
+                orderService.retryUpstreamFulfillment(orderNo, p.adminId(), AdminAuthInterceptor.resolveClientIp(request)),
+                TraceIdFilter.currentTraceId());
+    }
+
+    @Operation(summary = "兜底方式 2：手动补填卡密救急并自动邮件通知买家")
+    @PostMapping("/orders/{orderNo}/manual-rescue-code")
+    public ApiResult<AdminOrderService.AdminOrderDetailVO> manualRescueCode(
+            @PathVariable String orderNo,
+            @Valid @RequestBody ManualRescueCodeBody body,
+            HttpServletRequest request) {
+        var p = AdminAuthInterceptor.currentPrincipal(request);
+        return ApiResult.ok(
+                orderService.manualRescueCode(
+                        orderNo,
+                        body.voucherCode(),
+                        body.redeemUrl(),
+                        body.note(),
+                        p.adminId(),
+                        AdminAuthInterceptor.resolveClientIp(request)),
+                TraceIdFilter.currentTraceId());
     }
 
     @Operation(summary = "手动重发订单交付邮件（写入新幂等键 Outbox 任务）")

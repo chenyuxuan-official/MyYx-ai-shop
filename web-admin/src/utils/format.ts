@@ -130,6 +130,10 @@ const ATTENTION_REASON_MAP: Record<string, StatusMeta> = {
   PAYMENT_UNKNOWN: { label: '支付状态未知', type: 'warning' },
   REFUND_FAILED: { label: '退款失败', type: 'danger' },
   FULFILLMENT_FAILED: { label: '履约失败', type: 'danger' },
+  UPSTREAM_INSUFFICIENT_BALANCE: { label: '上游余额不足', type: 'danger' },
+  UPSTREAM_IP_FORBIDDEN: { label: '上游 IP 受限', type: 'danger' },
+  UPSTREAM_PRICE_EXCEEDED: { label: '上游涨价熔断', type: 'danger' },
+  UPSTREAM_FULFILL_FAILED: { label: '上游拉卡失败', type: 'danger' },
 };
 
 const MANUAL_STATUS_MAP: Record<string, StatusMeta> = {
@@ -234,16 +238,20 @@ export const ATTENTION_REASON_OPTIONS = Object.entries(ATTENTION_REASON_MAP).map
   label: meta.label,
 }));
 
-export function normalizeFulfillmentType(raw?: string | null): '' | 'VOUCHER' | 'MANUAL' {
+export function normalizeFulfillmentType(
+  raw?: string | null,
+): '' | 'VOUCHER' | 'UPSTREAM_API' | 'MANUAL' {
   if (!raw) return '';
   const upper = raw.trim().toUpperCase();
-  if (upper === 'VOUCHER' || upper === 'AUTO_VOUCHER') return 'VOUCHER';
-  if (upper === 'MANUAL' || upper === 'MANUAL_RECHARGE') return 'MANUAL';
+  if (upper === 'UPSTREAM_API') return 'UPSTREAM_API';
+  if (upper === 'VOUCHER' || upper === 'AUTO_VOUCHER' || upper === 'AUTO_CARD') return 'VOUCHER';
+  if (upper === 'MANUAL' || upper === 'MANUAL_RECHARGE' || upper === 'MANUAL_TOPUP') return 'MANUAL';
   return '';
 }
 
 export function getFulfillmentTypeMeta(type?: string): StatusMeta {
   const normalized = normalizeFulfillmentType(type);
+  if (normalized === 'UPSTREAM_API') return { label: '上游自动发卡', type: 'primary' };
   if (normalized === 'MANUAL') return { label: '人工代充', type: 'warning' };
   if (normalized === 'VOUCHER') return { label: '自动发卡', type: 'success' };
   return { label: type || '-', type: 'info' };

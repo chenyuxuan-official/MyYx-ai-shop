@@ -9,6 +9,9 @@ import type {
   ApiResultOrderRevealVO,
   ApiResultOrderSummaryList,
   ApiResultProductBrandVO,
+  ApiResultRedeemLookupVO,
+  ApiResultRedeemPollVO,
+  ApiResultRedeemSubmitVO,
   ApiResultSiteConfigVO,
   ApiResultSpecOptionsVO,
   ApiResultVoid,
@@ -26,6 +29,9 @@ import type {
   OrderSummaryVO,
   OrderVerifyBody,
   ProductBrandVO,
+  RedeemLookupVO,
+  RedeemPollVO,
+  RedeemSubmitVO,
   SiteConfigVO,
   SpecOptionsVO,
 } from '@shop/api-types';
@@ -97,6 +103,7 @@ async function requestEnvelope<TEnvelope extends Envelope<unknown>>(
   url: string,
   init: RequestInit = {},
   orderNoForToken?: string,
+  options?: { passthroughValidationMessage?: boolean },
 ): Promise<TEnvelope> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
@@ -127,12 +134,22 @@ async function requestEnvelope<TEnvelope extends Envelope<unknown>>(
 
   if (!response.ok) {
     const code = payload?.code ?? response.status;
-    throw new ApiError(toFriendlyMessage(code, payload?.message, response.status), response.status, code);
+    const rawMsg = payload?.message?.trim();
+    const message =
+      options?.passthroughValidationMessage && code === 10001 && rawMsg
+        ? rawMsg
+        : toFriendlyMessage(code, rawMsg, response.status);
+    throw new ApiError(message, response.status, code);
   }
 
   if (!payload || payload.code !== 0) {
     const code = payload?.code ?? -1;
-    throw new ApiError(toFriendlyMessage(code, payload?.message, response.status), response.status, code);
+    const rawMsg = payload?.message?.trim();
+    const message =
+      options?.passthroughValidationMessage && code === 10001 && rawMsg
+        ? rawMsg
+        : toFriendlyMessage(code, rawMsg, response.status);
+    throw new ApiError(message, response.status, code);
   }
 
   return payload;
@@ -233,9 +250,7 @@ export async function getOrderPaymentStatus(
   orderNo: string,
   sync = false,
 ): Promise<OrderPaymentStatusVO> {
-  const url = sync
-    ? `/api/shop/orders/${encodeURIComponent(orderNo)}/payment-status?sync=true`
-    : `/api/shop/orders/${encodeURIComponent(orderNo)}/payment-status`;
+  const url = `/api/shop/orders/${encodeURIComponent(orderNo)}/payment-status?sync=${sync ? 'true' : 'false'}`;
   const res = await requestEnvelope<ApiResultOrderPaymentStatusVO>(
     url,
     { method: 'GET' },
@@ -257,6 +272,51 @@ export async function revealOrderDelivery(orderNo: string): Promise<OrderRevealV
     throw new ApiError('暂时无法获取发货内容，请稍后重试', 500, -1);
   }
   return res.data;
+}
+
+export async function redeemLookup(code: string): Promise<RedeemLookupVO> {
+  const res = await requestEnvelope<ApiResultRedeemLookupVO>('/api/redeem/lookup', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+  if (!res.data) {
+    throw new ApiError('卡密核验失败，请稍后重试', 500, -1);
+  }
+  return res.data;
+}
+
+export async function redeemSubmit(code: string, sessionJson: string): Promise<RedeemSubmitVO> {
+  const res = await requestEnvelope<ApiResultRedeemSubmitVO>(
+    '/api/redeem/submit',
+    {
+      method: 'POST',
+      body: JSON.stringify({ code, sessionJson }),
+    },
+    undefined,
+    { passthroughValidationMessage: true },
+  );
+  if (!res.data) {
+    throw new ApiError('提交直充请求失败，请稍后重试', 500, -1);
+  }
+  return res.data;
+}
+
+export async function redeemPoll(code: string, orderNo?: string): Promise<RedeemPollVO> {
+  const res = await requestEnvelope<ApiResultRedeemPollVO>('/api/redeem/poll', {
+    method: 'POST',
+    body: JSON.stringify(orderNo ? { code, orderNo } : { code }),
+  });
+  if (!res.data) {
+    throw new ApiError('获取直充进度失败，请稍后重试', 500, -1);
+  }
+  return res.data;
+}
+
+export function getGoogleExtensionDownloadUrl(code?: string): string {
+  if (!code || !code.trim()) {
+    return '/api/redeem/google-extension';
+  }
+  return `/api/redeem/google-extension?code=${encodeURIComponent(code.trim())}`;
 }
 
 export async function getRecentOrders(): Promise<OrderSummaryVO[]> {

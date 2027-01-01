@@ -9,9 +9,12 @@ import {
   createOrderRefund,
   getAdminPrivateFileUrl,
   getOrderDetail,
+  manualRescueOrderCode,
+  pingUpstreamChannel,
   rejectOrderProof,
   resendOrderEmail,
   retryOrderFulfillment,
+  retryUpstreamOrder,
   syncPayment,
 } from '../api/admin';
 import { getErrorMessage } from '../api/client';
@@ -40,7 +43,37 @@ const detail = ref<AdminOrderDetailVO | null>(null);
 const syncingPaymentNo = ref('');
 const actionLoading = ref(false);
 
+// 上游 API 订单常驻兜底处置台状态
+const rescueTab = ref<'retry' | 'manual'>('retry');
+const refreshingUpstreamBalance = ref(false);
+const upstreamRetrying = ref(false);
+const manualRescuing = ref(false);
+const liveUpstreamBalance = ref<string | null>(null);
+const rescueForm = reactive({
+  voucherCode: '',
+  redeemUrl: '',
+  note: '',
+});
+
 const order = computed(() => detail.value?.order);
+const upstreamFulfillment = computed(() => detail.value?.upstreamFulfillment ?? null);
+const isUpstreamOrder = computed(
+  () => order.value?.fulfillmentType === 'UPSTREAM_API' || Boolean(upstreamFulfillment.value),
+);
+const canOperateRescue = computed(
+  () =>
+    isUpstreamOrder.value &&
+    order.value?.orderStatus === 'PAID' &&
+    (order.value?.fulfillmentStatus === 'OUT_OF_STOCK' ||
+      order.value?.fulfillmentStatus === 'FAILED'),
+);
+const isUpstreamInProgress = computed(
+  () =>
+    isUpstreamOrder.value &&
+    order.value?.orderStatus === 'PAID' &&
+    (order.value?.fulfillmentStatus === 'PENDING' ||
+      order.value?.fulfillmentStatus === 'PROCESSING'),
+);
 const hasHighRiskExposure = computed(
   () => Boolean(order.value?.voucherViewedAt || order.value?.deliveryEmailSentAt),
 );
@@ -50,10 +83,98 @@ async function loadDetail(): Promise<void> {
   loading.value = true;
   try {
     detail.value = await getOrderDetail(props.orderNo);
+    liveUpstreamBalance.value = detail.value?.upstreamFulfillment?.channelLastBalance ?? null;
   } catch (err) {
     ElMessage.error(getErrorMessage(err, '加载订单详情失败'));
   } finally {
     loading.value = false;
+  }
+}
+
+async function handleRefreshUpstreamBalance(): Promise<void> {
+  const channelId = upstreamFulfillment.value?.channelId;
+  if (!channelId || refreshingUpstreamBalance.value) return;
+  refreshingUpstreamBalance.value = true;
+  try {
+    const res = await pingUpstreamChannel(channelId);
+    if (res.balance !== undefined && res.balance !== null) {
+      liveUpstreamBalance.value = res.balance;
+    }
+    if (res.ok) {
+      ElMessage.success(`最新余额已刷新：${formatAmount(res.balance, res.currency)}`);
+    } else {
+      ElMessage.warning(res.message || '刷新余额未成功');
+    }
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '刷新上游余额失败'));
+  } finally {
+    refreshingUpstreamBalance.value = false;
+  }
+}
+
+async function handleUpstreamRetry(): Promise<void> {
+  if (!order.value?.orderNo || upstreamRetrying.value) return;
+  try {
+    await ElMessageBox.confirm(
+      '确认重新触发上游自动拉卡？系统将严格先查单防重扣，并核验最高进货价熔断红线。',
+      '重新向上游拉卡',
+      {
+        type: 'warning',
+        confirmButtonText: '确认重拉',
+        cancelButtonText: '取消',
+      },
+    );
+  } catch {
+    return;
+  }
+  upstreamRetrying.value = true;
+  try {
+    const res = await retryUpstreamOrder(order.value.orderNo);
+    ElMessage.success(`已入队重新拉卡（任务 #${res.outboxTaskId}），请稍后刷新查看出卡结果`);
+    await Promise.all([loadDetail(), refreshTopbarStatus()]);
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '重新向上游拉卡失败'));
+  } finally {
+    upstreamRetrying.value = false;
+  }
+}
+
+async function handleManualRescue(): Promise<void> {
+  if (!order.value?.orderNo || manualRescuing.value) return;
+  if (!rescueForm.voucherCode.trim()) {
+    ElMessage.warning('请输入要补发的卡密内容');
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      '确认手动补填卡密并完成本单交付？提交后将加密入库、订单转为已完成，并自动给买家发送交付邮件。',
+      '手动补填卡密救急',
+      {
+        type: 'warning',
+        confirmButtonText: '确认补发并通知',
+        cancelButtonText: '取消',
+      },
+    );
+  } catch {
+    return;
+  }
+  manualRescuing.value = true;
+  try {
+    const updated = await manualRescueOrderCode(order.value.orderNo, {
+      voucherCode: rescueForm.voucherCode.trim(),
+      redeemUrl: rescueForm.redeemUrl.trim() || undefined,
+      note: rescueForm.note.trim() || undefined,
+    });
+    detail.value = updated;
+    rescueForm.voucherCode = '';
+    rescueForm.redeemUrl = '';
+    rescueForm.note = '';
+    ElMessage.success('已手动补发卡密并入队发送交付邮件');
+    await refreshTopbarStatus();
+  } catch (err) {
+    ElMessage.error(getErrorMessage(err, '手动补发卡密失败'));
+  } finally {
+    manualRescuing.value = false;
   }
 }
 
@@ -389,10 +510,13 @@ async function submitRefundConfirm(): Promise<void> {
       </div>
     </div>
 
-    <!-- 基本信息 -->
-    <el-card v-if="order" shadow="never" class="section-card">
-      <template #header><span class="card-title">订单基础信息与交付快照</span></template>
-      <el-descriptions :column="3" border size="small">
+    <!-- 主体区：UPSTREAM_API 订单采用双栏工作台 + 右侧常驻兜底处置台 -->
+    <div :class="{ 'upstream-order-2col': isUpstreamOrder }">
+      <div class="upstream-order-main page-stack">
+        <!-- 基本信息 -->
+        <el-card v-if="order" shadow="never" class="section-card">
+          <template #header><span class="card-title">订单基础信息与交付快照</span></template>
+          <el-descriptions :column="isUpstreamOrder ? 2 : 3" border size="small">
         <el-descriptions-item label="商品 / 规格">
           {{ order.productNameSnapshot }} · {{ order.specNameSnapshot }}
         </el-descriptions-item>
@@ -433,6 +557,197 @@ async function submitRefundConfirm(): Promise<void> {
         </el-descriptions-item>
       </el-descriptions>
     </el-card>
+      </div>
+
+      <!-- 右侧常驻兜底处置台（仅 UPSTREAM_API 订单） -->
+      <aside v-if="isUpstreamOrder" class="rescue-console">
+        <div
+          class="rescue-head"
+          :class="{
+            'is-ok': order?.fulfillmentStatus === 'DELIVERED',
+            'is-run':
+              order?.fulfillmentStatus === 'PENDING' || order?.fulfillmentStatus === 'PROCESSING',
+          }"
+        >
+          <div class="rescue-head-title">
+            <template v-if="order?.fulfillmentStatus === 'DELIVERED'">
+              ✓ 上游发卡已完成（{{
+                upstreamFulfillment?.sourceType === 'MANUAL_RESCUE' ? '人工补卡救急' : '上游 API 自动出卡'
+              }}）
+            </template>
+            <template
+              v-else-if="
+                order?.fulfillmentStatus === 'PENDING' || order?.fulfillmentStatus === 'PROCESSING'
+              "
+            >
+              ● 正在向上游渠道异步拉卡中
+            </template>
+            <template v-else>
+              ⛔ 上游拉卡待兜底处置{{
+                upstreamFulfillment?.failureCode ? ` · ${upstreamFulfillment.failureCode}` : ''
+              }}
+            </template>
+          </div>
+          <div class="rescue-head-sub">
+            <template v-if="upstreamFulfillment?.failureMessage && order?.fulfillmentStatus !== 'DELIVERED'">
+              {{ upstreamFulfillment.failureMessage }}
+            </template>
+            <template v-else-if="order?.fulfillmentStatus === 'DELIVERED'">
+              卡密掩码：
+              <strong class="mono-text">{{
+                upstreamFulfillment?.codeMask || detail?.deliveredVoucherMask || '-'
+              }}</strong>
+              <span v-if="upstreamFulfillment?.actualCostPrice">
+                · 实际进货价 {{ formatAmount(upstreamFulfillment.actualCostPrice) }}
+              </span>
+            </template>
+            <template v-else>
+              渠道：{{ upstreamFulfillment?.channelName || '已绑定上游' }} · 已尝试
+              {{ upstreamFulfillment?.attemptCount ?? 0 }} 次
+            </template>
+          </div>
+        </div>
+
+        <div class="rescue-diag-list">
+          <div class="rescue-diag-row">
+            <span class="muted-text">绑定渠道 / SKU</span>
+            <span class="mono-text">
+              {{ upstreamFulfillment?.channelName || '-' }}
+              <template v-if="upstreamFulfillment?.upstreamSkuId">
+                · #{{ upstreamFulfillment.upstreamSkuId }}
+              </template>
+            </span>
+          </div>
+          <div class="rescue-diag-row">
+            <span class="muted-text">上游单号</span>
+            <span class="mono-text">{{ upstreamFulfillment?.upstreamOrderId || '-' }}</span>
+          </div>
+          <div class="rescue-diag-row">
+            <span class="muted-text">最高进货熔断线 / 实际成本</span>
+            <span class="mono-text">
+              {{
+                upstreamFulfillment?.maxCostPrice
+                  ? formatAmount(upstreamFulfillment.maxCostPrice)
+                  : '不限'
+              }}
+              /
+              {{
+                upstreamFulfillment?.actualCostPrice
+                  ? formatAmount(upstreamFulfillment.actualCostPrice)
+                  : '-'
+              }}
+            </span>
+          </div>
+          <div class="rescue-diag-row">
+            <span class="muted-text">尝试次数 / 最近时间</span>
+            <span class="mono-text">
+              {{ upstreamFulfillment?.attemptCount ?? 0 }} 次 ·
+              {{ formatShanghaiTime(upstreamFulfillment?.lastAttemptAt, false) }}
+            </span>
+          </div>
+        </div>
+
+        <template v-if="isUpstreamInProgress">
+          <div class="rescue-body">
+            <div class="rescue-balance-bar">
+              <span>正在自动拉卡中，可刷新进度（进行中禁止重拉或手动补卡，防重扣）</span>
+            </div>
+            <el-button style="width: 100%" :loading="loading" @click="loadDetail">
+              刷新拉卡进度
+            </el-button>
+          </div>
+        </template>
+
+        <template v-else-if="canOperateRescue">
+          <div class="rescue-tabs">
+            <button
+              type="button"
+              class="r-tab"
+              :class="{ 'is-active': rescueTab === 'retry' }"
+              @click="rescueTab = 'retry'"
+            >
+              方式 1 · 重新向上游拉卡
+            </button>
+            <button
+              type="button"
+              class="r-tab"
+              :class="{ 'is-active': rescueTab === 'manual' }"
+              @click="rescueTab = 'manual'"
+            >
+              方式 2 · 手动补填卡密救急
+            </button>
+          </div>
+
+          <div class="rescue-body">
+            <!-- 方式 1：刷新余额 + 重新拉卡 -->
+            <template v-if="rescueTab === 'retry'">
+              <div class="rescue-balance-bar">
+                <span>
+                  {{ upstreamFulfillment?.channelName || '上游渠道' }}最新余额：
+                  <strong class="mono-text">
+                    {{ liveUpstreamBalance !== null ? formatAmount(liveUpstreamBalance) : '--' }}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  class="rescue-refresh-link"
+                  :disabled="refreshingUpstreamBalance || !upstreamFulfillment?.channelId"
+                  @click="handleRefreshUpstreamBalance"
+                >
+                  {{ refreshingUpstreamBalance ? '刷新中...' : '↻ 刷新余额' }}
+                </button>
+              </div>
+
+              <el-button
+                type="primary"
+                style="width: 100%"
+                :loading="upstreamRetrying"
+                @click="handleUpstreamRetry"
+              >
+                充值/核实后 · 立即重新向上游拉卡
+              </el-button>
+
+              <div class="muted-text" style="line-height: 1.5">
+                重拉前将自动按订单号先查单确认是否已出卡，严防重复扣款；同时再次校验最高进货价红线。
+              </div>
+            </template>
+
+            <!-- 方式 2：手动补填卡密救急 -->
+            <template v-else>
+              <el-form label-position="top" size="small">
+                <el-form-item label="补发卡密内容（必填）" required>
+                  <el-input
+                    v-model="rescueForm.voucherCode"
+                    placeholder="如：CODE-9M2P-77KQ-4XVA"
+                    class="mono-text"
+                  />
+                </el-form-item>
+                <el-form-item label="覆盖兑换页链接（选填）">
+                  <el-input
+                    v-model="rescueForm.redeemUrl"
+                    placeholder="留空则沿用渠道或商品默认兑换页"
+                  />
+                </el-form-item>
+                <el-form-item label="救急操作备注（选填）">
+                  <el-input
+                    v-model="rescueForm.note"
+                    placeholder="记录备用货源或客服处置说明"
+                  />
+                </el-form-item>
+              </el-form>
+              <el-button
+                color="#1c1917"
+                style="width: 100%; color: #fdfbf7"
+                :loading="manualRescuing"
+                @click="handleManualRescue"
+              >
+                补发卡密并发送交付邮件
+              </el-button>
+            </template>
+          </div>
+        </template>
+      </aside>
+    </div>
 
     <!-- 支付流水与主动同步查单 -->
     <el-card shadow="never" class="section-card">
@@ -797,6 +1112,147 @@ async function submitRefundConfirm(): Promise<void> {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
+}
+
+/* 上游订单双栏工作台 + 右侧常驻兜底处置台 */
+.upstream-order-2col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 16px;
+  align-items: start;
+}
+
+.upstream-order-main {
+  min-width: 0;
+}
+
+.rescue-console {
+  position: sticky;
+  top: 76px;
+  background: var(--admin-bg-surface);
+  border: 1.5px solid #fecaca;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(220, 38, 38, 0.08);
+}
+
+.rescue-head {
+  background: #fef2f2;
+  border-bottom: 1px solid #fecaca;
+  padding: 14px 16px;
+  color: #991b1b;
+}
+
+.rescue-head.is-ok {
+  background: #ecfdf5;
+  border-bottom-color: #bbf7d0;
+  color: #166534;
+}
+
+.rescue-head.is-run {
+  background: var(--admin-accent-soft);
+  border-bottom-color: var(--admin-accent-border);
+  color: var(--admin-accent-dark);
+}
+
+.rescue-head-title {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+.rescue-head-sub {
+  font-size: 12px;
+  margin-top: 4px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.rescue-diag-list {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--admin-border);
+  background: #fcfaf6;
+}
+
+.rescue-diag-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid #f2ebe0;
+  font-size: 12px;
+}
+
+.rescue-diag-row:last-child {
+  border-bottom: none;
+}
+
+.rescue-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--admin-border);
+  background: #faf7f2;
+}
+
+.r-tab {
+  border: none;
+  background: transparent;
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #78716c;
+  cursor: pointer;
+}
+
+.r-tab.is-active {
+  background: #ffffff;
+  color: var(--admin-accent-dark);
+  border-bottom: 2px solid var(--admin-accent);
+}
+
+.rescue-body {
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rescue-balance-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: #faf7f2;
+  border: 1px solid var(--admin-border);
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.rescue-refresh-link {
+  border: none;
+  background: transparent;
+  color: var(--admin-accent);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+
+.rescue-refresh-link:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 1120px) {
+  .upstream-order-2col {
+    grid-template-columns: 1fr;
+  }
+
+  .rescue-console {
+    position: static;
+  }
 }
 
 @media (max-width: 960px) {

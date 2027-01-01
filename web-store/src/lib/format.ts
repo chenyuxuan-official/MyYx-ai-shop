@@ -182,15 +182,38 @@ export function getPaymentStatusMeta(status?: string): StatusMeta {
 
 export function getFulfillmentStatusMeta(status?: string, fulfillmentType?: string): StatusMeta {
   switch (status) {
-    case 'PENDING':
     case 'NOT_STARTED':
-      return { label: fulfillmentType === 'MANUAL' ? '待接单' : '待发货', tone: 'neutral' };
+      return {
+        label: fulfillmentType === 'MANUAL' ? '待接单' : '待发货',
+        tone: 'neutral',
+      };
+    case 'PENDING':
+      return {
+        label:
+          fulfillmentType === 'MANUAL'
+            ? '待接单'
+            : fulfillmentType === 'UPSTREAM_API'
+              ? '正在提取卡密'
+              : '待发货',
+        tone: fulfillmentType === 'UPSTREAM_API' ? 'accent' : 'neutral',
+      };
     case 'PROCESSING':
-      return { label: fulfillmentType === 'MANUAL' ? '正在为您充值' : '发货中', tone: 'accent' };
+      return {
+        label:
+          fulfillmentType === 'MANUAL'
+            ? '正在为您充值'
+            : fulfillmentType === 'UPSTREAM_API'
+              ? '正在提取卡密'
+              : '发货中',
+        tone: 'accent',
+      };
     case 'DELIVERED':
       return { label: '已发货', tone: 'ok' };
     case 'OUT_OF_STOCK':
-      return { label: '补货排单中', tone: 'warn' };
+      return {
+        label: fulfillmentType === 'UPSTREAM_API' ? '人工优先配货中' : '补货排单中',
+        tone: 'warn',
+      };
     case 'FAILED':
     case 'FULFILL_FAILED':
       return { label: '发货异常', tone: 'danger' };

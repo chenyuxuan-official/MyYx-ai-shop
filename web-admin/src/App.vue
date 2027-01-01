@@ -16,6 +16,7 @@ const OrdersView = defineAsyncComponent(() => import('./views/OrdersView.vue'));
 const OrderDetailView = defineAsyncComponent(() => import('./views/OrderDetailView.vue'));
 const VouchersView = defineAsyncComponent(() => import('./views/VouchersView.vue'));
 const CatalogView = defineAsyncComponent(() => import('./views/CatalogView.vue'));
+const UpstreamChannelsView = defineAsyncComponent(() => import('./views/UpstreamChannelsView.vue'));
 const PaymentSettingsView = defineAsyncComponent(() => import('./views/PaymentSettingsView.vue'));
 const SiteSettingsView = defineAsyncComponent(() => import('./views/SiteSettingsView.vue'));
 const SecuritySettingsView = defineAsyncComponent(() => import('./views/SecuritySettingsView.vue'));
@@ -68,6 +69,7 @@ onMounted(() => {
         />
         <VouchersView v-else-if="currentRoute.name === 'vouchers'" />
         <CatalogView v-else-if="currentRoute.name === 'catalog'" />
+        <UpstreamChannelsView v-else-if="currentRoute.name === 'settings-upstream'" />
         <PaymentSettingsView v-else-if="currentRoute.name === 'settings-payments'" />
         <SiteSettingsView v-else-if="currentRoute.name === 'settings-site'" />
         <SecuritySettingsView v-else-if="currentRoute.name === 'settings-security'" />

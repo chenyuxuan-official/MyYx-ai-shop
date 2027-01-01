@@ -235,11 +235,13 @@ class M2AdminApiIntegrationTest {
         assertTrue(jdbcTemplate.queryForList(sql).isEmpty());
         defaults.run(null);
         var rows = jdbcTemplate.queryForList(sql);
-        assertEquals(2, rows.size());
-        assertEquals("VOUCHER", rows.getFirst().get("type"));
-        assertEquals("MANUAL", rows.getLast().get("type"));
-        assertEquals("自动发卡", rows.getFirst().get("name"));
-        assertEquals("人工代充", rows.getLast().get("name"));
+        assertEquals(3, rows.size());
+        assertEquals("VOUCHER", rows.get(0).get("type"));
+        assertEquals("UPSTREAM_API", rows.get(1).get("type"));
+        assertEquals("MANUAL", rows.get(2).get("type"));
+        assertEquals("自动发卡", rows.get(0).get("name"));
+        assertEquals("上游自动发卡", rows.get(1).get("name"));
+        assertEquals("人工代充", rows.get(2).get("name"));
         defaults.run(null);
         assertEquals(rows, jdbcTemplate.queryForList(sql));
     }
@@ -728,9 +730,10 @@ class M2AdminApiIntegrationTest {
                 .andExpect(jsonPath("$.data.todayOrderCount", greaterThanOrEqualTo(2)))
                 .andExpect(jsonPath("$.data.dailyTrends", hasSize(7)))
                 .andExpect(jsonPath("$.data.dailyTrends[6].totalOrderCount", greaterThanOrEqualTo(2)))
-                .andExpect(jsonPath("$.data.fulfillmentBreakdown", hasSize(2)))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown", hasSize(3)))
                 .andExpect(jsonPath("$.data.fulfillmentBreakdown[0].fulfillmentType").value("VOUCHER"))
-                .andExpect(jsonPath("$.data.fulfillmentBreakdown[1].fulfillmentType").value("MANUAL"))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[1].fulfillmentType").value("UPSTREAM_API"))
+                .andExpect(jsonPath("$.data.fulfillmentBreakdown[2].fulfillmentType").value("MANUAL"))
                 .andExpect(jsonPath("$.data.specStockLevels", hasSize(1)))
                 .andExpect(jsonPath("$.data.specStockLevels[0].specId").value(specId))
                 .andExpect(jsonPath("$.data.specStockLevels[0].brandName").value("GPT"))

@@ -10,6 +10,8 @@ import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecFulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecPaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamChannelEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamSkuCacheEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
 import cn.mayouye.shop.infra.persistence.mapper.CategoryMapper;
@@ -20,6 +22,8 @@ import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecPaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamChannelMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamSkuCacheMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -46,7 +50,7 @@ public class AdminCatalogService {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> VALID_CATEGORY_STATUS = Set.of("ACTIVE", "OFFLINE");
     private static final Set<String> VALID_PRODUCT_STATUS = Set.of("DRAFT", "ON_SALE", "OFFLINE");
-    private static final Set<String> VALID_FULFILLMENT_TYPES = Set.of("VOUCHER", "MANUAL");
+    private static final Set<String> VALID_FULFILLMENT_TYPES = Set.of("VOUCHER", "UPSTREAM_API", "MANUAL");
     private static final Set<String> VALID_MANUAL_STOCK_MODES = Set.of("UNLIMITED", "LIMITED", "PAUSED");
 
     public record AdminCategoryVO(
@@ -111,7 +115,7 @@ public class AdminCatalogService {
             Integer sortOrder) {}
 
     public enum FulfillmentType {
-        AUTO_CARD("VOUCHER"), MANUAL_TOPUP("MANUAL");
+        AUTO_CARD("VOUCHER"), UPSTREAM_API("UPSTREAM_API"), MANUAL_TOPUP("MANUAL");
 
         private final String methodType;
 
@@ -136,7 +140,13 @@ public class AdminCatalogService {
             int manualStockQty,
             boolean active,
             int sortOrder,
-            boolean allowBackorder) {}
+            boolean allowBackorder,
+            String upstreamChannelId,
+            String upstreamSkuId,
+            String upstreamProductId,
+            String maxCostPrice,
+            String upstreamSkuName,
+            String upstreamCurrentPrice) {}
 
     public record SpecFulfillmentBindingCommand(
             String methodId,
@@ -164,7 +174,8 @@ public class AdminCatalogService {
             Instant archivedAt,
             int sortOrder,
             Instant createdAt,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            int localAvailableVoucherCount) {}
 
     public record SpecDetailVO(
             String id,
@@ -188,7 +199,8 @@ public class AdminCatalogService {
             List<SpecFulfillmentBindingVO> fulfillmentMethods,
             List<String> paymentMethodIds,
             Instant createdAt,
-            Instant updatedAt) {}
+            Instant updatedAt,
+            int localAvailableVoucherCount) {}
 
     public record SpecDeleteResultVO(
             String id,
@@ -231,7 +243,30 @@ public class AdminCatalogService {
             Integer manualStockQty,
             Boolean active,
             Integer sortOrder,
-            Boolean allowBackorder) {}
+            Boolean allowBackorder,
+            String upstreamChannelId,
+            String upstreamSkuId,
+            String upstreamProductId,
+            BigDecimal maxCostPrice) {
+
+        public InlineFulfillmentCommand(
+                FulfillmentType fulfillmentType,
+                String templateId,
+                Integer dailyLimit,
+                Integer totalLimit,
+                BigDecimal priceDeltaOverride,
+                String description,
+                String requiredFieldsJson,
+                String manualStockMode,
+                Integer manualStockQty,
+                Boolean active,
+                Integer sortOrder,
+                Boolean allowBackorder) {
+            this(fulfillmentType, templateId, dailyLimit, totalLimit, priceDeltaOverride, description,
+                    requiredFieldsJson, manualStockMode, manualStockQty, active, sortOrder, allowBackorder,
+                    null, null, null, null);
+        }
+    }
 
     private final CategoryMapper categoryMapper;
     private final ProductBrandMapper productBrandMapper;
@@ -243,6 +278,8 @@ public class AdminCatalogService {
     private final VoucherPoolMapper voucherPoolMapper;
     private final VoucherCodeMapper voucherCodeMapper;
     private final ShopOrderMapper shopOrderMapper;
+    private final UpstreamChannelMapper upstreamChannelMapper;
+    private final UpstreamSkuCacheMapper upstreamSkuCacheMapper;
     private final AdminAuditService auditService;
 
     public AdminCatalogService(
@@ -256,6 +293,8 @@ public class AdminCatalogService {
             VoucherPoolMapper voucherPoolMapper,
             VoucherCodeMapper voucherCodeMapper,
             ShopOrderMapper shopOrderMapper,
+            UpstreamChannelMapper upstreamChannelMapper,
+            UpstreamSkuCacheMapper upstreamSkuCacheMapper,
             AdminAuditService auditService) {
         this.categoryMapper = categoryMapper;
         this.productBrandMapper = productBrandMapper;
@@ -267,6 +306,8 @@ public class AdminCatalogService {
         this.voucherPoolMapper = voucherPoolMapper;
         this.voucherCodeMapper = voucherCodeMapper;
         this.shopOrderMapper = shopOrderMapper;
+        this.upstreamChannelMapper = upstreamChannelMapper;
+        this.upstreamSkuCacheMapper = upstreamSkuCacheMapper;
         this.auditService = auditService;
     }
 
@@ -509,9 +550,12 @@ public class AdminCatalogService {
         var categories = productBrandMapper.selectList(new LambdaQueryWrapper<ProductBrandEntity>()
                         .in(ProductBrandEntity::getId, specs.stream().map(ProductSpecEntity::getBrandId).distinct().toList()))
                 .stream().collect(Collectors.toMap(ProductBrandEntity::getId, ProductBrandEntity::getCategoryId));
-        var methods = bindingsBySpec(specs.stream().map(ProductSpecEntity::getId).toList());
+        var specIds = specs.stream().map(ProductSpecEntity::getId).toList();
+        var methods = bindingsBySpec(specIds);
+        var localStockCounts = localAvailableVoucherCounts(specIds);
         return specs.stream().map(e -> toSpecSummaryVO(e, categories.get(e.getBrandId()),
-                methods.getOrDefault(e.getId(), List.of()))).toList();
+                methods.getOrDefault(e.getId(), List.of()),
+                localStockCounts.getOrDefault(e.getId(), 0))).toList();
     }
 
     public SpecDetailVO getSpecDetail(Long id) {
@@ -520,6 +564,7 @@ public class AdminCatalogService {
             throw new BusinessException(ErrorCode.INVALID_PARAM, "商品规格不存在");
         }
         var fmList = bindingsBySpec(List.of(id)).getOrDefault(id, List.of());
+        int localAvailCount = localAvailableVoucherCounts(List.of(id)).getOrDefault(id, 0);
         List<String> pmIds = specPaymentMethodMapper.selectList(
                         new LambdaQueryWrapper<SpecPaymentMethodEntity>()
                                 .eq(SpecPaymentMethodEntity::getSpecId, id)
@@ -551,7 +596,8 @@ public class AdminCatalogService {
                 fmList,
                 pmIds,
                 spec.getCreatedAt(),
-                spec.getUpdatedAt());
+                spec.getUpdatedAt(),
+                localAvailCount);
     }
 
     private Map<Long, List<SpecFulfillmentBindingVO>> bindingsBySpec(List<Long> ids) {
@@ -571,10 +617,26 @@ public class AdminCatalogService {
     }
 
     private SpecFulfillmentBindingVO toBinding(SpecFulfillmentMethodEntity b, FulfillmentMethodEntity fm) {
+        FulfillmentType ft = "VOUCHER".equals(fm.getType())
+                ? FulfillmentType.AUTO_CARD
+                : ("UPSTREAM_API".equals(fm.getType()) ? FulfillmentType.UPSTREAM_API : FulfillmentType.MANUAL_TOPUP);
+        String upSkuName = null;
+        String upCurPrice = null;
+        if (b.getUpstreamChannelId() != null && present(b.getUpstreamSkuId())) {
+            UpstreamSkuCacheEntity cached = upstreamSkuCacheMapper.selectOne(
+                    new LambdaQueryWrapper<UpstreamSkuCacheEntity>()
+                            .eq(UpstreamSkuCacheEntity::getChannelId, b.getUpstreamChannelId())
+                            .eq(UpstreamSkuCacheEntity::getUpstreamSkuId, b.getUpstreamSkuId())
+                            .last("LIMIT 1"));
+            if (cached != null) {
+                upSkuName = present(cached.getSkuName()) ? cached.getSkuName() : cached.getProductName();
+                upCurPrice = cached.getUpstreamPrice() == null ? null : formatMoney(cached.getUpstreamPrice());
+            }
+        }
         return new SpecFulfillmentBindingVO(
                 String.valueOf(b.getMethodId()),
                 String.valueOf(b.getMethodId()),
-                "VOUCHER".equals(fm.getType()) ? FulfillmentType.AUTO_CARD : FulfillmentType.MANUAL_TOPUP,
+                ft,
                 b.descriptionFor(fm), b.fieldsFor(fm), b.getDailyLimit(), b.getTotalLimit(),
                 fm.getName(), fm.getType(), formatMoney(fm.getPriceDelta()),
                 b.getPriceDeltaOverride() == null ? null : formatMoney(b.getPriceDeltaOverride()),
@@ -582,7 +644,13 @@ public class AdminCatalogService {
                 b.getManualStockQty() == null ? 0 : b.getManualStockQty(),
                 b.getIsActive() != null && b.getIsActive() == 1,
                 b.getSortOrder() == null ? 0 : b.getSortOrder(),
-                Integer.valueOf(1).equals(b.getAllowBackorder()));
+                Integer.valueOf(1).equals(b.getAllowBackorder()),
+                b.getUpstreamChannelId() == null ? null : String.valueOf(b.getUpstreamChannelId()),
+                b.getUpstreamSkuId(),
+                b.getUpstreamProductId(),
+                b.getMaxCostPrice() == null ? null : formatMoney(b.getMaxCostPrice()),
+                upSkuName,
+                upCurPrice);
     }
 
     @Transactional
@@ -735,6 +803,14 @@ public class AdminCatalogService {
                 validFulfillmentCount++;
                 if ("VOUCHER".equals(fm.getType())) {
                     hasVoucherMethod = true;
+                } else if ("UPSTREAM_API".equals(fm.getType())) {
+                    if (b.getUpstreamChannelId() == null || !present(b.getUpstreamSkuId())) {
+                        throw new BusinessException(ErrorCode.METHOD_UNAVAILABLE, "上游 API 自动发卡规格上架前必须绑定上游渠道与商品 SKU");
+                    }
+                    UpstreamChannelEntity ch = upstreamChannelMapper.selectById(b.getUpstreamChannelId());
+                    if (ch == null || !Integer.valueOf(1).equals(ch.getIsActive())) {
+                        throw new BusinessException(ErrorCode.METHOD_UNAVAILABLE, "绑定的上游渠道不存在或已停用");
+                    }
                 }
             }
         }
@@ -869,7 +945,11 @@ public class AdminCatalogService {
             return new InlineFulfillmentCommand(null, b.methodId(), previous.getDailyLimit(), previous.getTotalLimit(),
                     b.priceDeltaOverride(), previous.getDescriptionOverride(), previous.getFieldsOverride(),
                     b.manualStockMode(), b.manualStockQty(), b.active(), b.sortOrder(),
-                    b.allowBackorder() == null ? Integer.valueOf(1).equals(previous.getAllowBackorder()) : b.allowBackorder());
+                    b.allowBackorder() == null ? Integer.valueOf(1).equals(previous.getAllowBackorder()) : b.allowBackorder(),
+                    previous.getUpstreamChannelId() == null ? null : String.valueOf(previous.getUpstreamChannelId()),
+                    previous.getUpstreamSkuId(),
+                    previous.getUpstreamProductId(),
+                    previous.getMaxCostPrice());
         }).toList());
         auditService.record(
                 adminId,
@@ -1029,7 +1109,8 @@ public class AdminCatalogService {
                 e.getUpdatedAt());
     }
 
-    private SpecSummaryVO toSpecSummaryVO(ProductSpecEntity e, Long categoryId, List<SpecFulfillmentBindingVO> methods) {
+    private SpecSummaryVO toSpecSummaryVO(
+            ProductSpecEntity e, Long categoryId, List<SpecFulfillmentBindingVO> methods, int localAvailableVoucherCount) {
         return new SpecSummaryVO(
                 String.valueOf(e.getId()),
                 String.valueOf(e.getBrandId()),
@@ -1046,7 +1127,22 @@ public class AdminCatalogService {
                 e.getArchivedAt(),
                 e.getSortOrder() == null ? 0 : e.getSortOrder(),
                 e.getCreatedAt(),
-                e.getUpdatedAt());
+                e.getUpdatedAt(),
+                localAvailableVoucherCount);
+    }
+
+    private Map<Long, Integer> localAvailableVoucherCounts(List<Long> specIds) {
+        if (specIds == null || specIds.isEmpty()) {
+            return Map.of();
+        }
+        List<VoucherPoolEntity> pools = voucherPoolMapper.selectList(
+                new LambdaQueryWrapper<VoucherPoolEntity>().in(VoucherPoolEntity::getSpecId, specIds));
+        Map<Long, Integer> counts = new java.util.HashMap<>();
+        for (VoucherPoolEntity pool : pools) {
+            long avail = voucherCodeMapper.countAvailableByPoolId(pool.getId());
+            counts.merge(pool.getSpecId(), (int) avail, Integer::sum);
+        }
+        return counts;
     }
 
     private static void rejectArchivedSpec(ProductSpecEntity spec) {
@@ -1162,11 +1258,41 @@ public class AdminCatalogService {
             if (!seen.add(method.getId())) throw new BusinessException(ErrorCode.INVALID_PARAM, "发货方式重复");
             if ((cmd.dailyLimit() != null && cmd.dailyLimit() < 0)
                     || (cmd.totalLimit() != null && cmd.totalLimit() < 0)
-                    || ("VOUCHER".equals(method.getType()) && (cmd.dailyLimit() != null || cmd.totalLimit() != null))) {
+                    || (!"MANUAL".equals(method.getType()) && (cmd.dailyLimit() != null || cmd.totalLimit() != null))) {
                 throw new BusinessException(ErrorCode.INVALID_PARAM, "人工额度非法");
             }
             if (cmd.description() != null && cmd.description().length() > 500) {
                 throw new BusinessException(ErrorCode.INVALID_PARAM, "发货说明超过 500 字");
+            }
+            Long upChannelId = null;
+            String upSkuId = null;
+            String upProductId = null;
+            BigDecimal maxCostPrice = null;
+            if ("UPSTREAM_API".equals(method.getType())) {
+                if (present(cmd.upstreamChannelId())) {
+                    upChannelId = parseId(cmd.upstreamChannelId(), "upstreamChannelId");
+                    if (upstreamChannelMapper.selectById(upChannelId) == null) {
+                        throw new BusinessException(ErrorCode.INVALID_PARAM, "绑定的上游渠道不存在");
+                    }
+                }
+                upSkuId = present(cmd.upstreamSkuId()) ? cmd.upstreamSkuId().trim() : null;
+                upProductId = present(cmd.upstreamProductId()) ? cmd.upstreamProductId().trim() : null;
+                if (upChannelId != null && upSkuId != null && upProductId == null) {
+                    UpstreamSkuCacheEntity cached = upstreamSkuCacheMapper.selectOne(
+                            new LambdaQueryWrapper<UpstreamSkuCacheEntity>()
+                                    .eq(UpstreamSkuCacheEntity::getChannelId, upChannelId)
+                                    .eq(UpstreamSkuCacheEntity::getUpstreamSkuId, upSkuId)
+                                    .last("LIMIT 1"));
+                    if (cached != null) {
+                        upProductId = cached.getUpstreamProductId();
+                    }
+                }
+                if (cmd.maxCostPrice() != null) {
+                    if (cmd.maxCostPrice().compareTo(BigDecimal.ZERO) <= 0) {
+                        throw new BusinessException(ErrorCode.INVALID_PARAM, "最高允许进货价必须大于 0");
+                    }
+                    maxCostPrice = cmd.maxCostPrice().setScale(2, RoundingMode.HALF_UP);
+                }
             }
             var row = new SpecFulfillmentMethodEntity();
             row.setSpecId(specId);
@@ -1176,6 +1302,10 @@ public class AdminCatalogService {
             row.setDailyLimit(cmd.dailyLimit());
             row.setTotalLimit(cmd.totalLimit());
             row.setAllowBackorder("VOUCHER".equals(method.getType()) && Boolean.TRUE.equals(cmd.allowBackorder()) ? 1 : 0);
+            row.setUpstreamChannelId(upChannelId);
+            row.setUpstreamSkuId(upSkuId);
+            row.setUpstreamProductId(upProductId);
+            row.setMaxCostPrice(maxCostPrice);
             row.setPriceDeltaOverride(cmd.priceDeltaOverride() == null ? null
                     : cmd.priceDeltaOverride().setScale(2, RoundingMode.HALF_UP));
             row.setManualStockMode(normalizeEnum(cmd.manualStockMode(), VALID_MANUAL_STOCK_MODES, "UNLIMITED", "人工额度模式非法"));

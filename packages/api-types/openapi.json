@@ -19,6 +19,9 @@
     "name" : "Shop Orders",
     "description" : "顾客端极简下单、状态轮询、交付显密与跨设备找回（API v0.3）"
   }, {
+    "name" : "Admin Upstream Channels",
+    "description" : "管理端上游 API 自动发卡渠道配置、测速查余额与 SKU 同步"
+  }, {
     "name" : "Payment Callbacks",
     "description" : "第三方聚合支付回调与回跳中转"
   }, {
@@ -42,6 +45,9 @@
   }, {
     "name" : "Admin Health",
     "description" : "管理端运行健康检查"
+  }, {
+    "name" : "In-Site Redeem Proxy",
+    "description" : "模式 A 站内直充核销代理（自有域名 /redeem 零跳转，一次性凭证零落库零日志）"
   }, {
     "name" : "Admin Inventory",
     "description" : "管理端卡密库存池、批量导入去重、显密审计与作废（API v0.3 §6.3）"
@@ -157,6 +163,70 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultVoucherPoolVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-channels/{id}" : {
+      "put" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "更新上游渠道配置（留空 apiKey/apiSecret 保持原密文不变）",
+        "operationId" : "updateChannel",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpstreamChannelBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamChannelVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "删除上游渠道（存在商品规格绑定时禁止删除）",
+        "operationId" : "deleteChannel",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultVoid"
                 }
               }
             }
@@ -333,7 +403,7 @@
     "/api/admin/site-config" : {
       "get" : {
         "tags" : [ "Admin Payments & Ops" ],
-        "summary" : "读取站点配置（GAP-03）",
+        "summary" : "读取站点配置（含管理端专用店主告警邮箱，GAP-03）",
         "operationId" : "getSiteConfig",
         "responses" : {
           "200" : {
@@ -341,7 +411,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultSiteConfigVO"
+                  "$ref" : "#/components/schemas/ApiResultAdminSiteConfigVO"
                 }
               }
             }
@@ -350,7 +420,7 @@
       },
       "put" : {
         "tags" : [ "Admin Payments & Ops" ],
-        "summary" : "更新站点公告、客服方式与预告标签（自动失效 Redis 缓存 + 写审计日志）",
+        "summary" : "更新站点公告、客服方式、店主告警邮箱与预告标签（自动失效 Redis 缓存 + 写审计日志）",
         "operationId" : "updateSiteConfig",
         "requestBody" : {
           "content" : {
@@ -368,7 +438,7 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultSiteConfigVO"
+                  "$ref" : "#/components/schemas/ApiResultAdminSiteConfigVO"
                 }
               }
             }
@@ -807,6 +877,93 @@
         }
       }
     },
+    "/api/redeem/submit" : {
+      "post" : {
+        "tags" : [ "In-Site Redeem Proxy" ],
+        "summary" : "步骤 2：瞬时透传一次性 Session 凭证启动直充（零落库、零日志、充完即焚）",
+        "operationId" : "submit",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/SubmitBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultRedeemSubmitVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/redeem/poll" : {
+      "post" : {
+        "tags" : [ "In-Site Redeem Proxy" ],
+        "summary" : "步骤 3：轮询实时直充状态（processing / awaiting_captcha / succeeded / failed）",
+        "operationId" : "poll",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PollBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultRedeemPollVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/redeem/lookup" : {
+      "post" : {
+        "tags" : [ "In-Site Redeem Proxy" ],
+        "summary" : "步骤 1：核验卡密有效性并获取动态品牌激活指引",
+        "operationId" : "lookup",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/LookupBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultRedeemLookupVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/callbacks/zpay" : {
       "get" : {
         "tags" : [ "Payment Callbacks" ],
@@ -1052,6 +1209,108 @@
         }
       }
     },
+    "/api/admin/upstream-channels" : {
+      "get" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "获取上游渠道看板（余额总览、活跃渠道数、今日发卡统计与渠道卡片列表）",
+        "operationId" : "getDashboard",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamChannelDashboardVO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "新增上游渠道（API Key/Secret 采用 AES-256-GCM 加密存储，不回显明文）",
+        "operationId" : "createChannel",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/UpstreamChannelBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamChannelVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-channels/{id}/sync-skus" : {
+      "post" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "一键同步上游商品分类与 SKU 价格/库存缓存",
+        "operationId" : "syncSkus",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamSyncResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-channels/{id}/ping" : {
+      "post" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "测试上游渠道连通性并刷新可用余额（低余额自动触发店主告警邮件）",
+        "operationId" : "pingChannel",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamPingResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/specs" : {
       "get" : {
         "tags" : [ "Admin Catalog" ],
@@ -1262,6 +1521,33 @@
         }
       }
     },
+    "/api/admin/orders/{orderNo}/upstream-retry" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "兜底方式 1：重新向上游拉卡（先查单防重扣 + 最高进货价熔断）",
+        "operationId" : "retryUpstreamFulfillment",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamRetryResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/orders/{orderNo}/retry-fulfillment" : {
       "post" : {
         "tags" : [ "Admin Orders" ],
@@ -1390,6 +1676,43 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultAdminRefundVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/orders/{orderNo}/manual-rescue-code" : {
+      "post" : {
+        "tags" : [ "Admin Orders" ],
+        "summary" : "兜底方式 2：手动补填卡密救急并自动邮件通知买家",
+        "operationId" : "manualRescueCode",
+        "parameters" : [ {
+          "name" : "orderNo",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ManualRescueCodeBody"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultAdminOrderDetailVO"
                 }
               }
             }
@@ -2370,6 +2693,42 @@
         }
       }
     },
+    "/api/redeem/google-extension" : {
+      "get" : {
+        "tags" : [ "In-Site Redeem Proxy" ],
+        "summary" : "代理下载 Google One 辅助提取插件（严格白名单渠道 SSRF 防护，强降级安全 MIME 与 attachment 防同源 XSS）",
+        "operationId" : "downloadGoogleExtension",
+        "parameters" : [ {
+          "name" : "code",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "channelId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/voucher-pools/{id}/codes" : {
       "get" : {
         "tags" : [ "Admin Inventory" ],
@@ -2416,6 +2775,48 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultPageDataVoucherCodeItemVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-channels/{id}/skus" : {
+      "get" : {
+        "tags" : [ "Admin Upstream Channels" ],
+        "summary" : "查询指定上游渠道已同步的 SKU 列表",
+        "operationId" : "listSkus",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "availableOnly",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultListUpstreamSkuVO"
                 }
               }
             }
@@ -3144,12 +3545,146 @@
           }
         }
       },
+      "UpstreamChannelBody" : {
+        "type" : "object",
+        "properties" : {
+          "name" : {
+            "type" : "string"
+          },
+          "protocolType" : {
+            "type" : "string"
+          },
+          "baseUrl" : {
+            "type" : "string"
+          },
+          "apiKey" : {
+            "type" : "string"
+          },
+          "apiSecret" : {
+            "type" : "string"
+          },
+          "redeemMode" : {
+            "type" : "string"
+          },
+          "externalRedeemUrl" : {
+            "type" : "string"
+          },
+          "deliveryMode" : {
+            "type" : "string"
+          },
+          "lowBalanceThreshold" : {
+            "type" : "number"
+          },
+          "active" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "ApiResultUpstreamChannelVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamChannelVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamChannelVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "protocolType" : {
+            "type" : "string"
+          },
+          "baseUrl" : {
+            "type" : "string"
+          },
+          "apiKeyMasked" : {
+            "type" : "string"
+          },
+          "apiSecretConfigured" : {
+            "type" : "boolean"
+          },
+          "redeemMode" : {
+            "type" : "string"
+          },
+          "externalRedeemUrl" : {
+            "type" : "string"
+          },
+          "deliveryMode" : {
+            "type" : "string"
+          },
+          "lowBalanceThreshold" : {
+            "type" : "string"
+          },
+          "lastBalance" : {
+            "type" : "string"
+          },
+          "balanceCurrency" : {
+            "type" : "string"
+          },
+          "isLowBalance" : {
+            "type" : "boolean"
+          },
+          "lastPingStatus" : {
+            "type" : "string"
+          },
+          "lastPingLatencyMs" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lastPingError" : {
+            "type" : "string"
+          },
+          "lastPingAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "lastSyncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "syncedSkuCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "active" : {
+            "type" : "boolean"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "InlineFulfillmentCommand" : {
         "type" : "object",
         "properties" : {
           "fulfillmentType" : {
             "type" : "string",
-            "enum" : [ "AUTO_CARD", "MANUAL_TOPUP" ]
+            "enum" : [ "AUTO_CARD", "UPSTREAM_API", "MANUAL_TOPUP" ]
           },
           "templateId" : {
             "type" : "string"
@@ -3187,6 +3722,18 @@
           },
           "allowBackorder" : {
             "type" : "boolean"
+          },
+          "upstreamChannelId" : {
+            "type" : "string"
+          },
+          "upstreamSkuId" : {
+            "type" : "string"
+          },
+          "upstreamProductId" : {
+            "type" : "string"
+          },
+          "maxCostPrice" : {
+            "type" : "number"
           }
         }
       },
@@ -3350,6 +3897,10 @@
           "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "localAvailableVoucherCount" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },
@@ -3364,7 +3915,7 @@
           },
           "fulfillmentType" : {
             "type" : "string",
-            "enum" : [ "AUTO_CARD", "MANUAL_TOPUP" ]
+            "enum" : [ "AUTO_CARD", "UPSTREAM_API", "MANUAL_TOPUP" ]
           },
           "description" : {
             "type" : "string"
@@ -3408,6 +3959,24 @@
           },
           "allowBackorder" : {
             "type" : "boolean"
+          },
+          "upstreamChannelId" : {
+            "type" : "string"
+          },
+          "upstreamSkuId" : {
+            "type" : "string"
+          },
+          "upstreamProductId" : {
+            "type" : "string"
+          },
+          "maxCostPrice" : {
+            "type" : "string"
+          },
+          "upstreamSkuName" : {
+            "type" : "string"
+          },
+          "upstreamCurrentPrice" : {
+            "type" : "string"
           }
         }
       },
@@ -3488,32 +4057,13 @@
             "items" : {
               "type" : "string"
             }
+          },
+          "ownerAlertEmail" : {
+            "type" : "string"
           }
         }
       },
-      "ApiResultSiteConfigVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/SiteConfigVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "SiteConfigVO" : {
+      "AdminSiteConfigVO" : {
         "type" : "object",
         "properties" : {
           "siteName" : {
@@ -3530,6 +4080,31 @@
             "items" : {
               "type" : "string"
             }
+          },
+          "ownerAlertEmail" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultAdminSiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminSiteConfigVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },
@@ -4113,6 +4688,9 @@
           },
           "deliveryGuide" : {
             "$ref" : "#/components/schemas/DeliveryGuideVO"
+          },
+          "redeemMode" : {
+            "type" : "string"
           }
         }
       },
@@ -4297,6 +4875,243 @@
           }
         }
       },
+      "SubmitBody" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "sessionJson" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ApiResultRedeemSubmitVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RedeemSubmitVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "RedeemSubmitVO" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "code" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          }
+        }
+      },
+      "PollBody" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "orderNo" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultRedeemPollVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RedeemPollVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "RedeemCaptchaVO" : {
+        "type" : "object",
+        "properties" : {
+          "url" : {
+            "type" : "string"
+          },
+          "expiresAt" : {
+            "type" : "string"
+          }
+        }
+      },
+      "RedeemPollVO" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "code" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "codeStatus" : {
+            "type" : "string"
+          },
+          "progress" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "stageText" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "accountMasked" : {
+            "type" : "string"
+          },
+          "planName" : {
+            "type" : "string"
+          },
+          "autoRenewDisabled" : {
+            "type" : "boolean"
+          },
+          "codeReturned" : {
+            "type" : "boolean"
+          },
+          "captcha" : {
+            "$ref" : "#/components/schemas/RedeemCaptchaVO"
+          },
+          "completedAt" : {
+            "type" : "string"
+          }
+        }
+      },
+      "LookupBody" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
+      },
+      "ActivationGuideVO" : {
+        "type" : "object",
+        "properties" : {
+          "title" : {
+            "type" : "string"
+          },
+          "brandTag" : {
+            "type" : "string"
+          },
+          "steps" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "sessionUrl" : {
+            "type" : "string"
+          },
+          "sessionButtonText" : {
+            "type" : "string"
+          },
+          "showExtensionDownload" : {
+            "type" : "boolean"
+          },
+          "extensionDownloadUrl" : {
+            "type" : "string"
+          },
+          "notes" : {
+            "type" : "string"
+          }
+        }
+      },
+      "ApiResultRedeemLookupVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/RedeemLookupVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "RedeemLookupVO" : {
+        "type" : "object",
+        "properties" : {
+          "valid" : {
+            "type" : "boolean"
+          },
+          "code" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "planName" : {
+            "type" : "string"
+          },
+          "brandName" : {
+            "type" : "string"
+          },
+          "brandCode" : {
+            "type" : "string"
+          },
+          "region" : {
+            "type" : "string"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "activationGuide" : {
+            "$ref" : "#/components/schemas/ActivationGuideVO"
+          }
+        }
+      },
       "MockCompleteBody" : {
         "type" : "object",
         "properties" : {
@@ -4463,6 +5278,105 @@
           }
         }
       },
+      "ApiResultUpstreamSyncResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamSyncResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamSyncResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "channelId" : {
+            "type" : "string"
+          },
+          "syncedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "availableCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "disabledCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "syncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ApiResultUpstreamPingResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamPingResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamPingResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "channelId" : {
+            "type" : "string"
+          },
+          "ok" : {
+            "type" : "boolean"
+          },
+          "latencyMs" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "balance" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "isLowBalance" : {
+            "type" : "boolean"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "checkedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "ConfirmRefundBody" : {
         "type" : "object",
         "properties" : {
@@ -4594,6 +5508,42 @@
           }
         }
       },
+      "ApiResultUpstreamRetryResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamRetryResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamRetryResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "orderNo" : {
+            "type" : "string"
+          },
+          "outboxTaskId" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          }
+        }
+      },
       "ApiResultResendEmailVO" : {
         "type" : "object",
         "properties" : {
@@ -4645,6 +5595,539 @@
           },
           "highRiskAcknowledged" : {
             "type" : "boolean"
+          }
+        }
+      },
+      "ManualRescueCodeBody" : {
+        "type" : "object",
+        "properties" : {
+          "voucherCode" : {
+            "type" : "string",
+            "minLength" : 1
+          },
+          "redeemUrl" : {
+            "type" : "string"
+          },
+          "note" : {
+            "type" : "string"
+          }
+        }
+      },
+      "AdminOrderDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "order" : {
+            "$ref" : "#/components/schemas/AdminOrderSummaryVO"
+          },
+          "redeemUrlSnapshot" : {
+            "type" : "string"
+          },
+          "redeemBtnTextSnapshot" : {
+            "type" : "string"
+          },
+          "redeemGuideSnapshot" : {
+            "type" : "string"
+          },
+          "demoVideoUrlSnapshot" : {
+            "type" : "string"
+          },
+          "deliveredVoucherId" : {
+            "type" : "string"
+          },
+          "deliveredVoucherMask" : {
+            "type" : "string"
+          },
+          "payments" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderPaymentItemVO"
+            }
+          },
+          "proofs" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderProofItemVO"
+            }
+          },
+          "notifications" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderNotificationItemVO"
+            }
+          },
+          "statusLogs" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderStatusLogItemVO"
+            }
+          },
+          "manualWorkOrder" : {
+            "$ref" : "#/components/schemas/ManualWorkOrderVO"
+          },
+          "refunds" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OrderRefundItemVO"
+            }
+          },
+          "upstreamFulfillment" : {
+            "$ref" : "#/components/schemas/UpstreamOrderFulfillmentVO"
+          }
+        }
+      },
+      "AdminOrderSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "email" : {
+            "type" : "string"
+          },
+          "productNameSnapshot" : {
+            "type" : "string"
+          },
+          "specNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentNameSnapshot" : {
+            "type" : "string"
+          },
+          "fulfillmentType" : {
+            "type" : "string"
+          },
+          "totalAmount" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "needsAttention" : {
+            "type" : "boolean"
+          },
+          "attentionReason" : {
+            "type" : "string"
+          },
+          "proofSubmittedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "voucherViewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "deliveryEmailSentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "paidAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "completedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiredAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "manualWorkOrderId" : {
+            "type" : "string"
+          },
+          "manualWorkOrderStatus" : {
+            "type" : "string"
+          },
+          "manualHasSecretFields" : {
+            "type" : "boolean"
+          },
+          "manualSecretWipedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "manualPublicFields" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
+      "ApiResultAdminOrderDetailVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/AdminOrderDetailVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "ManualWorkOrderVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "buyerEmail" : {
+            "type" : "string"
+          },
+          "productNameSnapshot" : {
+            "type" : "string"
+          },
+          "specNameSnapshot" : {
+            "type" : "string"
+          },
+          "publicFields" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
+          },
+          "hasSecretFields" : {
+            "type" : "boolean"
+          },
+          "secretWipedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "assignedAdminId" : {
+            "type" : "string"
+          },
+          "resultMessage" : {
+            "type" : "string"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "internalNote" : {
+            "type" : "string"
+          },
+          "startedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "completedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "updatedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderNotificationItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "channel" : {
+            "type" : "string"
+          },
+          "recipient" : {
+            "type" : "string"
+          },
+          "templateCode" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "attempts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "providerMessageId" : {
+            "type" : "string"
+          },
+          "lastError" : {
+            "type" : "string"
+          },
+          "sentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderPaymentItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "paymentNo" : {
+            "type" : "string"
+          },
+          "paymentMethodId" : {
+            "type" : "string"
+          },
+          "channelType" : {
+            "type" : "string"
+          },
+          "providerCode" : {
+            "type" : "string"
+          },
+          "channelTradeNo" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "paidAmount" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "paidAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderProofItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "paymentRecordId" : {
+            "type" : "string"
+          },
+          "payerTradeNo" : {
+            "type" : "string"
+          },
+          "paidTimeClaimed" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "proofFileKey" : {
+            "type" : "string"
+          },
+          "proofImageUrl" : {
+            "type" : "string"
+          },
+          "remark" : {
+            "type" : "string"
+          },
+          "reviewStatus" : {
+            "type" : "string"
+          },
+          "reviewedBy" : {
+            "type" : "string"
+          },
+          "reviewedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "rejectReason" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderRefundItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "refundNo" : {
+            "type" : "string"
+          },
+          "refundMode" : {
+            "type" : "string"
+          },
+          "amount" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "requestedBy" : {
+            "type" : "string"
+          },
+          "confirmedBy" : {
+            "type" : "string"
+          },
+          "confirmedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "succeededAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "failureReason" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "OrderStatusLogItemVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "fromOrderStatus" : {
+            "type" : "string"
+          },
+          "toOrderStatus" : {
+            "type" : "string"
+          },
+          "fromPaymentStatus" : {
+            "type" : "string"
+          },
+          "toPaymentStatus" : {
+            "type" : "string"
+          },
+          "fromFulfillmentStatus" : {
+            "type" : "string"
+          },
+          "toFulfillmentStatus" : {
+            "type" : "string"
+          },
+          "source" : {
+            "type" : "string"
+          },
+          "operatorId" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamOrderFulfillmentVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "channelId" : {
+            "type" : "string"
+          },
+          "channelName" : {
+            "type" : "string"
+          },
+          "upstreamProductId" : {
+            "type" : "string"
+          },
+          "upstreamSkuId" : {
+            "type" : "string"
+          },
+          "upstreamOrderId" : {
+            "type" : "string"
+          },
+          "sourceType" : {
+            "type" : "string"
+          },
+          "status" : {
+            "type" : "string"
+          },
+          "maxCostPrice" : {
+            "type" : "string"
+          },
+          "actualCostPrice" : {
+            "type" : "string"
+          },
+          "codeMask" : {
+            "type" : "string"
+          },
+          "failureCode" : {
+            "type" : "string"
+          },
+          "failureMessage" : {
+            "type" : "string"
+          },
+          "attemptCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lastAttemptAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "succeededAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "channelLastBalance" : {
+            "type" : "string"
+          },
+          "channelLowBalanceThreshold" : {
+            "type" : "string"
           }
         }
       },
@@ -4720,73 +6203,6 @@
             "type" : "string"
           },
           "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "ManualWorkOrderVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "orderId" : {
-            "type" : "string"
-          },
-          "orderNo" : {
-            "type" : "string"
-          },
-          "buyerEmail" : {
-            "type" : "string"
-          },
-          "productNameSnapshot" : {
-            "type" : "string"
-          },
-          "specNameSnapshot" : {
-            "type" : "string"
-          },
-          "publicFields" : {
-            "type" : "object",
-            "additionalProperties" : {
-              "type" : "string"
-            }
-          },
-          "hasSecretFields" : {
-            "type" : "boolean"
-          },
-          "secretWipedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "status" : {
-            "type" : "string"
-          },
-          "assignedAdminId" : {
-            "type" : "string"
-          },
-          "resultMessage" : {
-            "type" : "string"
-          },
-          "failureReason" : {
-            "type" : "string"
-          },
-          "internalNote" : {
-            "type" : "string"
-          },
-          "startedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "completedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
           }
@@ -5347,6 +6763,48 @@
           }
         }
       },
+      "ApiResultSiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/SiteConfigVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "SiteConfigVO" : {
+        "type" : "object",
+        "properties" : {
+          "siteName" : {
+            "type" : "string"
+          },
+          "announcement" : {
+            "type" : "string"
+          },
+          "supportContact" : {
+            "$ref" : "#/components/schemas/SupportContactVO"
+          },
+          "upcomingBrands" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }
+      },
       "ApiResultProductBrandVO" : {
         "type" : "object",
         "properties" : {
@@ -5554,6 +7012,13 @@
             "format" : "date-time"
           },
           "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "redeemMode" : {
+            "type" : "string"
+          },
+          "paidAt" : {
             "type" : "string",
             "format" : "date-time"
           }
@@ -5820,6 +7285,129 @@
           }
         }
       },
+      "ApiResultUpstreamChannelDashboardVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamChannelDashboardVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamChannelDashboardVO" : {
+        "type" : "object",
+        "properties" : {
+          "totalBalance" : {
+            "type" : "string"
+          },
+          "activeChannelCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "syncedSkuCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "todayFulfilledCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "todaySuccessRate" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "channels" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UpstreamChannelVO"
+            }
+          }
+        }
+      },
+      "ApiResultListUpstreamSkuVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UpstreamSkuVO"
+            }
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamSkuVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "channelId" : {
+            "type" : "string"
+          },
+          "upstreamProductId" : {
+            "type" : "string"
+          },
+          "upstreamSkuId" : {
+            "type" : "string"
+          },
+          "categoryName" : {
+            "type" : "string"
+          },
+          "productName" : {
+            "type" : "string"
+          },
+          "skuName" : {
+            "type" : "string"
+          },
+          "upstreamPrice" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "stockStatus" : {
+            "type" : "string"
+          },
+          "stockQty" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "available" : {
+            "type" : "boolean"
+          },
+          "syncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "ApiResultListSpecSummaryVO" : {
         "type" : "object",
         "properties" : {
@@ -5905,6 +7493,10 @@
           "updatedAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "localAvailableVoucherCount" : {
+            "type" : "integer",
+            "format" : "int32"
           }
         }
       },
@@ -6224,100 +7816,6 @@
           }
         }
       },
-      "AdminOrderSummaryVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "orderNo" : {
-            "type" : "string"
-          },
-          "email" : {
-            "type" : "string"
-          },
-          "productNameSnapshot" : {
-            "type" : "string"
-          },
-          "specNameSnapshot" : {
-            "type" : "string"
-          },
-          "fulfillmentNameSnapshot" : {
-            "type" : "string"
-          },
-          "fulfillmentType" : {
-            "type" : "string"
-          },
-          "totalAmount" : {
-            "type" : "string"
-          },
-          "currency" : {
-            "type" : "string"
-          },
-          "orderStatus" : {
-            "type" : "string"
-          },
-          "paymentStatus" : {
-            "type" : "string"
-          },
-          "fulfillmentStatus" : {
-            "type" : "string"
-          },
-          "needsAttention" : {
-            "type" : "boolean"
-          },
-          "attentionReason" : {
-            "type" : "string"
-          },
-          "proofSubmittedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "voucherViewedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "deliveryEmailSentAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "paidAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "completedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "expiredAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "manualWorkOrderId" : {
-            "type" : "string"
-          },
-          "manualWorkOrderStatus" : {
-            "type" : "string"
-          },
-          "manualHasSecretFields" : {
-            "type" : "boolean"
-          },
-          "manualSecretWipedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "manualPublicFields" : {
-            "type" : "object",
-            "additionalProperties" : {
-              "type" : "string"
-            }
-          }
-        }
-      },
       "ApiResultPageDataAdminOrderSummaryVO" : {
         "type" : "object",
         "properties" : {
@@ -6364,298 +7862,6 @@
           "pages" : {
             "type" : "integer",
             "format" : "int32"
-          }
-        }
-      },
-      "AdminOrderDetailVO" : {
-        "type" : "object",
-        "properties" : {
-          "order" : {
-            "$ref" : "#/components/schemas/AdminOrderSummaryVO"
-          },
-          "redeemUrlSnapshot" : {
-            "type" : "string"
-          },
-          "redeemBtnTextSnapshot" : {
-            "type" : "string"
-          },
-          "redeemGuideSnapshot" : {
-            "type" : "string"
-          },
-          "demoVideoUrlSnapshot" : {
-            "type" : "string"
-          },
-          "deliveredVoucherId" : {
-            "type" : "string"
-          },
-          "deliveredVoucherMask" : {
-            "type" : "string"
-          },
-          "payments" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/OrderPaymentItemVO"
-            }
-          },
-          "proofs" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/OrderProofItemVO"
-            }
-          },
-          "notifications" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/OrderNotificationItemVO"
-            }
-          },
-          "statusLogs" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/OrderStatusLogItemVO"
-            }
-          },
-          "manualWorkOrder" : {
-            "$ref" : "#/components/schemas/ManualWorkOrderVO"
-          },
-          "refunds" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/OrderRefundItemVO"
-            }
-          }
-        }
-      },
-      "ApiResultAdminOrderDetailVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/AdminOrderDetailVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "OrderNotificationItemVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "channel" : {
-            "type" : "string"
-          },
-          "recipient" : {
-            "type" : "string"
-          },
-          "templateCode" : {
-            "type" : "string"
-          },
-          "status" : {
-            "type" : "string"
-          },
-          "attempts" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "providerMessageId" : {
-            "type" : "string"
-          },
-          "lastError" : {
-            "type" : "string"
-          },
-          "sentAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "OrderPaymentItemVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "paymentNo" : {
-            "type" : "string"
-          },
-          "paymentMethodId" : {
-            "type" : "string"
-          },
-          "channelType" : {
-            "type" : "string"
-          },
-          "providerCode" : {
-            "type" : "string"
-          },
-          "channelTradeNo" : {
-            "type" : "string"
-          },
-          "amount" : {
-            "type" : "string"
-          },
-          "paidAmount" : {
-            "type" : "string"
-          },
-          "status" : {
-            "type" : "string"
-          },
-          "confirmedBy" : {
-            "type" : "string"
-          },
-          "paidAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "OrderProofItemVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "paymentRecordId" : {
-            "type" : "string"
-          },
-          "payerTradeNo" : {
-            "type" : "string"
-          },
-          "paidTimeClaimed" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "proofFileKey" : {
-            "type" : "string"
-          },
-          "proofImageUrl" : {
-            "type" : "string"
-          },
-          "remark" : {
-            "type" : "string"
-          },
-          "reviewStatus" : {
-            "type" : "string"
-          },
-          "reviewedBy" : {
-            "type" : "string"
-          },
-          "reviewedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "rejectReason" : {
-            "type" : "string"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "OrderRefundItemVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "refundNo" : {
-            "type" : "string"
-          },
-          "refundMode" : {
-            "type" : "string"
-          },
-          "amount" : {
-            "type" : "string"
-          },
-          "status" : {
-            "type" : "string"
-          },
-          "reason" : {
-            "type" : "string"
-          },
-          "requestedBy" : {
-            "type" : "string"
-          },
-          "confirmedBy" : {
-            "type" : "string"
-          },
-          "confirmedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "succeededAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "failureReason" : {
-            "type" : "string"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "OrderStatusLogItemVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "fromOrderStatus" : {
-            "type" : "string"
-          },
-          "toOrderStatus" : {
-            "type" : "string"
-          },
-          "fromPaymentStatus" : {
-            "type" : "string"
-          },
-          "toPaymentStatus" : {
-            "type" : "string"
-          },
-          "fromFulfillmentStatus" : {
-            "type" : "string"
-          },
-          "toFulfillmentStatus" : {
-            "type" : "string"
-          },
-          "source" : {
-            "type" : "string"
-          },
-          "operatorId" : {
-            "type" : "string"
-          },
-          "reason" : {
-            "type" : "string"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
           }
         }
       },

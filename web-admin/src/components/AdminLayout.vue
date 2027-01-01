@@ -12,7 +12,16 @@ interface NavItem {
   path: string;
   label: string;
   shortLabel: string;
-  icon: 'dashboard' | 'orders' | 'catalog' | 'vouchers' | 'payments' | 'site' | 'security' | 'ops';
+  icon:
+    | 'dashboard'
+    | 'orders'
+    | 'catalog'
+    | 'vouchers'
+    | 'upstream'
+    | 'payments'
+    | 'site'
+    | 'security'
+    | 'ops';
   badge?: boolean;
 }
 
@@ -34,6 +43,7 @@ const navGroups: Array<{ group: string; items: NavItem[] }> = [
   {
     group: '渠道与运维',
     items: [
+      { path: '/settings/upstream', label: '上游渠道', shortLabel: '上游', icon: 'upstream' },
       { path: '/settings/payments', label: '支付配置', shortLabel: '支付', icon: 'payments' },
       { path: '/settings/site', label: '站点配置', shortLabel: '站点', icon: 'site' },
       { path: '/settings/security', label: '安全设置', shortLabel: '安全', icon: 'security' },
@@ -180,6 +190,18 @@ async function handleLogoutAll(): Promise<void> {
                 <rect x="2" y="5" width="20" height="14" rx="2" />
                 <line x1="2" y1="10" x2="22" y2="10" />
                 <line x1="6" y1="15" x2="10" y2="15" />
+              </svg>
+              <svg
+                v-else-if="item.icon === 'upstream'"
+                class="nav-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                <path d="M2 17l10 5 10-5" />
+                <path d="M2 12l10 5 10-5" />
               </svg>
               <svg
                 v-else-if="item.icon === 'payments'"

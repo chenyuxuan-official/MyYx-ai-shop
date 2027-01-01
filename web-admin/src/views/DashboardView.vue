@@ -76,6 +76,10 @@ const TRIAGE_GROUPS: TriageGroupConfig[] = [
       'PAYMENT_UNKNOWN',
       'REFUND_FAILED',
       'FULFILLMENT_FAILED',
+      'UPSTREAM_INSUFFICIENT_BALANCE',
+      'UPSTREAM_IP_FORBIDDEN',
+      'UPSTREAM_PRICE_EXCEEDED',
+      'UPSTREAM_FULFILL_FAILED',
     ],
   },
 ];
@@ -203,7 +207,7 @@ const activeTrendPoint = computed<TrendPoint | null>(() => {
 
 // ==================== 发货方式占比 Donut 计算 ====================
 interface BreakdownDisplayItem {
-  key: 'VOUCHER' | 'MANUAL';
+  key: 'VOUCHER' | 'UPSTREAM_API' | 'MANUAL';
   label: string;
   color: string;
   totalOrderCount: number;
@@ -213,7 +217,7 @@ interface BreakdownDisplayItem {
 }
 
 const breakdownItems = computed<BreakdownDisplayItem[]>(() => {
-  const map = new Map<'VOUCHER' | 'MANUAL', FulfillmentBreakdownVO>();
+  const map = new Map<'VOUCHER' | 'UPSTREAM_API' | 'MANUAL', FulfillmentBreakdownVO>();
   for (const item of fulfillmentBreakdown.value) {
     const normalized = normalizeFulfillmentType(item.fulfillmentType);
     if (normalized) {
@@ -221,10 +225,15 @@ const breakdownItems = computed<BreakdownDisplayItem[]>(() => {
     }
   }
   const voucher = map.get('VOUCHER');
+  const upstream = map.get('UPSTREAM_API');
   const manual = map.get('MANUAL');
   const vCount = voucher?.totalOrderCount ?? 0;
+  const uCount = upstream?.totalOrderCount ?? 0;
   const mCount = manual?.totalOrderCount ?? 0;
-  const sum = vCount + mCount;
+  const sum = vCount + uCount + mCount;
+  const vPct = sum > 0 ? Math.round((vCount / sum) * 100) : 0;
+  const uPct = sum > 0 ? Math.round((uCount / sum) * 100) : 0;
+  const mPct = sum > 0 ? Math.max(0, 100 - vPct - uPct) : 0;
 
   return [
     {
@@ -234,7 +243,16 @@ const breakdownItems = computed<BreakdownDisplayItem[]>(() => {
       totalOrderCount: vCount,
       paidOrderCount: voucher?.paidOrderCount ?? 0,
       paidAmountText: formatAmount(voucher?.paidAmount ?? (voucher?.paidAmountCents ?? 0) / 100),
-      percent: sum > 0 ? Math.round((vCount / sum) * 100) : 0,
+      percent: vPct,
+    },
+    {
+      key: 'UPSTREAM_API',
+      label: upstream?.label || '上游自动发卡',
+      color: '#15803d',
+      totalOrderCount: uCount,
+      paidOrderCount: upstream?.paidOrderCount ?? 0,
+      paidAmountText: formatAmount(upstream?.paidAmount ?? (upstream?.paidAmountCents ?? 0) / 100),
+      percent: uPct,
     },
     {
       key: 'MANUAL',
@@ -243,7 +261,7 @@ const breakdownItems = computed<BreakdownDisplayItem[]>(() => {
       totalOrderCount: mCount,
       paidOrderCount: manual?.paidOrderCount ?? 0,
       paidAmountText: formatAmount(manual?.paidAmount ?? (manual?.paidAmountCents ?? 0) / 100),
-      percent: sum > 0 ? Math.max(0, 100 - Math.round((vCount / sum) * 100)) : 0,
+      percent: mPct,
     },
   ];
 });

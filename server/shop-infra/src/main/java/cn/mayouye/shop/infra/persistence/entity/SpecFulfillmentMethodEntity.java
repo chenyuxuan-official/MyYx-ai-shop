@@ -48,6 +48,19 @@ public class SpecFulfillmentMethodEntity {
     public Integer getAllowBackorder() { return allowBackorder; }
     public void setAllowBackorder(Integer value) { this.allowBackorder = value; }
 
+    private Long upstreamChannelId;
+    private String upstreamSkuId;
+    private String upstreamProductId;
+    private BigDecimal maxCostPrice;
+    public Long getUpstreamChannelId() { return upstreamChannelId; }
+    public void setUpstreamChannelId(Long value) { this.upstreamChannelId = value; }
+    public String getUpstreamSkuId() { return upstreamSkuId; }
+    public void setUpstreamSkuId(String value) { this.upstreamSkuId = value; }
+    public String getUpstreamProductId() { return upstreamProductId; }
+    public void setUpstreamProductId(String value) { this.upstreamProductId = value; }
+    public BigDecimal getMaxCostPrice() { return maxCostPrice; }
+    public void setMaxCostPrice(BigDecimal value) { this.maxCostPrice = value; }
+
     public String fieldsFor(FulfillmentMethodEntity method) {
         return fieldsOverride == null ? method.getRequiredFieldsJson() : fieldsOverride;
     }

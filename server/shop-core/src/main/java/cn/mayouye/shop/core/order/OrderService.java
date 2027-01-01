@@ -5,6 +5,7 @@ import cn.mayouye.shop.common.ErrorCode;
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.payment.PaymentConfirmService;
 import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
+import cn.mayouye.shop.core.upstream.UpstreamChannelService;
 import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
 import cn.mayouye.shop.infra.crypto.HmacBlindIndexService;
 import cn.mayouye.shop.infra.mail.LogMockMailSender;
@@ -21,6 +22,9 @@ import cn.mayouye.shop.infra.persistence.entity.ProductSpecEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecFulfillmentMethodEntity;
 import cn.mayouye.shop.infra.persistence.entity.SpecPaymentMethodEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamChannelEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamFulfillmentRecordEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamSkuCacheEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
 import cn.mayouye.shop.infra.persistence.mapper.CategoryMapper;
@@ -35,6 +39,9 @@ import cn.mayouye.shop.infra.persistence.mapper.ProductSpecMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecFulfillmentMethodMapper;
 import cn.mayouye.shop.infra.persistence.mapper.SpecPaymentMethodMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamChannelMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamFulfillmentRecordMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamSkuCacheMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
 import cn.mayouye.shop.infra.redis.RedisGuardService;
@@ -116,7 +123,11 @@ public class OrderService {
     private final PaymentProofMapper paymentProofMapper;
     private final OrderStatusLogMapper orderStatusLogMapper;
     private final ManualWorkOrderMapper manualWorkOrderMapper;
+    private final UpstreamChannelMapper upstreamChannelMapper;
+    private final UpstreamSkuCacheMapper upstreamSkuCacheMapper;
+    private final UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper;
     private final VoucherInventoryService voucherInventoryService;
+    private final UpstreamChannelService upstreamChannelService;
     private final OrderTokenService orderTokenService;
     private final RedisGuardService redisGuardService;
     private final PaymentGatewayRegistry paymentGatewayRegistry;
@@ -142,7 +153,11 @@ public class OrderService {
             PaymentProofMapper paymentProofMapper,
             OrderStatusLogMapper orderStatusLogMapper,
             ManualWorkOrderMapper manualWorkOrderMapper,
+            UpstreamChannelMapper upstreamChannelMapper,
+            UpstreamSkuCacheMapper upstreamSkuCacheMapper,
+            UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper,
             VoucherInventoryService voucherInventoryService,
+            UpstreamChannelService upstreamChannelService,
             OrderTokenService orderTokenService,
             RedisGuardService redisGuardService,
             PaymentGatewayRegistry paymentGatewayRegistry,
@@ -166,7 +181,11 @@ public class OrderService {
         this.paymentProofMapper = paymentProofMapper;
         this.orderStatusLogMapper = orderStatusLogMapper;
         this.manualWorkOrderMapper = manualWorkOrderMapper;
+        this.upstreamChannelMapper = upstreamChannelMapper;
+        this.upstreamSkuCacheMapper = upstreamSkuCacheMapper;
+        this.upstreamFulfillmentRecordMapper = upstreamFulfillmentRecordMapper;
         this.voucherInventoryService = voucherInventoryService;
+        this.upstreamChannelService = upstreamChannelService;
         this.orderTokenService = orderTokenService;
         this.redisGuardService = redisGuardService;
         this.paymentGatewayRegistry = paymentGatewayRegistry;
@@ -283,12 +302,15 @@ public class OrderService {
             Instant deliveryEmailSentAt,
             boolean canRevealDelivery,
             Instant expiredAt,
-            Instant createdAt) {}
+            Instant createdAt,
+            String redeemMode,
+            Instant paidAt) {}
 
     public record Reveal(
             String orderNo,
             String voucherCode,
-            DeliveryGuideVO deliveryGuide) {
+            DeliveryGuideVO deliveryGuide,
+            String redeemMode) {
 
         public String redeemUrl() {
             return deliveryGuide == null ? "" : deliveryGuide.redeemUrl();
@@ -417,6 +439,8 @@ public class OrderService {
                     && voucherCodeMapper.countAvailableByPoolId(pool.getId()) <= 0)) {
                 throw new BusinessException(ErrorCode.OUT_OF_STOCK);
             }
+        } else if ("UPSTREAM_API".equals(fm.getType())) {
+            requireUpstreamSkuAvailable(sfm);
         } else if ("MANUAL".equals(fm.getType())) {
             Integer remaining = specFulfillmentMethodMapper.remaining(sfm);
             if (remaining != null && remaining <= 0) {
@@ -510,7 +534,17 @@ public class OrderService {
                             && voucherCodeMapper.countAvailableByPoolId(lockedPool.getId()) <= 0)) {
                         throw new BusinessException(ErrorCode.OUT_OF_STOCK);
                     }
+                } else if ("UPSTREAM_API".equals(fm.getType())) {
+                    var locked = specFulfillmentMethodMapper.selectOne(new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                            .eq(SpecFulfillmentMethodEntity::getSpecId, specId)
+                            .eq(SpecFulfillmentMethodEntity::getMethodId, fulfillmentMethodId).last("FOR UPDATE"));
+                    if (locked == null || !Integer.valueOf(1).equals(locked.getIsActive())
+                            || !java.util.Objects.equals(locked.getPriceDeltaOverride(), sfm.getPriceDeltaOverride())) {
+                        throw new BusinessException(ErrorCode.METHOD_UNAVAILABLE);
+                    }
+                    requireUpstreamSkuAvailable(locked);
                 }
+                String effectiveRedeemUrl = resolveOrderRedeemUrlSnapshot(spec, fm, sfm);
                 ShopOrderEntity order = new ShopOrderEntity();
                 order.setOrderNo(orderNo);
                 order.setIdempotencyKey(normalizedIdemKey);
@@ -524,7 +558,7 @@ public class OrderService {
                 order.setProductNameSnapshot(brand.getName());
                 order.setSpecNameSnapshot(spec.getName());
                 order.setFulfillmentNameSnapshot(fm.getName());
-                order.setRedeemUrlSnapshot(spec.getRedeemUrl() == null ? "" : spec.getRedeemUrl());
+                order.setRedeemUrlSnapshot(effectiveRedeemUrl);
                 order.setRedeemBtnTextSnapshot(spec.getRedeemBtnText() == null ? "" : spec.getRedeemBtnText());
                 order.setRedeemGuideSnapshot(spec.getRedeemGuide() == null ? "" : spec.getRedeemGuide());
                 order.setDemoVideoUrlSnapshot(spec.getDemoVideoUrl() == null ? "" : spec.getDemoVideoUrl());
@@ -770,7 +804,9 @@ public class OrderService {
                 order.getDeliveryEmailSentAt(),
                 "DELIVERED".equals(order.getFulfillmentStatus()),
                 order.getExpiredAt(),
-                order.getCreatedAt());
+                order.getCreatedAt(),
+                resolveOrderRedeemMode(order),
+                order.getPaidAt());
     }
 
     public Status status(String orderNo) {
@@ -839,6 +875,17 @@ public class OrderService {
             }
             deliveredText = voucherInventoryService.decryptVoucherCode(voucher);
             shopOrderMapper.markVoucherViewedIfNull(order.getId(), Instant.now());
+        } else if ("UPSTREAM_API".equals(order.getFulfillmentType())) {
+            UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(
+                    new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                            .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId())
+                            .eq(UpstreamFulfillmentRecordEntity::getStatus, "SUCCEEDED")
+                            .last("LIMIT 1"));
+            if (rec == null || rec.getCodeCiphertext() == null) {
+                throw new BusinessException(ErrorCode.FULFILLMENT_FAILED, "未找到已分配卡密");
+            }
+            deliveredText = upstreamChannelService.decryptFulfillmentCode(rec);
+            shopOrderMapper.markVoucherViewedIfNull(order.getId(), Instant.now());
         } else {
             ManualWorkOrderEntity workOrder = manualWorkOrderMapper.selectOne(
                     new LambdaQueryWrapper<ManualWorkOrderEntity>()
@@ -853,7 +900,69 @@ public class OrderService {
                         order.getRedeemUrlSnapshot() == null ? "" : order.getRedeemUrlSnapshot(),
                         order.getRedeemBtnTextSnapshot() == null ? "" : order.getRedeemBtnTextSnapshot(),
                         order.getRedeemGuideSnapshot() == null ? "" : order.getRedeemGuideSnapshot(),
-                        order.getDemoVideoUrlSnapshot() == null ? "" : order.getDemoVideoUrlSnapshot()));
+                        order.getDemoVideoUrlSnapshot() == null ? "" : order.getDemoVideoUrlSnapshot()),
+                resolveOrderRedeemMode(order));
+    }
+
+    private void requireUpstreamSkuAvailable(SpecFulfillmentMethodEntity sfm) {
+        if (sfm == null || sfm.getUpstreamChannelId() == null
+                || sfm.getUpstreamSkuId() == null || sfm.getUpstreamSkuId().isBlank()) {
+            throw new BusinessException(ErrorCode.OUT_OF_STOCK);
+        }
+        UpstreamChannelEntity channel = upstreamChannelMapper.selectById(sfm.getUpstreamChannelId());
+        if (channel == null || !Integer.valueOf(1).equals(channel.getIsActive())) {
+            throw new BusinessException(ErrorCode.OUT_OF_STOCK);
+        }
+        UpstreamSkuCacheEntity sku = upstreamSkuCacheMapper.selectOne(new LambdaQueryWrapper<UpstreamSkuCacheEntity>()
+                .eq(UpstreamSkuCacheEntity::getChannelId, sfm.getUpstreamChannelId())
+                .eq(UpstreamSkuCacheEntity::getUpstreamSkuId, sfm.getUpstreamSkuId())
+                .last("LIMIT 1"));
+        if (sku == null || !Integer.valueOf(1).equals(sku.getIsAvailable())
+                || "OUT_OF_STOCK".equalsIgnoreCase(sku.getStockStatus())) {
+            throw new BusinessException(ErrorCode.OUT_OF_STOCK);
+        }
+    }
+
+    private String resolveOrderRedeemUrlSnapshot(
+            ProductSpecEntity spec, FulfillmentMethodEntity fm, SpecFulfillmentMethodEntity sfm) {
+        if ("UPSTREAM_API".equals(fm.getType()) && sfm != null && sfm.getUpstreamChannelId() != null) {
+            UpstreamChannelEntity channel = upstreamChannelMapper.selectById(sfm.getUpstreamChannelId());
+            if (channel != null) {
+                if ("IN_SITE_PROXY".equals(channel.getRedeemMode())) {
+                    return "/redeem";
+                }
+                if (channel.getExternalRedeemUrl() != null && !channel.getExternalRedeemUrl().isBlank()) {
+                    return channel.getExternalRedeemUrl().trim();
+                }
+            }
+        }
+        return spec.getRedeemUrl() == null ? "" : spec.getRedeemUrl();
+    }
+
+    private String resolveOrderRedeemMode(ShopOrderEntity order) {
+        if (order == null || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+            return null;
+        }
+        if (order.getRedeemUrlSnapshot() != null) {
+            String snap = order.getRedeemUrlSnapshot().trim();
+            if (snap.startsWith("/redeem")) {
+                return "IN_SITE_PROXY";
+            }
+            if (snap.startsWith("https://") || snap.startsWith("http://")) {
+                return "EXTERNAL_WHITELABEL";
+            }
+        }
+        UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(
+                new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                        .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId())
+                        .last("LIMIT 1"));
+        if (rec != null && rec.getChannelId() != null) {
+            UpstreamChannelEntity ch = upstreamChannelMapper.selectById(rec.getChannelId());
+            if (ch != null && ch.getRedeemMode() != null && !ch.getRedeemMode().isBlank()) {
+                return ch.getRedeemMode();
+            }
+        }
+        return "EXTERNAL_WHITELABEL";
     }
 
     public List<Summary> recentByOrderNos(List<String> orderNos) {

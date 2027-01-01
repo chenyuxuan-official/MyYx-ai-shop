@@ -1,21 +1,27 @@
 package cn.mayouye.shop.core.fulfillment;
 
 import cn.mayouye.shop.core.inventory.VoucherInventoryService;
+import cn.mayouye.shop.core.upstream.UpstreamChannelService;
 import cn.mayouye.shop.infra.mail.MailSender;
 import cn.mayouye.shop.infra.outbox.OutboxTaskHandler;
 import cn.mayouye.shop.infra.outbox.NonRetryableOutboxException;
 import cn.mayouye.shop.infra.persistence.entity.NotificationRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.OutboxTaskEntity;
 import cn.mayouye.shop.infra.persistence.entity.ShopOrderEntity;
+import cn.mayouye.shop.infra.persistence.entity.UpstreamFulfillmentRecordEntity;
 import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
 import cn.mayouye.shop.infra.persistence.mapper.NotificationRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.OutboxTaskMapper;
 import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
+import cn.mayouye.shop.infra.persistence.mapper.UpstreamFulfillmentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -31,24 +37,35 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
 
     private final ShopOrderMapper shopOrderMapper;
     private final VoucherCodeMapper voucherCodeMapper;
+    private final UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper;
     private final NotificationRecordMapper notificationRecordMapper;
     private final OutboxTaskMapper outboxTaskMapper;
     private final VoucherInventoryService voucherInventoryService;
+    private final UpstreamChannelService upstreamChannelService;
     private final MailSender mailSender;
+    private final String callbackBaseUrl;
 
     public DeliveryEmailOutboxHandler(
             ShopOrderMapper shopOrderMapper,
             VoucherCodeMapper voucherCodeMapper,
+            UpstreamFulfillmentRecordMapper upstreamFulfillmentRecordMapper,
             NotificationRecordMapper notificationRecordMapper,
             OutboxTaskMapper outboxTaskMapper,
             VoucherInventoryService voucherInventoryService,
-            MailSender mailSender) {
+            UpstreamChannelService upstreamChannelService,
+            MailSender mailSender,
+            @Value("${shop.payment.callback-base-url:https://shop.example.com}") String callbackBaseUrl) {
         this.shopOrderMapper = shopOrderMapper;
         this.voucherCodeMapper = voucherCodeMapper;
+        this.upstreamFulfillmentRecordMapper = upstreamFulfillmentRecordMapper;
         this.notificationRecordMapper = notificationRecordMapper;
         this.outboxTaskMapper = outboxTaskMapper;
         this.voucherInventoryService = voucherInventoryService;
+        this.upstreamChannelService = upstreamChannelService;
         this.mailSender = mailSender;
+        this.callbackBaseUrl = callbackBaseUrl.endsWith("/")
+                ? callbackBaseUrl.substring(0, callbackBaseUrl.length() - 1)
+                : callbackBaseUrl;
     }
 
     @Override
@@ -99,16 +116,29 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
             String subject;
             String body;
             if ("ORDER_DELIVERED".equals(templateCode)) {
-                VoucherCodeEntity voucher = voucherCodeMapper.selectOne(new LambdaQueryWrapper<VoucherCodeEntity>()
-                        .eq(VoucherCodeEntity::getOrderId, orderId)
-                        .eq(VoucherCodeEntity::getStatus, "DELIVERED")
-                        .last("LIMIT 1"));
-                if (voucher == null) {
-                    throw new IllegalStateException("Delivered voucher not found for orderId=" + orderId);
+                String plaintextCode;
+                if ("UPSTREAM_API".equals(order.getFulfillmentType())) {
+                    UpstreamFulfillmentRecordEntity upRec = upstreamFulfillmentRecordMapper.selectOne(
+                            new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                                    .eq(UpstreamFulfillmentRecordEntity::getOrderId, orderId)
+                                    .eq(UpstreamFulfillmentRecordEntity::getStatus, "SUCCEEDED")
+                                    .last("LIMIT 1"));
+                    if (upRec == null || upRec.getCodeCiphertext() == null) {
+                        throw new IllegalStateException("Delivered upstream card not found for orderId=" + orderId);
+                    }
+                    plaintextCode = upstreamChannelService.decryptFulfillmentCode(upRec);
+                } else {
+                    VoucherCodeEntity voucher = voucherCodeMapper.selectOne(new LambdaQueryWrapper<VoucherCodeEntity>()
+                            .eq(VoucherCodeEntity::getOrderId, orderId)
+                            .eq(VoucherCodeEntity::getStatus, "DELIVERED")
+                            .last("LIMIT 1"));
+                    if (voucher == null) {
+                        throw new IllegalStateException("Delivered voucher not found for orderId=" + orderId);
+                    }
+                    plaintextCode = voucherInventoryService.decryptVoucherCode(voucher);
                 }
-                String plaintextCode = voucherInventoryService.decryptVoucherCode(voucher);
                 subject = "【麻油夜宵AI小铺】您的订单 " + order.getOrderNo() + " 卡密已发货";
-                body = buildDeliveredBody(order, plaintextCode);
+                body = buildDeliveredBody(order, plaintextCode, callbackBaseUrl);
             } else if ("ORDER_OUT_OF_STOCK".equals(templateCode)) {
                 subject = "【麻油夜宵AI小铺】您的订单 " + order.getOrderNo() + " 已支付，正在补货中";
                 body = "订单号：" + order.getOrderNo() + "\n当前规格暂时缺货，我们已收到您的付款，补货后将第一时间自动发卡并邮件通知。";
@@ -152,14 +182,19 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
         }
     }
 
-    private static String buildDeliveredBody(ShopOrderEntity order, String plaintextCode) {
+    private static String buildDeliveredBody(ShopOrderEntity order, String plaintextCode, String callbackBaseUrl) {
         StringBuilder sb = new StringBuilder();
         sb.append("订单号：").append(order.getOrderNo()).append('\n');
         sb.append("商品规格：").append(order.getProductNameSnapshot())
                 .append(" - ").append(order.getSpecNameSnapshot()).append('\n');
         sb.append("卡密内容：").append(plaintextCode).append('\n');
-        if (order.getRedeemUrlSnapshot() != null && !order.getRedeemUrlSnapshot().isBlank()) {
-            sb.append("兑换地址：").append(order.getRedeemUrlSnapshot()).append('\n');
+        String redeemUrl = order.getRedeemUrlSnapshot();
+        if (redeemUrl != null && !redeemUrl.isBlank()) {
+            String fullUrl = redeemUrl.startsWith("/")
+                    ? callbackBaseUrl + redeemUrl + (redeemUrl.contains("?") ? "&code=" : "?code=")
+                            + URLEncoder.encode(plaintextCode, StandardCharsets.UTF_8)
+                    : redeemUrl;
+            sb.append("兑换地址：").append(fullUrl).append('\n');
         }
         if (order.getRedeemGuideSnapshot() != null && !order.getRedeemGuideSnapshot().isBlank()) {
             sb.append("兑换指引：\n").append(order.getRedeemGuideSnapshot()).append('\n');

@@ -29,7 +29,7 @@ const pageSize = ref(20);
 const filters = reactive({
   orderNo: '',
   email: '',
-  fulfillmentType: '' as '' | 'VOUCHER' | 'MANUAL',
+  fulfillmentType: '' as '' | 'VOUCHER' | 'UPSTREAM_API' | 'MANUAL',
   orderStatus: '',
   paymentStatus: '',
   fulfillmentStatus: '',
@@ -114,7 +114,7 @@ async function fetchOrders(): Promise<void> {
   }
 }
 
-function handleSegmentChange(nextType: '' | 'VOUCHER' | 'MANUAL'): void {
+function handleSegmentChange(nextType: '' | 'VOUCHER' | 'UPSTREAM_API' | 'MANUAL'): void {
   filters.fulfillmentType = nextType;
   page.value = 1;
   syncFiltersToUrl();
@@ -209,6 +209,14 @@ onMounted(() => {
             @click="handleSegmentChange('VOUCHER')"
           >
             自动发卡
+          </button>
+          <button
+            type="button"
+            class="segment-btn"
+            :class="{ 'is-active': filters.fulfillmentType === 'UPSTREAM_API' }"
+            @click="handleSegmentChange('UPSTREAM_API')"
+          >
+            上游自动发卡
           </button>
           <button
             type="button"
