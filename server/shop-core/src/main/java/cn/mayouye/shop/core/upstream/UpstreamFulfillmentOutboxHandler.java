@@ -294,6 +294,7 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
                     return null;
                 }
                 JsonNode data = UpstreamChannelService.unwrapData(root);
+                if (data.path("product").isObject()) data = data.path("product");
                 BigDecimal found = findSkuPrice(data, upstreamSkuId);
                 if (found != null) {
                     updateCachedSkuPrice(channel.getId(), upstreamSkuId, found);
@@ -333,14 +334,14 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
                 String sid = firstNonBlank(sku.path("id").asText(""), sku.path("sku_id").asText(""));
                 if (targetSkuId != null && targetSkuId.equals(sid)) {
                     BigDecimal p = UpstreamChannelService.extractDecimal(
-                            sku, "price", "cost_price", "reseller_price", "unit_price");
+                            sku, "price", "price_amount", "cost_price", "reseller_price", "unit_price");
                     if (p != null) {
                         return p;
                     }
                 }
             }
         }
-        return UpstreamChannelService.extractDecimal(productData, "price", "cost_price", "reseller_price", "unit_price");
+        return UpstreamChannelService.extractDecimal(productData, "price", "price_amount", "cost_price", "reseller_price", "unit_price");
     }
 
     private UpstreamOrderOutcome createUpstreamOrder(
@@ -349,7 +350,7 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
             String downstreamOrderNo,
             String skuId) {
         Map<String, Object> bodyMap = new LinkedHashMap<>();
-        bodyMap.put("sku_id", skuId);
+        bodyMap.put("sku_id", skuId != null && skuId.matches("\\d+") ? Long.valueOf(skuId) : skuId);
         bodyMap.put("quantity", 1);
         bodyMap.put("downstream_order_no", downstreamOrderNo);
         bodyMap.put("delivery_mode",
@@ -418,6 +419,20 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         try {
             HttpResponse<String> resp = protocolClient.request(
                     channel.getBaseUrl(), creds.apiKey(), creds.apiSecret(), "GET", path, "");
+            if ((resp.statusCode() == 404 || resp.statusCode() == 405) && (upstreamOrderId == null || upstreamOrderId.isBlank())) {
+                String body = JSON.writeValueAsString(Map.of("action", "order", "out_trade_no", downstreamOrderNo));
+                HttpResponse<String> fallback = protocolClient.redeem(channel.getBaseUrl(), creds.apiKey(), creds.apiSecret(), body);
+                if (fallback.statusCode() == 404) return new UpstreamOrderOutcome(false, false, false, "", "", null, null, "", "", "");
+                if (fallback.statusCode() < 200 || fallback.statusCode() >= 300) return null;
+                JsonNode fallbackRoot = UpstreamChannelService.parseJsonOrEmpty(fallback.body());
+                if (!UpstreamChannelService.isUpstreamSuccess(fallbackRoot, fallback.statusCode())) {
+                    String err = UpstreamChannelService.extractText(fallbackRoot, "error", "error_code", "message").toLowerCase();
+                    return (err.contains("not_found") || err.contains("order not found"))
+                            ? new UpstreamOrderOutcome(false, false, false, "", "", null, null, "", "", "") : null;
+                }
+                JsonNode fallbackData = UpstreamChannelService.unwrapData(fallbackRoot);
+                return parseOrderData(fallbackData.path("order").isObject() ? fallbackData.path("order") : fallbackData);
+            }
             if (resp.statusCode() == 404) {
                 return new UpstreamOrderOutcome(false, false, false, "", "", null, null, "", "", "");
             }
@@ -440,7 +455,7 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
             if (orderNode == null || orderNode.isMissingNode() || orderNode.isNull()) {
                 return new UpstreamOrderOutcome(false, false, false, "", "", null, null, "", "", "");
             }
-            return parseOrderData(orderNode);
+            return parseOrderData(orderNode.path("order").isObject() ? orderNode.path("order") : orderNode);
         } catch (Exception ex) {
             log.warn("Upstream order query failed for downstreamOrderNo={}: {}", downstreamOrderNo, ex.getMessage());
             return null;
@@ -448,11 +463,12 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
     }
 
     private UpstreamOrderOutcome parseOrderData(JsonNode data) {
+        if (data != null && data.path("order").isObject()) data = data.path("order");
         String upOrderId = firstNonBlank(
                 UpstreamChannelService.extractText(data, "upstream_order_id", "order_id", "id", "order_no"));
         String status = UpstreamChannelService.extractText(data, "status", "order_status", "fulfillment_status").toLowerCase();
         String cardCode = extractCardCode(data);
-        BigDecimal cost = UpstreamChannelService.extractDecimal(data, "cost_price", "total_amount", "amount", "unit_price", "price");
+        BigDecimal cost = UpstreamChannelService.extractDecimal(data, "cost_price", "total_amount", "amount", "unit_price", "price", "price_amount");
         BigDecimal remainingBalance = UpstreamChannelService.extractDecimal(data, "remaining_balance", "balance", "wallet_balance");
         String redeemUrl = UpstreamChannelService.extractText(data, "redeem_url", "whitelabel_url", "fulfillment_url");
 
@@ -482,18 +498,18 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         }
         String direct = UpstreamChannelService.extractText(data, "card_code", "code", "cdk", "voucher_code");
         if (!direct.isBlank()) {
-            return direct;
+            return cleanCardPayload(direct);
         }
-        for (String arrKey : new String[] {"card_codes", "codes", "cards", "items"}) {
+        for (String arrKey : new String[] {"cards", "card_codes", "codes", "items"}) {
             JsonNode arr = data.path(arrKey);
             if (arr.isArray() && !arr.isEmpty()) {
                 JsonNode first = arr.get(0);
                 if (first.isTextual() && !first.asText("").isBlank()) {
-                    return first.asText("").trim();
+                    return cleanCardPayload(first.asText(""));
                 }
                 String nested = UpstreamChannelService.extractText(first, "code", "card_code", "cdk", "payload", "content");
                 if (!nested.isBlank()) {
-                    return nested;
+                    return cleanCardPayload(nested);
                 }
             }
         }
@@ -501,8 +517,28 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         if (!fulfillment.isMissingNode() && !fulfillment.isNull()) {
             String nested = UpstreamChannelService.extractText(fulfillment, "payload", "code", "card_code", "content");
             if (!nested.isBlank()) {
-                return nested;
+                return cleanCardPayload(nested);
             }
+        }
+        return cleanCardPayload(UpstreamChannelService.extractText(data, "payload", "content"));
+    }
+
+    private static String cleanCardPayload(String text) {
+        if (text == null) return "";
+        int marker = text.indexOf("卡密：");
+        int markerLen = 3;
+        if (marker < 0) { marker = text.indexOf("卡密:"); markerLen = 3; }
+        if (marker >= 0) {
+            String value = text.substring(marker + markerLen).trim();
+            int p1 = value.indexOf('｜');
+            int p2 = value.indexOf('|');
+            int end = value.length();
+            if (p1 >= 0) end = Math.min(end, p1);
+            if (p2 >= 0) end = Math.min(end, p2);
+            return value.substring(0, end).trim();
+        }
+        for (String line : text.split("\\R")) {
+            if (!line.trim().isBlank()) return line.trim();
         }
         return "";
     }

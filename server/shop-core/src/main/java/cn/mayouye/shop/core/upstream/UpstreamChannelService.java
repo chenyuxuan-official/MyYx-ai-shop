@@ -597,11 +597,12 @@ public class UpstreamChannelService {
                     channel.getBaseUrl(), creds.apiKey(), creds.apiSecret(), "GET", "/api/v1/upstream/categories", "");
             if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                 JsonNode data = unwrapData(parseJsonOrEmpty(resp.body()));
-                JsonNode arr = data.isArray() ? data : (data.path("items").isArray() ? data.path("items") : data.path("list"));
+                JsonNode arr = data.isArray() ? data : (data.path("items").isArray() ? data.path("items")
+                        : (data.path("categories").isArray() ? data.path("categories") : data.path("list")));
                 if (arr != null && arr.isArray()) {
                     for (JsonNode c : arr) {
                         String cid = firstNonBlank(c.path("id").asText(""), c.path("category_id").asText(""));
-                        String cname = firstNonBlank(c.path("name").asText(""), c.path("title").asText(""));
+                        String cname = extractLocalizedText(c, "name", "title");
                         if (!cid.isBlank() && !cname.isBlank()) {
                             map.put(cid, cname);
                         }
@@ -629,11 +630,11 @@ public class UpstreamChannelService {
 
     private void extractSkusFromProduct(JsonNode prod, Map<String, String> categoryMap, List<ParsedSku> out) {
         String prodId = firstNonBlank(prod.path("id").asText(""), prod.path("product_id").asText(""));
-        String prodName = firstNonBlank(prod.path("name").asText(""), prod.path("title").asText(""), "SKU-" + prodId);
+        String prodName = firstNonBlank(extractLocalizedText(prod, "name", "title"), "SKU-" + prodId);
         String catId = prod.path("category_id").asText("");
         String catName = firstNonBlank(
-                prod.path("category_name").asText(""),
-                prod.path("category").path("name").asText(""),
+                extractLocalizedText(prod, "category_name"),
+                extractLocalizedText(prod.path("category"), "name"),
                 categoryMap.getOrDefault(catId, ""));
         String currency = firstNonBlank(prod.path("currency").asText(""), "CNY").toUpperCase();
         boolean prodActive = !prod.has("is_active") || prod.path("is_active").asBoolean(true);
@@ -648,16 +649,20 @@ public class UpstreamChannelService {
                 if (skuId.isBlank()) {
                     continue;
                 }
-                String skuName = firstNonBlank(sku.path("name").asText(""), sku.path("title").asText(""), prodName);
+                String skuName = firstNonBlank(extractLocalizedText(sku, "name", "title"), prodName);
                 BigDecimal price = firstNonNullDecimal(
-                        extractDecimal(sku, "price", "cost_price", "reseller_price", "unit_price"),
-                        extractDecimal(prod, "price", "cost_price", "reseller_price"));
-                Integer stockQty = extractInt(sku, "stock", "stock_qty", "available_stock", "inventory");
+                        extractDecimal(sku, "price", "price_amount", "cost_price", "reseller_price", "unit_price"),
+                        extractDecimal(prod, "price", "price_amount", "cost_price", "reseller_price"));
+                Integer stockQty = extractInt(sku, "stock", "stock_qty", "stock_quantity", "available_stock", "inventory");
+                Integer normalizedStockQty = stockQty != null && stockQty < 0 ? null : stockQty;
+                String stockStatusRaw = extractText(sku, "stock_status").toLowerCase();
                 boolean skuActive = prodActive
                         && (!sku.has("is_active") || sku.path("is_active").asBoolean(true))
                         && (!sku.has("in_stock") || sku.path("in_stock").asBoolean(true));
-                boolean hasStock = (stockQty == null || stockQty > 0) && skuActive;
-                String stockStatus = !hasStock ? "OUT_OF_STOCK" : (stockQty != null && stockQty <= 5 ? "LOW_STOCK" : "IN_STOCK");
+                boolean explicitOut = "out_of_stock".equals(stockStatusRaw) || "sold_out".equals(stockStatusRaw);
+                boolean lowStock = "low_stock".equals(stockStatusRaw);
+                boolean hasStock = !explicitOut && (normalizedStockQty == null || normalizedStockQty > 0) && skuActive;
+                String stockStatus = !hasStock ? "OUT_OF_STOCK" : (lowStock || (normalizedStockQty != null && normalizedStockQty <= 5) ? "LOW_STOCK" : "IN_STOCK");
                 out.add(new ParsedSku(
                         prodId,
                         skuId,
@@ -667,15 +672,19 @@ public class UpstreamChannelService {
                         price == null ? BigDecimal.ZERO : price,
                         firstNonBlank(sku.path("currency").asText(""), currency).toUpperCase(),
                         stockStatus,
-                        stockQty,
+                        normalizedStockQty,
                         hasStock,
                         buildSafeMetaJson(prodId, skuId, catName)));
             }
         } else if (!prodId.isBlank()) {
-            BigDecimal price = extractDecimal(prod, "price", "cost_price", "reseller_price", "unit_price");
-            Integer stockQty = extractInt(prod, "stock", "stock_qty", "available_stock", "inventory");
-            boolean hasStock = (stockQty == null || stockQty > 0) && prodActive;
-            String stockStatus = !hasStock ? "OUT_OF_STOCK" : (stockQty != null && stockQty <= 5 ? "LOW_STOCK" : "IN_STOCK");
+            BigDecimal price = extractDecimal(prod, "price", "price_amount", "cost_price", "reseller_price", "unit_price");
+            Integer stockQty = extractInt(prod, "stock", "stock_qty", "stock_quantity", "available_stock", "inventory");
+            Integer normalizedStockQty = stockQty != null && stockQty < 0 ? null : stockQty;
+            String stockStatusRaw = extractText(prod, "stock_status").toLowerCase();
+            boolean explicitOut = "out_of_stock".equals(stockStatusRaw) || "sold_out".equals(stockStatusRaw);
+            boolean lowStock = "low_stock".equals(stockStatusRaw);
+            boolean hasStock = !explicitOut && (normalizedStockQty == null || normalizedStockQty > 0) && prodActive;
+            String stockStatus = !hasStock ? "OUT_OF_STOCK" : (lowStock || (normalizedStockQty != null && normalizedStockQty <= 5) ? "LOW_STOCK" : "IN_STOCK");
             out.add(new ParsedSku(
                     prodId,
                     prodId,
@@ -685,7 +694,7 @@ public class UpstreamChannelService {
                     price == null ? BigDecimal.ZERO : price,
                     currency,
                     stockStatus,
-                    stockQty,
+                    normalizedStockQty,
                     hasStock,
                     buildSafeMetaJson(prodId, prodId, catName)));
         }
@@ -923,6 +932,28 @@ public class UpstreamChannelService {
                 String t = v.asText("").trim();
                 if (!t.isEmpty()) {
                     return t;
+                }
+            }
+        }
+        return "";
+    }
+
+    public static String extractLocalizedText(JsonNode node, String... keys) {
+        if (node == null || node.isMissingNode() || node.isNull()) return "";
+        for (String key : keys) {
+            JsonNode value = node.path(key);
+            if (value.isTextual() || value.isNumber() || value.isBoolean()) {
+                String text = value.asText("").trim();
+                if (!text.isBlank()) return text;
+            } else if (value.isObject()) {
+                for (String locale : List.of("zh-CN", "zh_CN", "zh", "en-US", "en_US", "en")) {
+                    String text = value.path(locale).asText("").trim();
+                    if (!text.isBlank()) return text;
+                }
+                var it = value.fields();
+                while (it.hasNext()) {
+                    String text = it.next().getValue().asText("").trim();
+                    if (!text.isBlank()) return text;
                 }
             }
         }

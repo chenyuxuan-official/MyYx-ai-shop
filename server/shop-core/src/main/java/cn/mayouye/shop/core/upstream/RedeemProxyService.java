@@ -122,12 +122,13 @@ public class RedeemProxyService {
 
         JsonNode root = UpstreamChannelService.parseJsonOrEmpty(resp.body());
         JsonNode data = UpstreamChannelService.unwrapData(root);
+        if (data.path("data").isObject()) data = data.path("data");
         JsonNode codeInfo = data.has("codeInfo") && !data.path("codeInfo").isMissingNode()
                 ? data.path("codeInfo")
                 : (data.has("code_info") ? data.path("code_info") : data);
-        JsonNode guideNode = data.has("activationGuide") && !data.path("activationGuide").isMissingNode()
-                ? data.path("activationGuide")
-                : data.path("activation_guide");
+        JsonNode guideNode = codeInfo.has("activationGuide") ? codeInfo.path("activationGuide")
+                : (codeInfo.has("activation_guide") ? codeInfo.path("activation_guide")
+                : (data.has("activationGuide") ? data.path("activationGuide") : data.path("activation_guide")));
 
         boolean ok = resp.statusCode() >= 200 && resp.statusCode() < 300
                 && UpstreamChannelService.isUpstreamSuccess(root, resp.statusCode());
@@ -144,16 +145,19 @@ public class RedeemProxyService {
                 UpstreamChannelService.extractText(data, "planName", "plan_name"),
                 "站内自动直充套餐");
         String brandName = firstNonBlank(
-                UpstreamChannelService.extractText(codeInfo, "brandName", "brand_name", "brand"),
+                UpstreamChannelService.extractText(codeInfo, "brandName", "brand_name", "brand", "label"),
+                UpstreamChannelService.extractText(guideNode, "label"),
                 inferBrandName(planName));
         String brandCode = firstNonBlank(
-                UpstreamChannelService.extractText(codeInfo, "brandCode", "brand_code", "service"),
+                UpstreamChannelService.extractText(codeInfo, "brandCode", "brand_code", "service", "serviceCode", "service_code"),
                 inferBrandCode(brandName + " " + planName)).toLowerCase(Locale.ROOT);
         String region = firstNonBlank(
-                UpstreamChannelService.extractText(codeInfo, "region", "country", "area"),
+                UpstreamChannelService.extractText(codeInfo, "region", "country", "area", "paymentRegion", "payment_region"),
                 "");
         String message = firstNonBlank(
-                UpstreamChannelService.extractText(root, "message", "msg", "error"),
+                (resp.statusCode() == 403 || resp.statusCode() == 404 || resp.statusCode() == 409 || resp.statusCode() == 410)
+                        ? "卡密无效或已失效，请检查后重试"
+                        : UpstreamChannelService.extractText(root, "message", "msg", "error"),
                 UpstreamChannelService.extractText(codeInfo, "message"),
                 valid ? "" : "卡密无效或已使用");
 
@@ -186,6 +190,7 @@ public class RedeemProxyService {
         HttpResponse<String> resp = sendRedeemSafely(channel, creds, serialized);
         JsonNode root = UpstreamChannelService.parseJsonOrEmpty(resp.body());
         JsonNode data = UpstreamChannelService.unwrapData(root);
+        if (data.path("order").isObject()) data = data.path("order");
 
         if (resp.statusCode() < 200 || resp.statusCode() >= 300
                 || !UpstreamChannelService.isUpstreamSuccess(root, resp.statusCode())) {
@@ -222,6 +227,7 @@ public class RedeemProxyService {
         HttpResponse<String> resp = sendRedeemSafely(channel, creds, serializeOrThrow(body));
         JsonNode root = UpstreamChannelService.parseJsonOrEmpty(resp.body());
         JsonNode data = UpstreamChannelService.unwrapData(root);
+        if (data.path("order").isObject()) data = data.path("order");
 
         if (resp.statusCode() < 200 || resp.statusCode() >= 300
                 || !UpstreamChannelService.isUpstreamSuccess(root, resp.statusCode())) {
@@ -235,7 +241,8 @@ public class RedeemProxyService {
                 UpstreamChannelService.extractText(data, "status", "state"),
                 "processing").toLowerCase(Locale.ROOT);
         String codeStatus = firstNonBlank(
-                UpstreamChannelService.extractText(data, "codeStatus", "code_status"),
+                firstNonBlank(UpstreamChannelService.extractText(root, "cardStage", "card_stage"),
+                        UpstreamChannelService.extractText(data, "codeStatus", "code_status")),
                 "").toLowerCase(Locale.ROOT);
 
         String normalizedStatus = normalizePollStatus(rawStatus, codeStatus);
@@ -264,9 +271,11 @@ public class RedeemProxyService {
                 || data.path("code_returned").asBoolean(false)
                 || "unused_returned".equals(codeStatus)
                 || "unused".equals(codeStatus);
-        boolean autoRenewDisabled = !data.has("autoRenewDisabled") && !data.has("auto_renew_disabled")
+        boolean autoRenewDisabled = data.path("subscriptionCancelled").asBoolean(false)
+                || data.path("subscription_cancelled").asBoolean(false)
+                || (!data.has("autoRenewDisabled") && !data.has("auto_renew_disabled")
                 ? "succeeded".equals(normalizedStatus)
-                : (data.path("autoRenewDisabled").asBoolean(false) || data.path("auto_renew_disabled").asBoolean(false));
+                : (data.path("autoRenewDisabled").asBoolean(false) || data.path("auto_renew_disabled").asBoolean(false)));
 
         String resolvedOrderNo = firstNonBlank(
                 UpstreamChannelService.extractText(data, "order_no", "orderNo"),
@@ -275,11 +284,14 @@ public class RedeemProxyService {
                 UpstreamChannelService.extractText(data, "stageText", "stage_text", "stage"),
                 defaultStageText(normalizedStatus));
         String message = sanitizeRedeemMessage(
-                UpstreamChannelService.extractText(data, "message", "msg", "error", "failure_reason"),
+                UpstreamChannelService.extractText(data, "message", "msg", "error", "failure_reason", "failureMessage"),
                 "");
-        String accountMasked = UpstreamChannelService.extractText(data, "accountMasked", "account_masked", "email_masked", "account");
+        String accountMasked = UpstreamChannelService.extractText(data, "accountMasked", "account_masked", "email_masked", "account", "targetEmail");
         String planName = UpstreamChannelService.extractText(data, "planName", "plan_name", "product_name");
         String completedAt = UpstreamChannelService.extractText(data, "completedAt", "completed_at");
+        if (completedAt.isBlank() && "succeeded".equals(normalizedStatus)) {
+            completedAt = UpstreamChannelService.extractText(data, "updatedAt", "updated_at");
+        }
 
         return new RedeemPollVO(
                 resolvedOrderNo,
@@ -375,8 +387,10 @@ public class RedeemProxyService {
 
     private ActivationGuideVO buildActivationGuide(JsonNode guideNode, String brandCode, String brandName, String code) {
         List<String> steps = new ArrayList<>();
-        if (guideNode != null && guideNode.path("steps").isArray()) {
-            for (JsonNode s : guideNode.path("steps")) {
+        JsonNode stepsNode = guideNode == null ? null : (guideNode.path("guideSteps").isArray() ? guideNode.path("guideSteps")
+                : (guideNode.path("guide_steps").isArray() ? guideNode.path("guide_steps") : guideNode.path("steps")));
+        if (stepsNode != null && stepsNode.isArray()) {
+            for (JsonNode s : stepsNode) {
                 String txt = s.isTextual() ? s.asText("").trim() : UpstreamChannelService.extractText(s, "text", "desc", "title");
                 if (!txt.isBlank()) {
                     steps.add(txt);
@@ -391,7 +405,7 @@ public class RedeemProxyService {
         }
         String sessionUrl = guideNode == null
                 ? ""
-                : UpstreamChannelService.extractText(guideNode, "sessionUrl", "session_url", "loginUrl", "url");
+                : UpstreamChannelService.extractText(guideNode, "sessionUrl", "session_url", "loginUrl", "url", "quickLinkUrl", "quick_link_url");
         if (!sessionUrl.isBlank() && !sessionUrl.startsWith("https://") && !sessionUrl.startsWith("http://")) {
             sessionUrl = "";
         }
@@ -416,15 +430,15 @@ public class RedeemProxyService {
             }
         }
         String title = firstNonBlank(
-                guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "title"),
+                guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "title", "guideTitle", "guide_title"),
                 "如何获取一次性凭证");
         String brandTag = firstNonBlank(
-                guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "brandTag", "brand_tag"),
+                guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "brandTag", "brand_tag", "label"),
                 brandName.isBlank() ? "站内直充指引" : brandName + " 专用");
         String btnText = firstNonBlank(
-                guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "sessionButtonText", "session_button_text"),
+                guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "sessionButtonText", "session_button_text", "quickLinkLabel", "quick_link_label"),
                 "一键跳转官网获取 Session");
-        String notes = guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "notes", "tips", "notice");
+        String notes = guideNode == null ? "" : UpstreamChannelService.extractText(guideNode, "notes", "tips", "notice", "credentialPlaceholder");
         String extUrl = showExt
                 ? "/api/redeem/google-extension?code=" + URLEncoder.encode(code, StandardCharsets.UTF_8)
                 : "";
