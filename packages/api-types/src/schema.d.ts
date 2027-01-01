@@ -1284,7 +1284,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 代理下载 Google One 辅助提取插件（严格白名单渠道 SSRF 防护，禁透传上游敏感响应头） */
+        /** 代理下载 Google One 辅助提取插件（严格白名单渠道 SSRF 防护，强降级安全 MIME 与 attachment 防同源 XSS） */
         get: operations["downloadGoogleExtension"];
         put?: never;
         post?: never;
