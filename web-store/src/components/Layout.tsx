@@ -12,6 +12,7 @@ export function Layout({ siteConfig, children, hideAnnouncement = false }: Layou
   const { location } = useRouter();
   const isHomeRoute = location.pathname === '/' || location.pathname.startsWith('/brand/');
   const isProductRoute = location.pathname.startsWith('/product/');
+  const isRedeemRoute = location.pathname === '/redeem' || location.pathname.startsWith('/redeem/');
   const isOrdersRoute = location.pathname.startsWith('/orders') || location.pathname.startsWith('/pay');
   const siteName = siteConfig.siteName || '麻油夜宵AI小铺';
   const contact = siteConfig.supportContact;
@@ -47,13 +48,21 @@ export function Layout({ siteConfig, children, hideAnnouncement = false }: Layou
 
           <nav className="store-top-actions" aria-label="主导航">
             {location.pathname !== '/' && !isProductRoute ? (
-              <Link to="/" className="store-btn store-btn--ghost">
+              <Link to="/" className="store-btn store-btn--ghost store-top-back-btn">
                 返回选购
               </Link>
             ) : null}
             <Link
+              to="/redeem"
+              className={`store-btn store-top-redeem-btn ${isRedeemRoute ? 'store-btn--dark' : 'store-btn--soft'}`}
+              aria-current={isRedeemRoute ? 'page' : undefined}
+            >
+              卡密兑换
+            </Link>
+            <Link
               to="/orders"
               className={`store-btn store-top-order-btn ${isOrdersRoute ? 'store-btn--dark' : 'store-btn--ghost'}`}
+              aria-current={isOrdersRoute ? 'page' : undefined}
             >
               我的订单
             </Link>
@@ -88,6 +97,9 @@ export function Layout({ siteConfig, children, hideAnnouncement = false }: Layou
             </span>
           </div>
           <div className="store-footer-links">
+            <Link to="/redeem" className="store-footer-link store-footer-link--accent">
+              卡密兑换
+            </Link>
             <Link to="/legal/terms" className="store-footer-link">
               服务条款
             </Link>

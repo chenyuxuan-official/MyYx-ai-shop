@@ -81,6 +81,14 @@ export function isMockPayUrl(payUrl?: string): boolean {
   return /[?&]mockPay=1(?:&|$)/.test(payUrl);
 }
 
+export function isInSiteQrPayUrl(payUrl?: string): boolean {
+  if (!payUrl) {
+    return false;
+  }
+  const trimmed = payUrl.trim();
+  return /^https:\/\/qr\.alipay\.com\//i.test(trimmed) || /^weixin:\/\/wxpay\//i.test(trimmed);
+}
+
 export function isInternalPath(url?: string): boolean {
   if (!url) {
     return false;

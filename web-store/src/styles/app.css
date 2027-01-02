@@ -4261,3 +4261,333 @@ textarea {
     flex-wrap: wrap;
   }
 }
+
+/* ==================== 顶部/页脚「卡密兑换」入口与窄屏防溢出 ==================== */
+.store-top-redeem-btn.store-btn--soft {
+  background: linear-gradient(180deg, #fff8eb 0%, var(--store-accent-soft) 100%);
+  color: var(--store-accent-hover);
+  border-color: var(--store-accent-border);
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(200, 125, 40, 0.12);
+}
+
+.store-top-redeem-btn.store-btn--soft:hover:not(:disabled) {
+  background: #fdecc8;
+  border-color: var(--store-accent);
+}
+
+.store-footer-link--accent {
+  color: var(--store-accent-hover);
+  font-weight: 700;
+}
+
+@media (max-width: 480px) {
+  .store-topbar-inner {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .store-brand {
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .store-brand-text {
+    min-width: 0;
+  }
+
+  .store-brand-mark {
+    width: 26px;
+    height: 26px;
+    font-size: 13px;
+  }
+
+  .store-brand-title {
+    font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .store-mobile-live-pill {
+    display: none;
+  }
+
+  .store-top-actions {
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .store-top-actions .store-btn {
+    padding: 5px 7px;
+    font-size: 11.5px;
+    line-height: 1.2;
+  }
+
+  .store-footer-links {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+}
+
+/* ==================== 站内内置扫码收银台（方案 A 暖金风） ==================== */
+.store-insite-cashier {
+  margin-bottom: 16px;
+  border-radius: var(--store-radius-card);
+  border: 1.5px solid var(--store-accent-border);
+  background: linear-gradient(180deg, #fffcf6 0%, var(--store-accent-soft) 100%);
+  box-shadow: 0 10px 28px rgba(200, 125, 40, 0.1);
+  overflow: hidden;
+}
+
+.store-insite-cashier-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 18px;
+  background: rgba(255, 255, 255, 0.78);
+  border-bottom: 1px solid color-mix(in srgb, var(--store-accent-border) 65%, transparent);
+}
+
+.store-insite-cashier-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.store-insite-cashier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--store-accent);
+  color: var(--store-bg-surface);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.store-insite-cashier-title {
+  font-family: var(--store-font-serif);
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--store-text-primary);
+}
+
+.store-insite-cashier-timer {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--store-bg-surface);
+  border: 1px solid var(--store-accent-border);
+}
+
+.store-insite-cashier-timer-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--store-text-secondary);
+}
+
+.store-insite-cashier-clock {
+  font-family: var(--store-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--store-accent-hover);
+}
+
+.store-insite-cashier-body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  padding: 20px 22px;
+}
+
+.store-insite-qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.store-insite-qr-frame {
+  width: 248px;
+  height: 248px;
+  padding: 10px;
+  border-radius: 16px;
+  background: var(--store-bg-surface);
+  border: 1.5px solid var(--store-accent-border);
+  box-shadow: 0 8px 22px rgba(28, 25, 23, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.store-insite-qr-img {
+  width: 224px;
+  height: 224px;
+  display: block;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.store-insite-qr-skeleton,
+.store-insite-qr-fallback {
+  width: 224px;
+  height: 224px;
+  border-radius: 10px;
+  background: var(--store-bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--store-text-secondary);
+}
+
+.store-insite-qr-fallback {
+  background: var(--store-status-danger-soft);
+  color: var(--store-status-danger);
+}
+
+.store-insite-qr-caption {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--store-text-secondary);
+  text-align: center;
+}
+
+.store-insite-qr-caption strong {
+  color: var(--store-text-primary);
+}
+
+.store-insite-info-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.store-insite-amount-card {
+  background: var(--store-bg-surface);
+  border: 1px solid var(--store-border-default);
+  border-radius: var(--store-radius-item);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.store-insite-amount-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--store-text-muted);
+}
+
+.store-insite-amount-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.store-insite-amount-val {
+  font-family: var(--store-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--store-accent-hover);
+}
+
+.store-insite-listen-box {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid color-mix(in srgb, var(--store-status-ok) 26%, var(--store-border-default));
+  border-radius: var(--store-radius-item);
+  padding: 13px 15px;
+}
+
+.store-insite-listen-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--store-status-ok);
+}
+
+.store-insite-listen-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--store-status-ok);
+  box-shadow: 0 0 0 4px var(--store-status-ok-soft);
+  flex-shrink: 0;
+  animation: storeInsitePulse 1.8s ease-in-out infinite;
+}
+
+@keyframes storeInsitePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.72;
+  }
+}
+
+.store-insite-listen-desc {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--store-text-secondary);
+  line-height: 1.55;
+}
+
+/* 桌面端严格隐藏一键拉起支付宝链接，仅移动端/粗指针设备展示 */
+.store-insite-qr-mobile-cta {
+  display: none;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .store-insite-qr-mobile-cta {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 680px) {
+  .store-insite-cashier-head {
+    padding: 12px 14px;
+  }
+
+  .store-insite-cashier-body {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    padding: 16px 14px;
+  }
+
+  .store-insite-qr-frame {
+    width: 224px;
+    height: 224px;
+  }
+
+  .store-insite-qr-img,
+  .store-insite-qr-skeleton,
+  .store-insite-qr-fallback {
+    width: 202px;
+    height: 202px;
+  }
+
+  .store-insite-amount-val {
+    font-size: 26px;
+  }
+}

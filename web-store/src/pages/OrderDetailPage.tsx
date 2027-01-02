@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OrderDetailVO, SiteConfigVO } from '@shop/api-types';
 import { DeliveryRevealSection } from '../components/DeliveryRevealSection';
+import { InSiteQrCashier } from '../components/InSiteQrCashier';
 import { OrderProgressSteps, OrderThreeStateBadges } from '../components/StatusBadges';
 import {
   ApiError,
@@ -14,6 +15,7 @@ import {
   formatPrice,
   formatShanghaiTime,
   getPaymentChannelLabel,
+  isInSiteQrPayUrl,
   isMockPayUrl,
 } from '../lib/format';
 import { Link, useRouter } from '../lib/router';
@@ -137,25 +139,72 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
   const syncStatusRef = useRef(handleSyncStatus);
   const syncCooldownRef = useRef(syncCooldown);
   const syncingRef = useRef(syncing);
+  const detailRef = useRef(detail);
+  const loadDetailRef = useRef(loadDetail);
 
   syncStatusRef.current = handleSyncStatus;
   syncCooldownRef.current = syncCooldown;
   syncingRef.current = syncing;
+  detailRef.current = detail;
+  loadDetailRef.current = loadDetail;
 
-  // Gentle background polling when pending payment (pauses when tab hidden, refreshes on return)
+  // Optimized pending-payment polling:
+  // - Every 3s while visible: lightweight DB check (sync=false)
+  // - Every 4th tick (~12s) or on tab return when cooldown is 0: active query fallback (sync=true)
   useEffect(() => {
-    if (!isPendingPayment || isExpired) {
+    if (!isPendingPayment || isExpired || !orderNo) {
       return;
     }
-    const triggerIfReady = () => {
-      if (!document.hidden && syncCooldownRef.current === 0 && !syncingRef.current) {
-        void syncStatusRef.current(false);
+    let inFlight = false;
+    let tickCount = 0;
+
+    const runLightCheck = async () => {
+      if (inFlight || syncingRef.current) {
+        return;
+      }
+      inFlight = true;
+      try {
+        const status = await getOrderPaymentStatus(orderNo, false);
+        const cd = status.syncCooldownRemainingSec ?? 0;
+        if (cd > 0) {
+          setSyncCooldown(cd);
+        }
+        const current = detailRef.current;
+        if (
+          status.orderStatus !== current?.orderStatus ||
+          status.paymentStatus !== current?.paymentStatus ||
+          status.fulfillmentStatus !== current?.fulfillmentStatus
+        ) {
+          await loadDetailRef.current();
+        }
+      } catch {
+        // Silent fallback until next poll
+      } finally {
+        inFlight = false;
       }
     };
-    const interval = window.setInterval(triggerIfReady, 6000);
+
+    const tick = () => {
+      if (document.hidden || inFlight || syncingRef.current) {
+        return;
+      }
+      tickCount += 1;
+      if (tickCount % 4 === 0 && syncCooldownRef.current === 0) {
+        void syncStatusRef.current(false);
+      } else {
+        void runLightCheck();
+      }
+    };
+
+    const interval = window.setInterval(tick, 3000);
     const onVisibilityChange = () => {
-      if (!document.hidden) {
-        triggerIfReady();
+      if (document.hidden || inFlight || syncingRef.current) {
+        return;
+      }
+      if (syncCooldownRef.current === 0) {
+        void syncStatusRef.current(false);
+      } else {
+        void runLightCheck();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -163,7 +212,7 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [isPendingPayment, isExpired]);
+  }, [isPendingPayment, isExpired, orderNo]);
 
   const pollUpstreamStatus = useCallback(
     async (manual = false) => {
@@ -299,11 +348,21 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
   }
 
   const showMockPay = isPendingPayment && (isMockQuery || isMockPayUrl(detail.payment?.payUrl));
+  const inSiteQrPayUrl =
+    isPendingPayment &&
+    !isExpired &&
+    !showMockPay &&
+    detail.payment?.payUrl &&
+    isInSiteQrPayUrl(detail.payment.payUrl)
+      ? detail.payment.payUrl
+      : null;
   const externalPayUrl =
     isPendingPayment &&
     detail.payment?.payUrl &&
     !isMockPayUrl(detail.payment.payUrl) &&
-    /^https?:\/\//i.test(detail.payment.payUrl)
+    !isInSiteQrPayUrl(detail.payment.payUrl) &&
+    (/^https?:\/\//i.test(detail.payment.payUrl) ||
+      /^\/api\/shop\/payments\//i.test(detail.payment.payUrl))
       ? detail.payment.payUrl
       : null;
   const isManualQr = isPendingPayment && detail.payment?.channelType === 'MANUAL_QR';
@@ -559,17 +618,29 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
         {isPendingPayment ? (
           <div>
             {!detail.proofSubmittedAt ? (
-              <div className="store-countdown-box">
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 15 }}>等待完成付款</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--store-text-secondary)', marginTop: 2 }}>
-                    请在倒计时结束前完成支付，超时订单将自动关闭
+              inSiteQrPayUrl ? (
+                <InSiteQrCashier
+                  payUrl={inSiteQrPayUrl}
+                  totalAmount={detail.totalAmount}
+                  currency={detail.currency}
+                  subChannel={detail.payment?.subChannel}
+                  remainingMs={remainingMs}
+                  copiedAmount={copiedAmount}
+                  onCopyAmount={() => void handleCopyAmount()}
+                />
+              ) : (
+                <div className="store-countdown-box">
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>等待完成付款</div>
+                    <div style={{ fontSize: 12.5, color: 'var(--store-text-secondary)', marginTop: 2 }}>
+                      请在倒计时结束前完成支付，超时订单将自动关闭
+                    </div>
+                  </div>
+                  <div className="store-countdown-clock" aria-live="polite">
+                    {remainingMs > 0 ? formatCountdown(remainingMs) : '已超时'}
                   </div>
                 </div>
-                <div className="store-countdown-clock" aria-live="polite">
-                  {remainingMs > 0 ? formatCountdown(remainingMs) : '已超时'}
-                </div>
-              </div>
+              )
             ) : (
               <div className="store-alert store-alert--accent">
                 <div className="store-alert-title">已提交付款凭证 · 等待店主核对</div>

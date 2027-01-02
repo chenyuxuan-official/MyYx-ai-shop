@@ -13,6 +13,7 @@ import {
   formatPriceDelta,
   generateIdempotencyKey,
   getPaymentChannelLabel,
+  isInSiteQrPayUrl,
   isInternalPath,
   isMockPayUrl,
 } from '../lib/format';
@@ -376,6 +377,10 @@ export function CheckoutPanel({
           } else {
             navigate(`/orders/${encodeURIComponent(orderNo)}?mockPay=1`);
           }
+          return;
+        }
+        if (isInSiteQrPayUrl(payUrl)) {
+          navigate(`/orders/${encodeURIComponent(orderNo)}`);
           return;
         }
         if (isInternalPath(payUrl)) {
