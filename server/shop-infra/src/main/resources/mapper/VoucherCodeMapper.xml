@@ -4,22 +4,52 @@
 
     <select id="selectNextAvailableForUpdateSkipLocked" resultType="cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity">
         SELECT id, pool_id, batch_no, code_ciphertext, key_version, code_hash, active_code_hash,
-               status, order_id, delivered_at, invalidated_at, created_at
+               status, order_id, reserved_order_id, reserved_until, delivered_at, invalidated_at, created_at
         FROM voucher_code
         WHERE pool_id = #{poolId}
           AND status = 'AVAILABLE'
+          AND (reserved_until IS NULL OR reserved_until &lt; UTC_TIMESTAMP(3))
         ORDER BY id ASC
         LIMIT 1
         FOR UPDATE SKIP LOCKED
     </select>
 
+    <select id="selectNextAvailableLeaseForUpdateSkipLocked" resultType="cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity">
+        SELECT id, pool_id, batch_no, code_ciphertext, key_version, code_hash, active_code_hash,
+               status, order_id, reserved_order_id, reserved_until, delivered_at, invalidated_at, created_at
+        FROM voucher_code
+        WHERE pool_id = #{poolId} AND status = 'AVAILABLE'
+          AND (reserved_until IS NULL OR reserved_until &lt; UTC_TIMESTAMP(3))
+        ORDER BY id ASC LIMIT 1 FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="reserve">
+        UPDATE voucher_code SET reserved_order_id = #{orderId}, reserved_until = #{until}
+        WHERE id = #{id} AND status = 'AVAILABLE'
+          AND (reserved_until IS NULL OR reserved_until &lt; UTC_TIMESTAMP(3))
+    </update>
+
+    <update id="releaseReservation">
+        UPDATE voucher_code SET reserved_order_id = NULL, reserved_until = NULL
+        WHERE id = #{id} AND reserved_order_id = #{orderId} AND status = 'AVAILABLE'
+    </update>
+
+    <update id="invalidateReserved">
+        UPDATE voucher_code SET status = 'INVALID', invalidated_at = #{invalidatedAt},
+               reserved_order_id = NULL, reserved_until = NULL
+        WHERE id = #{id} AND reserved_order_id = #{orderId} AND status = 'AVAILABLE'
+    </update>
+
     <update id="markDelivered">
         UPDATE voucher_code
         SET status = 'DELIVERED',
             order_id = #{orderId},
-            delivered_at = #{deliveredAt}
+            delivered_at = #{deliveredAt},
+            reserved_order_id = NULL,
+            reserved_until = NULL
         WHERE id = #{id}
           AND status = 'AVAILABLE'
+          AND (reserved_order_id IS NULL OR reserved_order_id = #{orderId})
     </update>
 
     <select id="countAvailableByPoolId" resultType="long">
@@ -27,6 +57,7 @@
         FROM voucher_code
         WHERE pool_id = #{poolId}
           AND status = 'AVAILABLE'
+          AND (reserved_until IS NULL OR reserved_until &lt; UTC_TIMESTAMP(3))
     </select>
 
 </mapper>

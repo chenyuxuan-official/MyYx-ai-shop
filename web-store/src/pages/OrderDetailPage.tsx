@@ -625,8 +625,6 @@ export function OrderDetailPage({ orderNo, siteConfig }: OrderDetailPageProps) {
                   currency={detail.currency}
                   subChannel={detail.payment?.subChannel}
                   remainingMs={remainingMs}
-                  copiedAmount={copiedAmount}
-                  onCopyAmount={() => void handleCopyAmount()}
                 />
               ) : (
                 <div className="store-countdown-box">

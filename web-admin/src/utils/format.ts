@@ -134,6 +134,7 @@ const ATTENTION_REASON_MAP: Record<string, StatusMeta> = {
   UPSTREAM_IP_FORBIDDEN: { label: '上游 IP 受限', type: 'danger' },
   UPSTREAM_PRICE_EXCEEDED: { label: '上游涨价熔断', type: 'danger' },
   UPSTREAM_FULFILL_FAILED: { label: '上游拉卡失败', type: 'danger' },
+  LOCAL_CHECK_FAILED: { label: '本地卡复检失败', type: 'danger' },
 };
 
 const MANUAL_STATUS_MAP: Record<string, StatusMeta> = {
@@ -190,7 +191,43 @@ export function getFulfillmentStatusMeta(status?: string): StatusMeta {
 
 export function getAttentionReasonMeta(reason?: string): StatusMeta {
   if (!reason) return { label: '异常待处理', type: 'warning' };
+  if (reason === 'LOCAL_CARD_CHECK_FAILED') {
+    return { label: '本地卡复检失败', type: 'danger' };
+  }
   return ATTENTION_REASON_MAP[reason] ?? { label: reason, type: 'danger' };
+}
+
+export interface DeliverySourceMeta {
+  label: string;
+  shortLabel: string;
+  type: TagType;
+  toneClass: 'is-local' | 'is-upstream' | 'is-manual';
+}
+
+const DELIVERY_SOURCE_MAP: Record<string, DeliverySourceMeta> = {
+  LOCAL_POOL: {
+    label: '本地库存池出卡',
+    shortLabel: '本地池出卡',
+    type: 'warning',
+    toneClass: 'is-local',
+  },
+  UPSTREAM_API: {
+    label: '上游实时拉卡',
+    shortLabel: '上游实时拉卡',
+    type: 'success',
+    toneClass: 'is-upstream',
+  },
+  MANUAL_RESCUE: {
+    label: '人工救急补卡',
+    shortLabel: '人工救急补卡',
+    type: 'warning',
+    toneClass: 'is-manual',
+  },
+};
+
+export function getDeliverySourceMeta(source?: string | null): DeliverySourceMeta | null {
+  if (!source || source === 'NONE') return null;
+  return DELIVERY_SOURCE_MAP[source] ?? null;
 }
 
 export function getManualStatusMeta(status?: string): StatusMeta {

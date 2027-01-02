@@ -31,6 +31,9 @@
     "name" : "Admin Orders",
     "description" : "管理端订单、待处理中心与人工代充工单处置（API v0.3 §6.4）"
   }, {
+    "name" : "Admin Upstream Cards",
+    "description" : "管理端上游出卡台账、核销态同步、一键防重回收与分级 CSV 导出"
+  }, {
     "name" : "Admin Catalog",
     "description" : "管理端分类、品牌、规格、兑换指引与发货/支付方式管理（API v0.3 §6.2）"
   }, {
@@ -1304,6 +1307,129 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ApiResultUpstreamPingResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-cards/{id}/reveal" : {
+      "post" : {
+        "tags" : [ "Admin Upstream Cards" ],
+        "summary" : "按需解密查看单条上游卡密明文（强制 no-store 与审计留痕）",
+        "operationId" : "reveal_1",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamCardRevealVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-cards/{id}/recycle" : {
+      "post" : {
+        "tags" : [ "Admin Upstream Cards" ],
+        "summary" : "一键回收未核销上游卡密至本地库存池（实时复检 + 暴露强确认 + 幂等防重）",
+        "operationId" : "recycle",
+        "parameters" : [ {
+          "name" : "id",
+          "in" : "path",
+          "required" : true,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RecycleRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamCardRecycleResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-cards/sync-status" : {
+      "post" : {
+        "tags" : [ "Admin Upstream Cards" ],
+        "summary" : "批量同步上游卡密核销状态（单次最多 50 条）",
+        "operationId" : "syncStatus",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CardStatusSyncRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamCardSyncStatusResultVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/upstream-cards/export" : {
+      "post" : {
+        "tags" : [ "Admin Upstream Cards" ],
+        "summary" : "分级导出上游出卡台账 CSV（脱敏对账 / 仅未交付留存明文 + 防公式注入）",
+        "operationId" : "export",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ExportRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "text/csv;charset=UTF-8" : {
+                "schema" : {
+                  "type" : "string",
+                  "format" : "byte"
                 }
               }
             }
@@ -2824,6 +2950,95 @@
         }
       }
     },
+    "/api/admin/upstream-cards" : {
+      "get" : {
+        "tags" : [ "Admin Upstream Cards" ],
+        "summary" : "分页查询上游出卡台账与 KPI 汇总（默认仅返回脱敏卡密）",
+        "operationId" : "list",
+        "parameters" : [ {
+          "name" : "channelId",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "deliveryCategory",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "redeemStage",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "recyclableOnly",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "name" : "keyword",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "name" : "from",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "to",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "name" : "page",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 1
+          }
+        }, {
+          "name" : "pageSize",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32",
+            "default" : 20
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ApiResultUpstreamCardVaultPageVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/refunds" : {
       "get" : {
         "tags" : [ "Admin Payments & Ops" ],
@@ -3454,218 +3669,6 @@
           }
         }
       }
-    },
-    "/api/admin/upstream-cards/{id}/reveal" : {
-      "post" : {
-        "tags" : [ "Admin Upstream Cards" ],
-        "summary" : "按需解密查看单条上游卡密明文（强制 no-store 与审计留痕）",
-        "operationId" : "reveal",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultUpstreamCardRevealVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/upstream-cards/{id}/recycle" : {
-      "post" : {
-        "tags" : [ "Admin Upstream Cards" ],
-        "summary" : "一键回收未核销上游卡密至本地库存池（实时复检 + 暴露强确认 + 幂等防重）",
-        "operationId" : "recycle",
-        "parameters" : [ {
-          "name" : "id",
-          "in" : "path",
-          "required" : true,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int64"
-          }
-        } ],
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/RecycleRequest"
-              }
-            }
-          },
-          "required" : true
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultUpstreamCardRecycleResultVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/upstream-cards/sync-status" : {
-      "post" : {
-        "tags" : [ "Admin Upstream Cards" ],
-        "summary" : "批量同步上游卡密核销状态（单次最多 50 条）",
-        "operationId" : "syncStatus",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/CardStatusSyncRequest"
-              }
-            }
-          }
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultUpstreamCardSyncStatusResultVO"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/upstream-cards/export" : {
-      "post" : {
-        "tags" : [ "Admin Upstream Cards" ],
-        "summary" : "分级导出上游出卡台账 CSV（脱敏对账 / 仅未交付留存明文 + 防公式注入）",
-        "operationId" : "export",
-        "requestBody" : {
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ExportRequest"
-              }
-            }
-          }
-        },
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "text/csv;charset=UTF-8" : {
-                "schema" : {
-                  "type" : "string",
-                  "format" : "byte"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/upstream-cards" : {
-      "get" : {
-        "tags" : [ "Admin Upstream Cards" ],
-        "summary" : "分页查询上游出卡台账与 KPI 汇总（默认仅返回脱敏卡密）",
-        "operationId" : "list",
-        "parameters" : [ {
-          "name" : "channelId",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "name" : "deliveryCategory",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "name" : "redeemStage",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "name" : "recyclableOnly",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "boolean"
-          }
-        }, {
-          "name" : "keyword",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "name" : "from",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }, {
-          "name" : "to",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }, {
-          "name" : "page",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int32",
-            "default" : 1
-          }
-        }, {
-          "name" : "pageSize",
-          "in" : "query",
-          "required" : false,
-          "schema" : {
-            "type" : "integer",
-            "format" : "int32",
-            "default" : 20
-          }
-        } ],
-        "responses" : {
-          "200" : {
-            "description" : "OK",
-            "content" : {
-              "*/*" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ApiResultUpstreamCardVaultPageVO"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components" : {
@@ -4189,6 +4192,9 @@
           },
           "upstreamCurrentPrice" : {
             "type" : "string"
+          },
+          "hybridEnabled" : {
+            "type" : "boolean"
           }
         }
       },
@@ -5589,6 +5595,321 @@
           }
         }
       },
+      "ApiResultUpstreamCardRevealVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamCardRevealVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamCardRevealVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "code" : {
+            "type" : "string"
+          },
+          "codeMask" : {
+            "type" : "string"
+          },
+          "redeemUrlOverride" : {
+            "type" : "string"
+          },
+          "exposedToBuyer" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "RecycleRequest" : {
+        "type" : "object",
+        "properties" : {
+          "targetPoolId" : {
+            "type" : "string"
+          },
+          "confirmExposedRisk" : {
+            "type" : "boolean"
+          },
+          "autoFulfillBackorders" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "ApiResultUpstreamCardRecycleResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamCardRecycleResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamCardRecordVO" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "orderId" : {
+            "type" : "string"
+          },
+          "orderNo" : {
+            "type" : "string"
+          },
+          "specId" : {
+            "type" : "string"
+          },
+          "productName" : {
+            "type" : "string"
+          },
+          "specName" : {
+            "type" : "string"
+          },
+          "channelId" : {
+            "type" : "string"
+          },
+          "channelName" : {
+            "type" : "string"
+          },
+          "upstreamOrderId" : {
+            "type" : "string"
+          },
+          "upstreamSkuId" : {
+            "type" : "string"
+          },
+          "sourceType" : {
+            "type" : "string"
+          },
+          "actualCostPrice" : {
+            "type" : "string"
+          },
+          "currency" : {
+            "type" : "string"
+          },
+          "codeMask" : {
+            "type" : "string"
+          },
+          "deliveryCategory" : {
+            "type" : "string"
+          },
+          "exposedToBuyer" : {
+            "type" : "boolean"
+          },
+          "exposureNote" : {
+            "type" : "string"
+          },
+          "orderStatus" : {
+            "type" : "string"
+          },
+          "paymentStatus" : {
+            "type" : "string"
+          },
+          "fulfillmentStatus" : {
+            "type" : "string"
+          },
+          "upstreamRedeemStage" : {
+            "type" : "string"
+          },
+          "upstreamRedeemEmail" : {
+            "type" : "string"
+          },
+          "upstreamRedeemNote" : {
+            "type" : "string"
+          },
+          "upstreamStageSyncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "recycleEligibility" : {
+            "type" : "string"
+          },
+          "recycleBlockReason" : {
+            "type" : "string"
+          },
+          "recycledVoucherId" : {
+            "type" : "string"
+          },
+          "recycledPoolId" : {
+            "type" : "string"
+          },
+          "recycledPoolName" : {
+            "type" : "string"
+          },
+          "recycledAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "succeededAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamCardRecycleResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "recordId" : {
+            "type" : "string"
+          },
+          "recycledVoucherId" : {
+            "type" : "string"
+          },
+          "targetPoolId" : {
+            "type" : "string"
+          },
+          "targetPoolName" : {
+            "type" : "string"
+          },
+          "recycledAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "autoFulfilledOrderCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "record" : {
+            "$ref" : "#/components/schemas/UpstreamCardRecordVO"
+          }
+        }
+      },
+      "CardStatusSyncRequest" : {
+        "type" : "object",
+        "properties" : {
+          "ids" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "channelId" : {
+            "type" : "string"
+          },
+          "limit" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "ApiResultUpstreamCardSyncStatusResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamCardSyncStatusResultVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamCardSyncStatusResultVO" : {
+        "type" : "object",
+        "properties" : {
+          "requestedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "syncedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failedCount" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "syncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UpstreamCardRecordVO"
+            }
+          }
+        }
+      },
+      "ExportRequest" : {
+        "type" : "object",
+        "properties" : {
+          "mode" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          },
+          "channelId" : {
+            "type" : "string"
+          },
+          "deliveryCategory" : {
+            "type" : "string"
+          },
+          "redeemStage" : {
+            "type" : "string"
+          },
+          "recyclableOnly" : {
+            "type" : "boolean"
+          },
+          "keyword" : {
+            "type" : "string"
+          },
+          "from" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "to" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "ConfirmRefundBody" : {
         "type" : "object",
         "properties" : {
@@ -5884,6 +6205,9 @@
           },
           "upstreamFulfillment" : {
             "$ref" : "#/components/schemas/UpstreamOrderFulfillmentVO"
+          },
+          "deliverySource" : {
+            "type" : "string"
           }
         }
       },
@@ -5978,6 +6302,9 @@
             "additionalProperties" : {
               "type" : "string"
             }
+          },
+          "deliverySource" : {
+            "type" : "string"
           }
         }
       },
@@ -7620,6 +7947,116 @@
           }
         }
       },
+      "ApiResultUpstreamCardVaultPageVO" : {
+        "type" : "object",
+        "properties" : {
+          "code" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "message" : {
+            "type" : "string"
+          },
+          "data" : {
+            "$ref" : "#/components/schemas/UpstreamCardVaultPageVO"
+          },
+          "traceId" : {
+            "type" : "string"
+          },
+          "timestamp" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
+      "UpstreamCardVaultPageVO" : {
+        "type" : "object",
+        "properties" : {
+          "summary" : {
+            "$ref" : "#/components/schemas/UpstreamCardVaultSummaryVO"
+          },
+          "page" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "pageSize" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/UpstreamCardRecordVO"
+            }
+          }
+        }
+      },
+      "UpstreamCardVaultSummaryVO" : {
+        "type" : "object",
+        "properties" : {
+          "totalCards" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "totalCostAmount" : {
+            "type" : "string"
+          },
+          "autoPulledCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "manualRescueCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "last30DaysCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "safeRecyclableCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "safeRecyclableAmount" : {
+            "type" : "string"
+          },
+          "redeemedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "unusedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "processingCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "failedReturnedCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "redeemRate" : {
+            "type" : "number",
+            "format" : "double"
+          },
+          "recycledCount" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "recycledAmount" : {
+            "type" : "string"
+          },
+          "lastSyncedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }
+      },
       "ApiResultListSpecSummaryVO" : {
         "type" : "object",
         "properties" : {
@@ -8725,431 +9162,6 @@
           },
           "message" : {
             "type" : "string"
-          }
-        }
-      },
-      "ApiResultUpstreamCardRevealVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/UpstreamCardRevealVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "UpstreamCardRevealVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "orderNo" : {
-            "type" : "string"
-          },
-          "code" : {
-            "type" : "string"
-          },
-          "codeMask" : {
-            "type" : "string"
-          },
-          "redeemUrlOverride" : {
-            "type" : "string"
-          },
-          "exposedToBuyer" : {
-            "type" : "boolean"
-          }
-        }
-      },
-      "RecycleRequest" : {
-        "type" : "object",
-        "properties" : {
-          "targetPoolId" : {
-            "type" : "string"
-          },
-          "confirmExposedRisk" : {
-            "type" : "boolean"
-          },
-          "autoFulfillBackorders" : {
-            "type" : "boolean"
-          }
-        }
-      },
-      "ApiResultUpstreamCardRecycleResultVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/UpstreamCardRecycleResultVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "UpstreamCardRecordVO" : {
-        "type" : "object",
-        "properties" : {
-          "id" : {
-            "type" : "string"
-          },
-          "orderId" : {
-            "type" : "string"
-          },
-          "orderNo" : {
-            "type" : "string"
-          },
-          "specId" : {
-            "type" : "string"
-          },
-          "productName" : {
-            "type" : "string"
-          },
-          "specName" : {
-            "type" : "string"
-          },
-          "channelId" : {
-            "type" : "string"
-          },
-          "channelName" : {
-            "type" : "string"
-          },
-          "upstreamOrderId" : {
-            "type" : "string"
-          },
-          "upstreamSkuId" : {
-            "type" : "string"
-          },
-          "sourceType" : {
-            "type" : "string"
-          },
-          "actualCostPrice" : {
-            "type" : "string"
-          },
-          "currency" : {
-            "type" : "string"
-          },
-          "codeMask" : {
-            "type" : "string"
-          },
-          "deliveryCategory" : {
-            "type" : "string"
-          },
-          "exposedToBuyer" : {
-            "type" : "boolean"
-          },
-          "exposureNote" : {
-            "type" : "string"
-          },
-          "orderStatus" : {
-            "type" : "string"
-          },
-          "paymentStatus" : {
-            "type" : "string"
-          },
-          "fulfillmentStatus" : {
-            "type" : "string"
-          },
-          "upstreamRedeemStage" : {
-            "type" : "string"
-          },
-          "upstreamRedeemEmail" : {
-            "type" : "string"
-          },
-          "upstreamRedeemNote" : {
-            "type" : "string"
-          },
-          "upstreamStageSyncedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "recycleEligibility" : {
-            "type" : "string"
-          },
-          "recycleBlockReason" : {
-            "type" : "string"
-          },
-          "recycledVoucherId" : {
-            "type" : "string"
-          },
-          "recycledPoolId" : {
-            "type" : "string"
-          },
-          "recycledPoolName" : {
-            "type" : "string"
-          },
-          "recycledAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "succeededAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "createdAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "UpstreamCardRecycleResultVO" : {
-        "type" : "object",
-        "properties" : {
-          "recordId" : {
-            "type" : "string"
-          },
-          "recycledVoucherId" : {
-            "type" : "string"
-          },
-          "targetPoolId" : {
-            "type" : "string"
-          },
-          "targetPoolName" : {
-            "type" : "string"
-          },
-          "recycledAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "autoFulfilledOrderCount" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "record" : {
-            "$ref" : "#/components/schemas/UpstreamCardRecordVO"
-          }
-        }
-      },
-      "CardStatusSyncRequest" : {
-        "type" : "object",
-        "properties" : {
-          "ids" : {
-            "type" : "array",
-            "items" : {
-              "type" : "string"
-            }
-          },
-          "channelId" : {
-            "type" : "string"
-          },
-          "limit" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        }
-      },
-      "ApiResultUpstreamCardSyncStatusResultVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/UpstreamCardSyncStatusResultVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "UpstreamCardSyncStatusResultVO" : {
-        "type" : "object",
-        "properties" : {
-          "requestedCount" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "syncedCount" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "failedCount" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "syncedAt" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "items" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/UpstreamCardRecordVO"
-            }
-          }
-        }
-      },
-      "ExportRequest" : {
-        "type" : "object",
-        "properties" : {
-          "mode" : {
-            "type" : "string"
-          },
-          "reason" : {
-            "type" : "string"
-          },
-          "channelId" : {
-            "type" : "string"
-          },
-          "deliveryCategory" : {
-            "type" : "string"
-          },
-          "redeemStage" : {
-            "type" : "string"
-          },
-          "recyclableOnly" : {
-            "type" : "boolean"
-          },
-          "keyword" : {
-            "type" : "string"
-          },
-          "from" : {
-            "type" : "string",
-            "format" : "date-time"
-          },
-          "to" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "ApiResultUpstreamCardVaultPageVO" : {
-        "type" : "object",
-        "properties" : {
-          "code" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "message" : {
-            "type" : "string"
-          },
-          "data" : {
-            "$ref" : "#/components/schemas/UpstreamCardVaultPageVO"
-          },
-          "traceId" : {
-            "type" : "string"
-          },
-          "timestamp" : {
-            "type" : "string",
-            "format" : "date-time"
-          }
-        }
-      },
-      "UpstreamCardVaultPageVO" : {
-        "type" : "object",
-        "properties" : {
-          "summary" : {
-            "$ref" : "#/components/schemas/UpstreamCardVaultSummaryVO"
-          },
-          "page" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "pageSize" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "total" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "items" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/UpstreamCardRecordVO"
-            }
-          }
-        }
-      },
-      "UpstreamCardVaultSummaryVO" : {
-        "type" : "object",
-        "properties" : {
-          "totalCards" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "totalCostAmount" : {
-            "type" : "string"
-          },
-          "autoPulledCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "manualRescueCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "last30DaysCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "safeRecyclableCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "safeRecyclableAmount" : {
-            "type" : "string"
-          },
-          "redeemedCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "unusedCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "processingCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "failedReturnedCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "redeemRate" : {
-            "type" : "number",
-            "format" : "double"
-          },
-          "recycledCount" : {
-            "type" : "integer",
-            "format" : "int64"
-          },
-          "recycledAmount" : {
-            "type" : "string"
-          },
-          "lastSyncedAt" : {
-            "type" : "string",
-            "format" : "date-time"
           }
         }
       }

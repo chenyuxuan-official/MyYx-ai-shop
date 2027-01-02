@@ -22,6 +22,8 @@ public class VoucherCodeEntity {
 
     private String status;
     private Long orderId;
+    private Long reservedOrderId;
+    private Instant reservedUntil;
     private Instant deliveredAt;
     private Instant invalidatedAt;
     private Instant createdAt;
@@ -44,6 +46,10 @@ public class VoucherCodeEntity {
     public void setStatus(String status) { this.status = status; }
     public Long getOrderId() { return orderId; }
     public void setOrderId(Long orderId) { this.orderId = orderId; }
+    public Long getReservedOrderId() { return reservedOrderId; }
+    public void setReservedOrderId(Long reservedOrderId) { this.reservedOrderId = reservedOrderId; }
+    public Instant getReservedUntil() { return reservedUntil; }
+    public void setReservedUntil(Instant reservedUntil) { this.reservedUntil = reservedUntil; }
     public Instant getDeliveredAt() { return deliveredAt; }
     public void setDeliveredAt(Instant deliveredAt) { this.deliveredAt = deliveredAt; }
     public Instant getInvalidatedAt() { return invalidatedAt; }

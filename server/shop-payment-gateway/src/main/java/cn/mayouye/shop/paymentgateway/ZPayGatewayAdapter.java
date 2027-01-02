@@ -146,8 +146,11 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
             HttpResponse<String> response =
                     httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw gatewayFailure(request.paymentNo(), response.statusCode(), null,
-                        "ZPay mapi.php HTTP " + response.statusCode());
+                throw new PaymentGatewayException("ZPay mapi.php HTTP " + response.statusCode(), null, "ZPAY",
+                        response.statusCode() >= 500
+                                ? PaymentGatewayException.ErrorCategory.TIMEOUT_OR_NETWORK
+                                : PaymentGatewayException.ErrorCategory.CHANNEL_REJECTED,
+                        "HTTP_" + response.statusCode());
             }
             // P0 实测约束（T-27）：ZPay 4 个端点均返回 Content-Type: text/html; charset=utf-8，必须按 String 读取后手动 readTree 解析
             JsonNode root = parseZPayJsonObject(response.body());
@@ -185,11 +188,13 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
                     Collections.unmodifiableMap(meta));
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new PaymentGatewayException("ZPay mapi.php request interrupted", ex);
+            throw new PaymentGatewayException("ZPay mapi.php request interrupted", ex, "ZPAY",
+                    PaymentGatewayException.ErrorCategory.TIMEOUT_OR_NETWORK, "request interrupted");
         } catch (PaymentGatewayException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new PaymentGatewayException("ZPay mapi.php request failed: " + redact(ex.getMessage()), ex);
+            throw new PaymentGatewayException("ZPay mapi.php request failed: " + redact(ex.getMessage()), ex, "ZPAY",
+                    PaymentGatewayException.ErrorCategory.TIMEOUT_OR_NETWORK, redact(ex.getMessage()));
         }
     }
 
@@ -413,24 +418,28 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
     /** 兼容 ZPay 在部分 Accept 头下返回的二次 JSON 编码字符串。 */
     public static JsonNode parseZPayJsonObject(String body) {
         if (body == null || body.isBlank()) {
-            throw new PaymentGatewayException("ZPay response body is empty");
+            throw new PaymentGatewayException("ZPay response body is empty", null, "ZPAY",
+                    PaymentGatewayException.ErrorCategory.INVALID_RESPONSE, "empty response");
         }
         try {
             JsonNode node = OBJECT_MAPPER.readTree(body);
             if (node == null || node.isNull()) {
-                throw new PaymentGatewayException("ZPay response body is null");
+            throw new PaymentGatewayException("ZPay response body is null", null, "ZPAY",
+                    PaymentGatewayException.ErrorCategory.INVALID_RESPONSE, "null response");
             }
             if (node.isTextual() && node.asText().trim().startsWith("{")) {
                 node = OBJECT_MAPPER.readTree(node.asText());
             }
             if (node == null || !node.isObject()) {
-                throw new PaymentGatewayException("ZPay response is not a JSON object");
+            throw new PaymentGatewayException("ZPay response is not a JSON object", null, "ZPAY",
+                    PaymentGatewayException.ErrorCategory.INVALID_RESPONSE, "non-object response");
             }
             return node;
         } catch (PaymentGatewayException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new PaymentGatewayException("ZPay response JSON parse failed", ex);
+            throw new PaymentGatewayException("ZPay response JSON parse failed", ex, "ZPAY",
+                    PaymentGatewayException.ErrorCategory.INVALID_RESPONSE, "invalid json response");
         }
     }
 
@@ -445,7 +454,18 @@ public final class ZPayGatewayAdapter implements PaymentGatewayAdapter {
         log.warn("ZPay failure out_trade_no={} httpStatus={} code={} msg={} nodeType={} fields={}",
                 redactPaymentNo(paymentNo), status, code, msg,
                 node == null ? "null" : node.getNodeType(), safeFieldNames(node));
-        return new PaymentGatewayException("ZPay gateway rejected: " + (msg.isBlank() ? "unknown error" : msg));
+        String safe = msg.isBlank() ? "unknown error" : msg;
+        PaymentGatewayException.ErrorCategory category = classifyFailure(safe, preferFallback);
+        return new PaymentGatewayException("ZPay gateway rejected: " + safe, null, "ZPAY", category, safe);
+    }
+
+    private static PaymentGatewayException.ErrorCategory classifyFailure(String msg, boolean invalidResponse) {
+        if (invalidResponse) return PaymentGatewayException.ErrorCategory.INVALID_RESPONSE;
+        String s = msg == null ? "" : msg.toLowerCase(Locale.ROOT);
+        if (s.contains("余额不足") || s.contains("手续费") || s.contains("欠费") || s.contains("额度不足")
+                || (s.contains("fee") && s.contains("balance")) || s.contains("insufficient balance")
+                || s.contains("balance not enough")) return PaymentGatewayException.ErrorCategory.INSUFFICIENT_FEE_BALANCE;
+        return PaymentGatewayException.ErrorCategory.CHANNEL_REJECTED;
     }
 
     private static String safeFieldNames(JsonNode node) {

@@ -85,7 +85,8 @@ public class AdminOrderService {
             String manualWorkOrderStatus,
             boolean manualHasSecretFields,
             Instant manualSecretWipedAt,
-            Map<String, String> manualPublicFields) {}
+            Map<String, String> manualPublicFields,
+            String deliverySource) {}
 
     public record TodoCenterVO(
             PageData<AdminOrderSummaryVO> orders,
@@ -224,7 +225,8 @@ public class AdminOrderService {
             List<OrderStatusLogItemVO> statusLogs,
             ManualWorkOrderVO manualWorkOrder,
             List<OrderRefundItemVO> refunds,
-            UpstreamOrderFulfillmentVO upstreamFulfillment) {}
+            UpstreamOrderFulfillmentVO upstreamFulfillment,
+            String deliverySource) {}
 
     public record ConfirmPaymentResultVO(
             String orderNo,
@@ -495,7 +497,9 @@ public class AdminOrderService {
                 statusLogs,
                 workVO,
                 refunds,
-                upstreamVO);
+                upstreamVO,
+                voucher != null ? "LOCAL_POOL" : (upRec != null && "SUCCEEDED".equals(upRec.getStatus())
+                        ? ("MANUAL_RESCUE".equals(upRec.getSourceType()) ? "MANUAL_RESCUE" : "UPSTREAM_API") : "NONE"));
     }
 
     private UpstreamOrderFulfillmentVO toUpstreamOrderFulfillmentVO(UpstreamFulfillmentRecordEntity rec) {
@@ -659,7 +663,8 @@ public class AdminOrderService {
                 || "EXCEPTION".equals(order.getOrderStatus())) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "退款中/已退款/已取消/异常订单禁止重试上游拉卡");
         }
-        if (!"PAID".equals(order.getPaymentStatus()) || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+        if (!"PAID".equals(order.getPaymentStatus()) || !("UPSTREAM_API".equals(order.getFulfillmentType())
+                || ("VOUCHER".equals(order.getFulfillmentType()) && hasUpstreamRecord(order.getId())))) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "仅已支付的上游 API 自动发卡订单支持重新拉卡");
         }
         if ("DELIVERED".equals(order.getFulfillmentStatus())) {
@@ -771,7 +776,8 @@ public class AdminOrderService {
                 || "EXCEPTION".equals(order.getOrderStatus())) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "退款中/已退款/已取消/异常订单禁止补发卡密");
         }
-        if (!"PAID".equals(order.getPaymentStatus()) || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+        if (!"PAID".equals(order.getPaymentStatus()) || !("UPSTREAM_API".equals(order.getFulfillmentType())
+                || ("VOUCHER".equals(order.getFulfillmentType()) && hasUpstreamRecord(order.getId())))) {
             throw new BusinessException(ErrorCode.INVALID_ORDER_STATE, "仅已支付的上游 API 订单支持手动补填卡密救急");
         }
         if ("DELIVERED".equals(order.getFulfillmentStatus())) {
@@ -1304,7 +1310,25 @@ public class AdminOrderService {
                 work == null ? null : work.getStatus(),
                 work != null && work.getSecretFieldsCiphertext() != null && !work.getSecretFieldsCiphertext().isBlank(),
                 work == null ? null : work.getSecretWipedAt(),
-                work == null ? Map.of() : parseStringMap(work.getPublicFieldsJson()));
+                work == null ? Map.of() : parseStringMap(work.getPublicFieldsJson()),
+                deliverySourceForSummary(o, work));
+    }
+
+    private String deliverySourceForSummary(ShopOrderEntity order, ManualWorkOrderEntity work) {
+        if ("VOUCHER".equals(order.getFulfillmentType())) {
+            Long local = voucherCodeMapper.selectCount(new LambdaQueryWrapper<VoucherCodeEntity>()
+                    .eq(VoucherCodeEntity::getOrderId, order.getId()).eq(VoucherCodeEntity::getStatus, "DELIVERED"));
+            if (local != null && local > 0) return "LOCAL_POOL";
+        }
+        UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId()).eq(UpstreamFulfillmentRecordEntity::getStatus, "SUCCEEDED").last("LIMIT 1"));
+        return rec == null || !"SUCCEEDED".equals(rec.getStatus()) ? "NONE"
+                : ("MANUAL_RESCUE".equals(rec.getSourceType()) ? "MANUAL_RESCUE" : "UPSTREAM_API");
+    }
+
+    private boolean hasUpstreamRecord(Long orderId) {
+        return upstreamFulfillmentRecordMapper.selectCount(new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                .eq(UpstreamFulfillmentRecordEntity::getOrderId, orderId)) > 0;
     }
 
     private ManualWorkOrderVO toManualWorkOrderVO(ManualWorkOrderEntity w, ShopOrderEntity order) {

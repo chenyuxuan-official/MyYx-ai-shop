@@ -14,6 +14,7 @@ import {
   PAYMENT_STATUS_OPTIONS,
   formatAmount,
   formatShanghaiTime,
+  getDeliverySourceMeta,
   getFulfillmentTypeMeta,
   getManualStatusMeta,
   normalizeFulfillmentType,
@@ -339,6 +340,13 @@ onMounted(() => {
               <el-tag size="small" :type="getFulfillmentTypeMeta(row.fulfillmentType).type" effect="plain">
                 {{ getFulfillmentTypeMeta(row.fulfillmentType).label }}
               </el-tag>
+              <span
+                v-if="getDeliverySourceMeta(row.deliverySource)"
+                class="delivery-source-pill"
+                :class="getDeliverySourceMeta(row.deliverySource)?.toneClass"
+              >
+                {{ getDeliverySourceMeta(row.deliverySource)?.shortLabel }}
+              </span>
               <span class="muted-text">{{ row.fulfillmentNameSnapshot }}</span>
             </div>
           </template>
@@ -498,7 +506,37 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
   margin-top: 4px;
+}
+
+.delivery-source-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.delivery-source-pill.is-local {
+  background: var(--admin-accent-soft);
+  color: var(--admin-accent-dark);
+  border: 1px solid var(--admin-accent-border);
+}
+
+.delivery-source-pill.is-upstream {
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.delivery-source-pill.is-manual {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
 }
 
 .workorder-inline {

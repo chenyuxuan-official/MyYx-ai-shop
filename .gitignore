@@ -22,6 +22,7 @@ deploy/prod/dist/
 deploy/prod/ssl/
 deploy/prod/nginx/mayou-shop.conf
 deploy/prod/.env.prod*
+deploy/vm-test/
 *.pem
 *.key
 *.p12

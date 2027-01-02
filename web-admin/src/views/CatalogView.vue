@@ -37,7 +37,7 @@ import { currentRoute, navigateTo } from '../router';
 import { formatAmount, formatShanghaiTime, getSpecStatusMeta, toSafeNumber } from '../utils/format';
 
 type ActiveTab = 'specs' | 'categories';
-type FulfillmentChoice = 'AUTO_CARD' | 'UPSTREAM_API' | 'MANUAL_TOPUP';
+type FulfillmentChoice = 'AUTO_CARD' | 'MANUAL_TOPUP';
 
 interface BuyerFieldRow {
   key: string;
@@ -100,16 +100,29 @@ function resolveFulfillmentKind(
   binding: SpecFulfillmentBindingVO | null,
 ): FulfillmentChoice | null {
   if (!binding) return null;
-  if (binding.fulfillmentType === 'UPSTREAM_API' || binding.methodType === 'UPSTREAM_API') {
-    return 'UPSTREAM_API';
-  }
   if (binding.fulfillmentType === 'MANUAL_TOPUP' || binding.methodType === 'MANUAL') {
     return 'MANUAL_TOPUP';
   }
-  if (binding.fulfillmentType === 'AUTO_CARD' || binding.methodType === 'VOUCHER') {
+  if (
+    binding.fulfillmentType === 'AUTO_CARD' ||
+    binding.fulfillmentType === 'UPSTREAM_API' ||
+    binding.methodType === 'VOUCHER' ||
+    binding.methodType === 'UPSTREAM_API'
+  ) {
     return 'AUTO_CARD';
   }
   return null;
+}
+
+function isHybridBinding(binding: SpecFulfillmentBindingVO | null): boolean {
+  if (!binding) return false;
+  if (resolveFulfillmentKind(binding) !== 'AUTO_CARD') return false;
+  return Boolean(
+    binding.hybridEnabled ||
+      binding.fulfillmentType === 'UPSTREAM_API' ||
+      binding.methodType === 'UPSTREAM_API' ||
+      (binding.upstreamChannelId && binding.upstreamSkuId),
+  );
 }
 
 const filteredSpecs = computed(() => {
@@ -291,11 +304,11 @@ const specForm = reactive({
   redeemBtnText: '',
   redeemGuide: '',
   demoVideoUrl: '',
-  // 发货方式三选一
+  // 发货方式二选一（自动发卡可选开启上游自动兜底）
   fulfillmentType: 'AUTO_CARD' as FulfillmentChoice,
   autoDescription: '',
   allowBackorder: false,
-  upstreamDescription: '',
+  upstreamFallbackEnabled: false,
   upstreamChannelId: '',
   upstreamSkuId: '',
   upstreamProductId: '',
@@ -341,6 +354,21 @@ const minGuaranteedProfit = computed<number | null>(() => {
   if (specForm.maxCostPrice === undefined || specForm.maxCostPrice === null) return null;
   return Number((toSafeNumber(specForm.price) - toSafeNumber(specForm.maxCostPrice)).toFixed(2));
 });
+
+function handleUpstreamFallbackToggle(enabled: string | number | boolean): void {
+  const on = Boolean(enabled);
+  specForm.upstreamFallbackEnabled = on;
+  if (on) {
+    // 开启上游自动兜底后，物理互斥自动关闭 0 库存欠单模式
+    specForm.allowBackorder = false;
+    if (!specForm.upstreamChannelId) {
+      specForm.upstreamChannelId = upstreamChannels.value.find((c) => c.active)?.id ?? '';
+    }
+    if (specForm.upstreamChannelId && upstreamSkus.value.length === 0) {
+      void loadUpstreamSkusForChannel(specForm.upstreamChannelId);
+    }
+  }
+}
 
 function handleUpstreamChannelChange(channelId: string): void {
   specForm.upstreamSkuId = '';
@@ -485,8 +513,8 @@ function resetSpecForm(): void {
   specForm.fulfillmentType = 'AUTO_CARD';
   specForm.autoDescription = '付款后秒发卡密与兑换指引，同步发送至收货邮箱';
   specForm.allowBackorder = false;
-  specForm.upstreamDescription = '付款后 2~5 秒自动向合作货源提取专属卡密并发送邮件';
-  specForm.upstreamChannelId = upstreamChannels.value.find((c) => c.active)?.id ?? '';
+  specForm.upstreamFallbackEnabled = false;
+  specForm.upstreamChannelId = '';
   specForm.upstreamSkuId = '';
   specForm.upstreamProductId = '';
   specForm.maxCostPrice = undefined;
@@ -562,11 +590,10 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
     const kind = resolveFulfillmentKind(primary) ?? 'AUTO_CARD';
     specForm.fulfillmentType = kind;
     if (kind === 'AUTO_CARD') {
+      const hybrid = isHybridBinding(primary);
+      specForm.upstreamFallbackEnabled = hybrid;
       specForm.autoDescription = primary?.description ?? '';
-      specForm.allowBackorder = Boolean(primary?.allowBackorder);
-    } else if (kind === 'UPSTREAM_API') {
-      specForm.allowBackorder = false;
-      specForm.upstreamDescription = primary?.description ?? '';
+      specForm.allowBackorder = hybrid ? false : Boolean(primary?.allowBackorder);
       specForm.upstreamChannelId = primary?.upstreamChannelId ?? '';
       specForm.upstreamSkuId = primary?.upstreamSkuId ?? '';
       specForm.upstreamProductId = primary?.upstreamProductId ?? '';
@@ -577,10 +604,11 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
           ? Number(primary.maxCostPrice)
           : undefined;
       specForm.upstreamCurrentPriceSnapshot = primary?.upstreamCurrentPrice ?? null;
-      if (specForm.upstreamChannelId) {
+      if (hybrid && specForm.upstreamChannelId) {
         void loadUpstreamSkusForChannel(specForm.upstreamChannelId);
       }
     } else {
+      specForm.upstreamFallbackEnabled = false;
       specForm.allowBackorder = false;
       specForm.manualDescription = primary?.description ?? '';
       specForm.manualDailyLimit =
@@ -609,27 +637,34 @@ async function openEditSpec(spec: SpecSummaryVO): Promise<void> {
 function buildSpecPayload(): SpecBody {
   let inlineItem: InlineFulfillmentCommand;
   if (specForm.fulfillmentType === 'AUTO_CARD') {
-    inlineItem = {
-      fulfillmentType: 'AUTO_CARD',
-      description: specForm.autoDescription.trim() || undefined,
-      allowBackorder: Boolean(specForm.allowBackorder),
-      active: true,
-      sortOrder: 0,
-    };
-  } else if (specForm.fulfillmentType === 'UPSTREAM_API') {
-    inlineItem = {
-      fulfillmentType: 'UPSTREAM_API',
-      description: specForm.upstreamDescription.trim() || undefined,
-      upstreamChannelId: specForm.upstreamChannelId || undefined,
-      upstreamSkuId: specForm.upstreamSkuId || undefined,
-      upstreamProductId: specForm.upstreamProductId || undefined,
-      maxCostPrice:
-        specForm.maxCostPrice !== undefined && !Number.isNaN(specForm.maxCostPrice)
-          ? Number(specForm.maxCostPrice)
-          : undefined,
-      active: true,
-      sortOrder: 0,
-    };
+    if (specForm.upstreamFallbackEnabled) {
+      inlineItem = {
+        fulfillmentType: 'AUTO_CARD',
+        description: specForm.autoDescription.trim() || undefined,
+        allowBackorder: false,
+        upstreamChannelId: specForm.upstreamChannelId || undefined,
+        upstreamSkuId: specForm.upstreamSkuId || undefined,
+        upstreamProductId: specForm.upstreamProductId || undefined,
+        maxCostPrice:
+          specForm.maxCostPrice !== undefined && !Number.isNaN(specForm.maxCostPrice)
+            ? Number(specForm.maxCostPrice)
+            : undefined,
+        active: true,
+        sortOrder: 0,
+      };
+    } else {
+      inlineItem = {
+        fulfillmentType: 'AUTO_CARD',
+        description: specForm.autoDescription.trim() || undefined,
+        allowBackorder: Boolean(specForm.allowBackorder),
+        upstreamChannelId: undefined,
+        upstreamSkuId: undefined,
+        upstreamProductId: undefined,
+        maxCostPrice: undefined,
+        active: true,
+        sortOrder: 0,
+      };
+    }
   } else {
     inlineItem = {
       fulfillmentType: 'MANUAL_TOPUP',
@@ -683,7 +718,7 @@ async function submitSpec(publishImmediately: boolean): Promise<void> {
     ElMessage.warning('请填写大于 0 的商品售价');
     return;
   }
-  if (specForm.fulfillmentType === 'UPSTREAM_API') {
+  if (specForm.fulfillmentType === 'AUTO_CARD' && specForm.upstreamFallbackEnabled) {
     if (!specForm.upstreamChannelId) {
       ElMessage.warning('请选择绑定的上游渠道');
       return;
@@ -1015,19 +1050,22 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="发货方式" width="145">
+          <el-table-column label="发货模式" width="150">
             <template #default="{ row }">
               <span
-                v-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
-                class="fulfill-tag is-auto"
-              >
-                本地卡密
-              </span>
-              <span
-                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'UPSTREAM_API'"
+                v-if="
+                  resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD' &&
+                  isHybridBinding(resolvePrimaryFulfillment(row.fulfillmentMethods))
+                "
                 class="fulfill-tag is-upstream"
               >
-                ⚡ 上游 API
+                ⚡ 混合自动发卡
+              </span>
+              <span
+                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD'"
+                class="fulfill-tag is-auto"
+              >
+                纯本地发卡
               </span>
               <span
                 v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'MANUAL_TOPUP'"
@@ -1039,23 +1077,34 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="库存 / 额度状态" min-width="225">
+          <el-table-column label="库存 / 兜底状态" min-width="255">
             <template #default="{ row }">
               <span v-if="isArchivedSpec(row)" class="muted-text">已归档停售</span>
               <template
-                v-else-if="resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'UPSTREAM_API'"
+                v-else-if="
+                  resolveFulfillmentKind(resolvePrimaryFulfillment(row.fulfillmentMethods)) === 'AUTO_CARD' &&
+                  isHybridBinding(resolvePrimaryFulfillment(row.fulfillmentMethods))
+                "
               >
                 <div class="stock-row">
                   <span class="status-dot is-ok" />
-                  <span class="muted-text" style="color: var(--admin-text-secondary)">
-                    {{ resolvePrimaryFulfillment(row.fulfillmentMethods)?.upstreamSkuName || '已绑定上游 SKU' }}
+                  <span class="mono-text">
+                    本地 {{ voucherPoolBySpecId.get(row.id)?.availableCount ?? row.localAvailableVoucherCount ?? 0 }} 张
                   </span>
+                  <span class="hybrid-fallback-tag">+ 上游兜底</span>
                   <span
                     v-if="resolvePrimaryFulfillment(row.fulfillmentMethods)?.maxCostPrice"
                     class="backorder-tag mono-text"
                   >
                     限价 {{ formatAmount(resolvePrimaryFulfillment(row.fulfillmentMethods)?.maxCostPrice) }}
                   </span>
+                  <button
+                    type="button"
+                    class="inline-link"
+                    @click="navigateTo('/vouchers', { query: { specId: row.id } })"
+                  >
+                    导卡密
+                  </button>
                 </div>
               </template>
               <template
@@ -1075,7 +1124,7 @@ onMounted(() => {
                     "
                   />
                   <span class="mono-text">
-                    可用 {{ voucherPoolBySpecId.get(row.id)?.availableCount ?? 0 }}
+                    本地 {{ voucherPoolBySpecId.get(row.id)?.availableCount ?? 0 }} 张
                   </span>
                   <span
                     v-if="resolvePrimaryFulfillment(row.fulfillmentMethods)?.allowBackorder"
@@ -1241,7 +1290,7 @@ onMounted(() => {
               {{ editingSpecId ? `编辑商品 · ${specForm.name || ''}` : '新建商品' }}
             </div>
             <div class="drawer-sub">
-              分类直挂 · 本地卡密 / 上游 API / 人工代充三选一
+              分类直挂 · 自动发卡（可选上游自动兜底）/ 人工代充二选一
             </div>
           </div>
           <span v-if="specForm.price > 0" class="section-pill mono-text">
@@ -1377,237 +1426,294 @@ onMounted(() => {
           </el-collapse>
         </div>
 
-        <!-- 2. 发货方式三选一（分段式） -->
+        <!-- 2. 发货方式二选一（方案 A · 极简开关型） -->
         <div class="form-section">
           <div class="section-head">
-            <span class="section-title">2. 发货方式（三选一）</span>
-            <span class="muted-text">每个商品固定对应一种履约方式</span>
+            <span class="section-title">2. 发货方式（二选一）</span>
+            <span class="muted-text">
+              {{
+                specForm.fulfillmentType === 'AUTO_CARD' && specForm.upstreamFallbackEnabled
+                  ? '已启用混合兜底：本地优先 → 空池切上游'
+                  : '选择自动发卡后，可按需开启上游兜底'
+              }}
+            </span>
           </div>
 
-          <div class="seg-bar" role="radiogroup" aria-label="发货方式三选一">
+          <div class="fulfill-radio-grid" role="radiogroup" aria-label="发货方式二选一">
             <button
               type="button"
-              class="seg-item"
-              :class="{ 'is-active': specForm.fulfillmentType === 'AUTO_CARD' }"
+              class="fulfill-choice-card"
+              :class="{ 'is-selected': specForm.fulfillmentType === 'AUTO_CARD' }"
               @click="specForm.fulfillmentType = 'AUTO_CARD'"
             >
-              本地卡密发卡
+              <div class="choice-head">
+                <span class="choice-icon">⚡</span>
+                <span class="choice-title">自动发卡</span>
+                <span class="choice-radio" />
+              </div>
+              <div class="choice-desc">优先消费本地卡密池，可选绑定上游自动兜底</div>
             </button>
             <button
               type="button"
-              class="seg-item"
-              :class="{ 'is-active': specForm.fulfillmentType === 'UPSTREAM_API' }"
-              @click="
-                specForm.fulfillmentType = 'UPSTREAM_API';
-                if (specForm.upstreamChannelId && upstreamSkus.length === 0) {
-                  void loadUpstreamSkusForChannel(specForm.upstreamChannelId);
-                }
-              "
-            >
-              ⚡ 上游 API 自动发卡
-            </button>
-            <button
-              type="button"
-              class="seg-item"
-              :class="{ 'is-active': specForm.fulfillmentType === 'MANUAL_TOPUP' }"
+              class="fulfill-choice-card"
+              :class="{ 'is-selected': specForm.fulfillmentType === 'MANUAL_TOPUP' }"
               @click="specForm.fulfillmentType = 'MANUAL_TOPUP'"
             >
-              人工代充
+              <div class="choice-head">
+                <span class="choice-icon">👤</span>
+                <span class="choice-title">人工代充</span>
+                <span class="choice-radio" />
+              </div>
+              <div class="choice-desc">买家提交账号资料，店主人工接单上号充值</div>
             </button>
           </div>
 
-          <!-- 自动发卡配置区 -->
+          <!-- 自动发卡配置区（纯本地 / 混合自动发卡开关展开） -->
           <div v-if="specForm.fulfillmentType === 'AUTO_CARD'" class="fulfill-detail-panel">
-            <el-form label-position="top">
-              <el-form-item label="前台交付说明（选填）">
-                <el-input
-                  v-model="specForm.autoDescription"
-                  placeholder="如：付款秒发兑换码与图文教程，同步发送至收货邮箱"
+            <!-- 本地卡密池余量条 -->
+            <div class="pool-strip">
+              <div class="pool-strip-left">
+                <span
+                  class="status-dot"
+                  :class="editingLocalVoucherCount > 0 ? 'is-ok' : 'is-warn'"
                 />
-              </el-form-item>
-
-              <el-form-item>
-                <div class="backorder-switch-box">
-                  <div class="backorder-switch-head">
-                    <span class="backorder-switch-title">允许 0 库存接单（先下单后补货）</span>
-                    <el-switch v-model="specForm.allowBackorder" />
-                  </div>
-                  <div class="backorder-switch-hint">
-                    开启后 0 库存仍允许下单支付，订单落入待处理中心，导入卡密可自动按付款顺序补发或手动重试。
-                  </div>
-                </div>
-              </el-form-item>
-            </el-form>
-            <div class="auto-pool-tip">
-              系统将自动为该商品维护 1:1 专属卡密池，保存后直接前往「卡密管理」批量导入卡密即可。
-            </div>
-          </div>
-
-          <!-- 上游 API 自动发卡配置区 -->
-          <div v-else-if="specForm.fulfillmentType === 'UPSTREAM_API'" class="fulfill-detail-panel">
-            <!-- 剩卡防呆确认卡 -->
-            <div v-if="editingLocalVoucherCount > 0" class="stock-guard-card">
-              <div class="stock-guard-text">
-                <strong>⚠ 本地卡密池仍有 {{ editingLocalVoucherCount }} 张未发剩卡</strong>
-                <div>切换后本地剩卡将保留不删、暂停自动发放，绝不与上游卡密混池。</div>
+                <span>
+                  本地卡密池余量：
+                  <strong class="mono-text" style="color: var(--admin-text-primary)">
+                    {{ editingLocalVoucherCount }} 张可用
+                  </strong>
+                  <span class="muted-text">
+                    （{{
+                      specForm.upstreamFallbackEnabled
+                        ? '优先消化回收/囤货卡'
+                        : 'FIFO 先进先出'
+                    }}）
+                  </span>
+                </span>
               </div>
-              <el-button
-                size="small"
-                style="border-color: #f59e0b; color: #92400e; flex-shrink: 0"
+              <button
+                v-if="editingSpecId"
+                type="button"
+                class="inline-link"
                 @click="
                   specDrawerVisible = false;
                   navigateTo('/vouchers', { query: { specId: editingSpecId || undefined } });
                 "
               >
-                查看这 {{ editingLocalVoucherCount }} 张 →
-              </el-button>
+                {{ specForm.upstreamFallbackEnabled ? '查看本地池 →' : '前往导入卡密 →' }}
+              </button>
             </div>
 
-            <el-form label-position="top">
-              <div class="upstream-select-grid">
-                <el-form-item label="上游渠道" required>
-                  <el-select
-                    v-model="specForm.upstreamChannelId"
-                    placeholder="选择上游渠道"
-                    style="width: 100%"
-                    @change="handleUpstreamChannelChange"
+            <!-- 独立开关卡片：开启上游自动兜底（混合自动发卡） -->
+            <div
+              class="hybrid-switch-card"
+              :class="{ 'is-hybrid-on': specForm.upstreamFallbackEnabled }"
+            >
+              <div class="backorder-switch-head">
+                <div class="hybrid-switch-title-wrap">
+                  <span class="backorder-switch-title">开启上游自动兜底（混合自动发卡）</span>
+                  <span
+                    class="mode-chip"
+                    :class="specForm.upstreamFallbackEnabled ? 'is-hybrid' : 'is-local'"
                   >
-                    <el-option
-                      v-for="ch in upstreamChannels"
-                      :key="ch.id"
-                      :label="`${ch.name || ch.id || ''}${ch.active ? '' : '（已停用）'}`"
-                      :value="ch.id || ''"
-                    />
-                  </el-select>
-                </el-form-item>
-
-                <el-form-item label="绑定上游商品 SKU" required>
-                  <el-select
-                    v-model="specForm.upstreamSkuId"
-                    v-loading="upstreamSkusLoading"
-                    filterable
-                    placeholder="选择已同步 SKU"
-                    style="width: 100%"
-                    @change="handleUpstreamSkuChange"
-                  >
-                    <el-option
-                      v-for="sku in upstreamSkus"
-                      :key="sku.upstreamSkuId"
-                      :label="`${sku.productName || ''}${sku.skuName ? ' · ' + sku.skuName : ''} · ${formatAmount(sku.upstreamPrice, sku.currency)}`"
-                      :value="sku.upstreamSkuId || ''"
-                      :disabled="sku.available === false"
-                    />
-                  </el-select>
-                </el-form-item>
-              </div>
-
-              <!-- 实时毛利与防涨价保底三栏卡 -->
-              <div class="margin-box">
-                <div>
-                  <div class="margin-k">上游实时拿货价</div>
-                  <div class="margin-v mono-text">
-                    {{
-                      upstreamCurrentPriceNum !== null
-                        ? formatAmount(upstreamCurrentPriceNum)
-                        : '--'
-                    }}
-                  </div>
+                    {{ specForm.upstreamFallbackEnabled ? '已开启 · 混合模式' : '未开启 · 纯本地' }}
+                  </span>
                 </div>
-                <div>
-                  <div class="margin-k">当前单笔预计毛利</div>
-                  <div
-                    class="margin-v mono-text"
-                    :class="
-                      estimatedGrossProfit === null
-                        ? ''
-                        : estimatedGrossProfit >= 0
-                          ? 'is-ok'
-                          : 'is-danger'
-                    "
-                  >
-                    <template v-if="estimatedGrossProfit !== null">
-                      {{ estimatedGrossProfit >= 0 ? '+' : '' }}{{ formatAmount(estimatedGrossProfit) }}
-                      <span v-if="estimatedGrossMarginPct !== null" style="font-size: 11px">
-                        ({{ estimatedGrossMarginPct }}%)
-                      </span>
-                    </template>
-                    <template v-else>--</template>
-                  </div>
-                </div>
-                <div>
-                  <div class="margin-k">防涨价保底毛利</div>
-                  <div
-                    class="margin-v mono-text"
-                    :class="
-                      minGuaranteedProfit === null
-                        ? ''
-                        : minGuaranteedProfit >= 0
-                          ? 'is-accent'
-                          : 'is-danger'
-                    "
-                  >
-                    <template v-if="minGuaranteedProfit !== null">
-                      ≥ {{ formatAmount(minGuaranteedProfit) }}
-                    </template>
-                    <template v-else>未设熔断</template>
-                  </div>
-                </div>
-              </div>
-
-              <el-form-item style="margin-top: 12px">
-                <template #label>
-                  <div style="display: flex; justify-content: space-between; width: 100%">
-                    <span>最高允许进货价（防涨价拦截线）</span>
-                    <span style="color: #b45309; font-size: 11.5px">超价自动拦截进待办</span>
-                  </div>
-                </template>
-                <el-input-number
-                  v-model="specForm.maxCostPrice"
-                  :min="0.01"
-                  :max="99999"
-                  :precision="2"
-                  :step="1"
-                  placeholder="留空不限制，建议设为售价以下"
-                  controls-position="right"
-                  style="width: 100%"
+                <el-switch
+                  :model-value="specForm.upstreamFallbackEnabled"
+                  @change="handleUpstreamFallbackToggle"
                 />
-                <div class="muted-text" style="margin-top: 4px">
-                  拉卡前若上游实时进货价高于此红线，系统自动拦截不扣款并邮件告警店主。
-                </div>
-              </el-form-item>
+              </div>
 
-              <el-form-item label="前台交付说明（选填）">
+              <div v-if="!specForm.upstreamFallbackEnabled" class="backorder-switch-hint">
+                开启后将升级为混合模式：优先消化本地池卡密（发前自动复检防废卡），本地售罄时自动向绑定上游拉取新卡，无需手动切渠道。
+              </div>
+
+              <div v-else class="upstream-expand-box">
+                <div class="hybrid-flow-note">
+                  <span>✓</span>
+                  <span>
+                    <strong>发卡顺序：</strong>优先取本地池（发前自动复检防废卡，坏卡自动作废换下张）→
+                    本地池空自动切上游拉新卡。
+                  </span>
+                </div>
+
+                <el-form label-position="top">
+                  <div class="upstream-select-grid">
+                    <el-form-item label="上游渠道" required>
+                      <el-select
+                        v-model="specForm.upstreamChannelId"
+                        placeholder="选择上游渠道"
+                        style="width: 100%"
+                        @change="handleUpstreamChannelChange"
+                      >
+                        <el-option
+                          v-for="ch in upstreamChannels"
+                          :key="ch.id"
+                          :label="`${ch.name || ch.id || ''}${ch.active ? '' : '（已停用）'}`"
+                          :value="ch.id || ''"
+                        />
+                      </el-select>
+                    </el-form-item>
+
+                    <el-form-item label="绑定上游商品 SKU" required>
+                      <el-select
+                        v-model="specForm.upstreamSkuId"
+                        v-loading="upstreamSkusLoading"
+                        filterable
+                        placeholder="选择已同步 SKU"
+                        style="width: 100%"
+                        @change="handleUpstreamSkuChange"
+                      >
+                        <el-option
+                          v-for="sku in upstreamSkus"
+                          :key="sku.upstreamSkuId"
+                          :label="`${sku.productName || ''}${sku.skuName ? ' · ' + sku.skuName : ''} · ${formatAmount(sku.upstreamPrice, sku.currency)}`"
+                          :value="sku.upstreamSkuId || ''"
+                          :disabled="sku.available === false"
+                        />
+                      </el-select>
+                    </el-form-item>
+                  </div>
+
+                  <!-- 实时毛利与防涨价保底三栏卡 -->
+                  <div class="margin-box">
+                    <div>
+                      <div class="margin-k">上游实时进货价</div>
+                      <div class="margin-v mono-text">
+                        {{
+                          upstreamCurrentPriceNum !== null
+                            ? formatAmount(upstreamCurrentPriceNum)
+                            : '--'
+                        }}
+                      </div>
+                    </div>
+                    <div>
+                      <div class="margin-k">预估单笔毛利</div>
+                      <div
+                        class="margin-v mono-text"
+                        :class="
+                          estimatedGrossProfit === null
+                            ? ''
+                            : estimatedGrossProfit >= 0
+                              ? 'is-ok'
+                              : 'is-danger'
+                        "
+                      >
+                        <template v-if="estimatedGrossProfit !== null">
+                          {{ estimatedGrossProfit >= 0 ? '+' : '' }}{{ formatAmount(estimatedGrossProfit) }}
+                          <span v-if="estimatedGrossMarginPct !== null" style="font-size: 11px">
+                            ({{ estimatedGrossMarginPct }}%)
+                          </span>
+                        </template>
+                        <template v-else>--</template>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="margin-k">防涨价保底毛利</div>
+                      <div
+                        class="margin-v mono-text"
+                        :class="
+                          minGuaranteedProfit === null
+                            ? ''
+                            : minGuaranteedProfit >= 0
+                              ? 'is-accent'
+                              : 'is-danger'
+                        "
+                      >
+                        <template v-if="minGuaranteedProfit !== null">
+                          ≥ {{ formatAmount(minGuaranteedProfit) }}
+                        </template>
+                        <template v-else>未设熔断</template>
+                      </div>
+                    </div>
+                  </div>
+
+                  <el-form-item style="margin-top: 12px; margin-bottom: 8px">
+                    <template #label>
+                      <div style="display: flex; justify-content: space-between; width: 100%">
+                        <span>最高允许进货价（防涨价拦截线）</span>
+                        <span style="color: #b45309; font-size: 11.5px">超价自动拦截进待办</span>
+                      </div>
+                    </template>
+                    <el-input-number
+                      v-model="specForm.maxCostPrice"
+                      :min="0.01"
+                      :max="99999"
+                      :precision="2"
+                      :step="1"
+                      placeholder="留空不限制，建议设为售价以下"
+                      controls-position="right"
+                      style="width: 100%"
+                    />
+                    <div class="muted-text" style="margin-top: 4px">
+                      拉卡前若上游实时进货价高于此红线，系统自动拦截不扣款并邮件告警店主。
+                    </div>
+                  </el-form-item>
+                </el-form>
+
+                <div class="auto-pool-tip">
+                  <template v-if="selectedUpstreamChannel">
+                    当前渠道核销模式：
+                    <strong>
+                      {{
+                        selectedUpstreamChannel.redeemMode === 'IN_SITE_PROXY'
+                          ? '站内直充代理（零跳转 /redeem，本地回收卡与上游新卡统一生效）'
+                          : `外部白标页（${selectedUpstreamChannel.externalRedeemUrl || '未配置网址'}）`
+                      }}
+                    </strong>
+                  </template>
+                  <template v-else>
+                    尚未配置上游渠道？可先前往
+                    <button
+                      type="button"
+                      class="inline-link"
+                      @click="
+                        specDrawerVisible = false;
+                        navigateTo('/settings/upstream');
+                      "
+                    >
+                      上游渠道看板 →
+                    </button>
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <!-- 0 库存接单开关（纯本地可切换；开启混合兜底时自动关闭并置灰锁定） -->
+            <div
+              class="backorder-switch-box"
+              :class="{ 'is-locked': specForm.upstreamFallbackEnabled }"
+            >
+              <div class="backorder-switch-head">
+                <span class="backorder-switch-title">
+                  {{
+                    specForm.upstreamFallbackEnabled
+                      ? '允许 0 库存接单 · 已自动关闭（混合模式由上游实时兜底，无需欠单）'
+                      : '允许 0 库存接单（先下单后补货）'
+                  }}
+                </span>
+                <el-switch
+                  v-model="specForm.allowBackorder"
+                  :disabled="specForm.upstreamFallbackEnabled"
+                />
+              </div>
+              <div v-if="!specForm.upstreamFallbackEnabled" class="backorder-switch-hint">
+                开启后本地卡密池归零仍允许下单支付，订单落入待办中心，导入卡密可自动按付款顺序 FIFO 补发或手动重试。
+              </div>
+            </div>
+
+            <el-form label-position="top" style="margin-top: 2px">
+              <el-form-item label="前台交付说明（选填）" style="margin-bottom: 8px">
                 <el-input
-                  v-model="specForm.upstreamDescription"
-                  placeholder="如：付款后 2~5 秒自动提取专属卡密并发送邮件"
+                  v-model="specForm.autoDescription"
+                  placeholder="如：付款后秒发卡密与兑换指引，同步发送至收货邮箱"
                 />
               </el-form-item>
             </el-form>
 
-            <div class="auto-pool-tip">
-              <template v-if="selectedUpstreamChannel">
-                当前渠道核销模式：
-                <strong>
-                  {{
-                    selectedUpstreamChannel.redeemMode === 'IN_SITE_PROXY'
-                      ? '站内直充代理（零跳转 /redeem）'
-                      : `外部白标页（${selectedUpstreamChannel.externalRedeemUrl || '未配置网址'}）`
-                  }}
-                </strong>
-              </template>
-              <template v-else>
-                尚未配置上游渠道？可先前往
-                <button
-                  type="button"
-                  class="inline-link"
-                  @click="
-                    specDrawerVisible = false;
-                    navigateTo('/settings/upstream');
-                  "
-                >
-                  上游渠道看板 →
-                </button>
-              </template>
+            <div v-if="!specForm.upstreamFallbackEnabled" class="auto-pool-tip">
+              当前模式：<strong>纯本地自动发卡</strong>。系统将自动为该商品维护 1:1 专属卡密池，不触发任何上游 API 扣款。
             </div>
           </div>
 
@@ -2111,6 +2217,18 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.hybrid-fallback-tag {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+  white-space: nowrap;
+}
+
 .status-dot {
   width: 7px;
   height: 7px;
@@ -2404,6 +2522,101 @@ onMounted(() => {
   border-radius: 12px;
   padding: 14px;
   background: #fffdf9;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.pool-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  background: var(--admin-bg-subtle);
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.pool-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--admin-text-secondary);
+}
+
+.hybrid-switch-card {
+  background: #ffffff;
+  border: 1px solid var(--admin-border);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hybrid-switch-card.is-hybrid-on {
+  border-color: #bbf7d0;
+}
+
+.hybrid-switch-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.mode-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.mode-chip.is-local {
+  background: var(--admin-bg-subtle);
+  color: var(--admin-text-secondary);
+  border: 1px solid var(--admin-border);
+}
+
+.mode-chip.is-hybrid {
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.upstream-expand-box {
+  padding-top: 10px;
+  border-top: 1px dashed var(--admin-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hybrid-flow-note {
+  background: #ecfdf5;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.backorder-switch-box.is-locked {
+  background: #f8f5f0;
+  border-color: #ebe4d8;
+}
+
+.backorder-switch-box.is-locked .backorder-switch-title {
+  color: #78716c;
+  font-weight: 600;
+  font-size: 12px;
 }
 
 .auto-pool-tip {

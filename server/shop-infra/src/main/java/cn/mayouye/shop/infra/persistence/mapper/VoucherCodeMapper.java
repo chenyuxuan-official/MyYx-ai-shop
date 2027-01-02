@@ -11,6 +11,14 @@ public interface VoucherCodeMapper extends BaseMapper<VoucherCodeEntity> {
 
     VoucherCodeEntity selectNextAvailableForUpdateSkipLocked(@Param("poolId") Long poolId);
 
+    VoucherCodeEntity selectNextAvailableLeaseForUpdateSkipLocked(@Param("poolId") Long poolId);
+
+    int reserve(@Param("id") Long id, @Param("orderId") Long orderId, @Param("until") Instant until);
+
+    int releaseReservation(@Param("id") Long id, @Param("orderId") Long orderId);
+
+    int invalidateReserved(@Param("id") Long id, @Param("orderId") Long orderId, @Param("invalidatedAt") Instant invalidatedAt);
+
     int markDelivered(
             @Param("id") Long id,
             @Param("orderId") Long orderId,

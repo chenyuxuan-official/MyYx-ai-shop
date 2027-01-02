@@ -161,7 +161,7 @@ public class UpstreamCardVaultService {
             Map<Long, UpstreamChannelEntity> channelsById,
             Map<Long, VoucherPoolEntity> poolsById) {}
 
-    private record ParsedCardStage(String stage, String maskedEmail, String note) {}
+    record ParsedCardStage(String stage, String maskedEmail, String note) {}
 
     private final UpstreamFulfillmentRecordMapper recordMapper;
     private final ShopOrderMapper orderMapper;

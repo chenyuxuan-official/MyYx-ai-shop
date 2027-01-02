@@ -171,7 +171,18 @@ public class CatalogService {
             Integer manualRemaining = null;
             if ("VOUCHER".equals(fm.getType())) {
                 stockStatus = resolveVoucherStockStatus(spec.getId(), sfm);
-                available = !"OUT_OF_STOCK".equals(stockStatus);
+                if (isHybrid(sfm)) {
+                    String upstream = resolveUpstreamStockStatus(sfm);
+                    if ("OUT_OF_STOCK".equals(stockStatus) || "BACKORDER".equals(stockStatus)) {
+                        stockStatus = upstream;
+                    } else if ("IN_STOCK".equals(upstream)) {
+                        stockStatus = "IN_STOCK";
+                    }
+                    available = !"OUT_OF_STOCK".equals(stockStatus)
+                            || localAvailable(spec.getId()) > 0;
+                } else {
+                    available = !"OUT_OF_STOCK".equals(stockStatus);
+                }
             } else if ("UPSTREAM_API".equals(fm.getType())) {
                 stockStatus = resolveUpstreamStockStatus(sfm);
                 available = !"OUT_OF_STOCK".equals(stockStatus);
@@ -311,6 +322,11 @@ public class CatalogService {
             String status = "OUT_OF_STOCK";
             if ("VOUCHER".equals(fm.getType())) {
                 status = resolveVoucherStockStatus(specId, b);
+                if (isHybrid(b)) {
+                    String upstream = resolveUpstreamStockStatus(b);
+                    if ("OUT_OF_STOCK".equals(status) || "BACKORDER".equals(status)) status = upstream;
+                    if (localAvailable(specId) > 0) status = "IN_STOCK".equals(status) ? status : "LOW_STOCK";
+                }
             } else if ("UPSTREAM_API".equals(fm.getType())) {
                 status = resolveUpstreamStockStatus(b);
             } else if ("MANUAL".equals(fm.getType())) {
@@ -345,6 +361,19 @@ public class CatalogService {
         }
         int threshold = pool.getLowStockThreshold() == null ? 5 : pool.getLowStockThreshold();
         return available <= threshold ? "LOW_STOCK" : "IN_STOCK";
+    }
+
+    private boolean isHybrid(SpecFulfillmentMethodEntity binding) {
+        return binding != null && binding.getUpstreamChannelId() != null
+                && binding.getUpstreamSkuId() != null && !binding.getUpstreamSkuId().isBlank();
+    }
+
+    private long localAvailable(Long specId) {
+        VoucherPoolEntity pool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
+                .eq(VoucherPoolEntity::getSpecId, specId)
+                .eq(VoucherPoolEntity::getStatus, "ACTIVE")
+                .last("LIMIT 1"));
+        return pool == null ? 0L : voucherCodeMapper.countAvailableByPoolId(pool.getId());
     }
 
     private String resolveUpstreamStockStatus(SpecFulfillmentMethodEntity binding) {

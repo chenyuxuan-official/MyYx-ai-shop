@@ -542,6 +542,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/upstream-cards/{id}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按需解密查看单条上游卡密明文（强制 no-store 与审计留痕） */
+        post: operations["reveal_1"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-cards/{id}/recycle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 一键回收未核销上游卡密至本地库存池（实时复检 + 暴露强确认 + 幂等防重） */
+        post: operations["recycle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-cards/sync-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量同步上游卡密核销状态（单次最多 50 条） */
+        post: operations["syncStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/upstream-cards/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 分级导出上游出卡台账 CSV（脱敏对账 / 仅未交付留存明文 + 防公式注入） */
+        post: operations["export"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/specs": {
         parameters: {
             query?: never;
@@ -1328,6 +1396,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/upstream-cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页查询上游出卡台账与 KPI 汇总（默认仅返回脱敏卡密） */
+        get: operations["list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/refunds": {
         parameters: {
             query?: never;
@@ -1600,91 +1685,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/upstream-cards/{id}/reveal": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 按需解密查看单条上游卡密明文（强制 no-store 与审计留痕） */
-        post: operations["reveal"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/upstream-cards/{id}/recycle": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 一键回收未核销上游卡密至本地库存池（实时复检 + 暴露强确认 + 幂等防重） */
-        post: operations["recycle"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/upstream-cards/sync-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 批量同步上游卡密核销状态（单次最多 50 条） */
-        post: operations["syncStatus"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/upstream-cards/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 分级导出上游出卡台账 CSV（脱敏对账 / 仅未交付留存明文 + 防公式注入） */
-        post: operations["export"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/admin/upstream-cards": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 分页查询上游出卡台账与 KPI 汇总（默认仅返回脱敏卡密） */
-        get: operations["list"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1886,6 +1886,7 @@ export interface components {
             maxCostPrice?: string;
             upstreamSkuName?: string;
             upstreamCurrentPrice?: string;
+            hybridEnabled?: boolean;
         };
         SpecPaymentBindBody: {
             paymentMethodIds?: string[];
@@ -2408,6 +2409,125 @@ export interface components {
             /** Format: date-time */
             checkedAt?: string;
         };
+        ApiResultUpstreamCardRevealVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamCardRevealVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamCardRevealVO: {
+            id?: string;
+            orderNo?: string;
+            code?: string;
+            codeMask?: string;
+            redeemUrlOverride?: string;
+            exposedToBuyer?: boolean;
+        };
+        RecycleRequest: {
+            targetPoolId?: string;
+            confirmExposedRisk?: boolean;
+            autoFulfillBackorders?: boolean;
+        };
+        ApiResultUpstreamCardRecycleResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamCardRecycleResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamCardRecordVO: {
+            id?: string;
+            orderId?: string;
+            orderNo?: string;
+            specId?: string;
+            productName?: string;
+            specName?: string;
+            channelId?: string;
+            channelName?: string;
+            upstreamOrderId?: string;
+            upstreamSkuId?: string;
+            sourceType?: string;
+            actualCostPrice?: string;
+            currency?: string;
+            codeMask?: string;
+            deliveryCategory?: string;
+            exposedToBuyer?: boolean;
+            exposureNote?: string;
+            orderStatus?: string;
+            paymentStatus?: string;
+            fulfillmentStatus?: string;
+            upstreamRedeemStage?: string;
+            upstreamRedeemEmail?: string;
+            upstreamRedeemNote?: string;
+            /** Format: date-time */
+            upstreamStageSyncedAt?: string;
+            recycleEligibility?: string;
+            recycleBlockReason?: string;
+            recycledVoucherId?: string;
+            recycledPoolId?: string;
+            recycledPoolName?: string;
+            /** Format: date-time */
+            recycledAt?: string;
+            /** Format: date-time */
+            succeededAt?: string;
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        UpstreamCardRecycleResultVO: {
+            recordId?: string;
+            recycledVoucherId?: string;
+            targetPoolId?: string;
+            targetPoolName?: string;
+            /** Format: date-time */
+            recycledAt?: string;
+            /** Format: int32 */
+            autoFulfilledOrderCount?: number;
+            record?: components["schemas"]["UpstreamCardRecordVO"];
+        };
+        CardStatusSyncRequest: {
+            ids?: string[];
+            channelId?: string;
+            /** Format: int32 */
+            limit?: number;
+        };
+        ApiResultUpstreamCardSyncStatusResultVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamCardSyncStatusResultVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamCardSyncStatusResultVO: {
+            /** Format: int32 */
+            requestedCount?: number;
+            /** Format: int32 */
+            syncedCount?: number;
+            /** Format: int32 */
+            failedCount?: number;
+            /** Format: date-time */
+            syncedAt?: string;
+            items?: components["schemas"]["UpstreamCardRecordVO"][];
+        };
+        ExportRequest: {
+            mode?: string;
+            reason?: string;
+            channelId?: string;
+            deliveryCategory?: string;
+            redeemStage?: string;
+            recyclableOnly?: boolean;
+            keyword?: string;
+            /** Format: date-time */
+            from?: string;
+            /** Format: date-time */
+            to?: string;
+        };
         ConfirmRefundBody: {
             note?: string;
         };
@@ -2512,6 +2632,7 @@ export interface components {
             manualWorkOrder?: components["schemas"]["ManualWorkOrderVO"];
             refunds?: components["schemas"]["OrderRefundItemVO"][];
             upstreamFulfillment?: components["schemas"]["UpstreamOrderFulfillmentVO"];
+            deliverySource?: string;
         };
         AdminOrderSummaryVO: {
             id?: string;
@@ -2550,6 +2671,7 @@ export interface components {
             manualPublicFields?: {
                 [key: string]: string;
             };
+            deliverySource?: string;
         };
         ApiResultAdminOrderDetailVO: {
             /** Format: int32 */
@@ -3169,6 +3291,54 @@ export interface components {
             /** Format: date-time */
             syncedAt?: string;
         };
+        ApiResultUpstreamCardVaultPageVO: {
+            /** Format: int32 */
+            code?: number;
+            message?: string;
+            data?: components["schemas"]["UpstreamCardVaultPageVO"];
+            traceId?: string;
+            /** Format: date-time */
+            timestamp?: string;
+        };
+        UpstreamCardVaultPageVO: {
+            summary?: components["schemas"]["UpstreamCardVaultSummaryVO"];
+            /** Format: int32 */
+            page?: number;
+            /** Format: int32 */
+            pageSize?: number;
+            /** Format: int64 */
+            total?: number;
+            items?: components["schemas"]["UpstreamCardRecordVO"][];
+        };
+        UpstreamCardVaultSummaryVO: {
+            /** Format: int64 */
+            totalCards?: number;
+            totalCostAmount?: string;
+            /** Format: int64 */
+            autoPulledCount?: number;
+            /** Format: int64 */
+            manualRescueCount?: number;
+            /** Format: int64 */
+            last30DaysCount?: number;
+            /** Format: int64 */
+            safeRecyclableCount?: number;
+            safeRecyclableAmount?: string;
+            /** Format: int64 */
+            redeemedCount?: number;
+            /** Format: int64 */
+            unusedCount?: number;
+            /** Format: int64 */
+            processingCount?: number;
+            /** Format: int64 */
+            failedReturnedCount?: number;
+            /** Format: double */
+            redeemRate?: number;
+            /** Format: int64 */
+            recycledCount?: number;
+            recycledAmount?: string;
+            /** Format: date-time */
+            lastSyncedAt?: string;
+        };
         ApiResultListSpecSummaryVO: {
             /** Format: int32 */
             code?: number;
@@ -3601,173 +3771,6 @@ export interface components {
             id?: string;
             action?: string;
             message?: string;
-        };
-        ApiResultUpstreamCardRevealVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["UpstreamCardRevealVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        UpstreamCardRevealVO: {
-            id?: string;
-            orderNo?: string;
-            code?: string;
-            codeMask?: string;
-            redeemUrlOverride?: string;
-            exposedToBuyer?: boolean;
-        };
-        RecycleRequest: {
-            targetPoolId?: string;
-            confirmExposedRisk?: boolean;
-            autoFulfillBackorders?: boolean;
-        };
-        ApiResultUpstreamCardRecycleResultVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["UpstreamCardRecycleResultVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        UpstreamCardRecordVO: {
-            id?: string;
-            orderId?: string;
-            orderNo?: string;
-            specId?: string;
-            productName?: string;
-            specName?: string;
-            channelId?: string;
-            channelName?: string;
-            upstreamOrderId?: string;
-            upstreamSkuId?: string;
-            sourceType?: string;
-            actualCostPrice?: string;
-            currency?: string;
-            codeMask?: string;
-            deliveryCategory?: string;
-            exposedToBuyer?: boolean;
-            exposureNote?: string;
-            orderStatus?: string;
-            paymentStatus?: string;
-            fulfillmentStatus?: string;
-            upstreamRedeemStage?: string;
-            upstreamRedeemEmail?: string;
-            upstreamRedeemNote?: string;
-            /** Format: date-time */
-            upstreamStageSyncedAt?: string;
-            recycleEligibility?: string;
-            recycleBlockReason?: string;
-            recycledVoucherId?: string;
-            recycledPoolId?: string;
-            recycledPoolName?: string;
-            /** Format: date-time */
-            recycledAt?: string;
-            /** Format: date-time */
-            succeededAt?: string;
-            /** Format: date-time */
-            createdAt?: string;
-        };
-        UpstreamCardRecycleResultVO: {
-            recordId?: string;
-            recycledVoucherId?: string;
-            targetPoolId?: string;
-            targetPoolName?: string;
-            /** Format: date-time */
-            recycledAt?: string;
-            /** Format: int32 */
-            autoFulfilledOrderCount?: number;
-            record?: components["schemas"]["UpstreamCardRecordVO"];
-        };
-        CardStatusSyncRequest: {
-            ids?: string[];
-            channelId?: string;
-            /** Format: int32 */
-            limit?: number;
-        };
-        ApiResultUpstreamCardSyncStatusResultVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["UpstreamCardSyncStatusResultVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        UpstreamCardSyncStatusResultVO: {
-            /** Format: int32 */
-            requestedCount?: number;
-            /** Format: int32 */
-            syncedCount?: number;
-            /** Format: int32 */
-            failedCount?: number;
-            /** Format: date-time */
-            syncedAt?: string;
-            items?: components["schemas"]["UpstreamCardRecordVO"][];
-        };
-        ExportRequest: {
-            mode?: string;
-            reason?: string;
-            channelId?: string;
-            deliveryCategory?: string;
-            redeemStage?: string;
-            recyclableOnly?: boolean;
-            keyword?: string;
-            /** Format: date-time */
-            from?: string;
-            /** Format: date-time */
-            to?: string;
-        };
-        ApiResultUpstreamCardVaultPageVO: {
-            /** Format: int32 */
-            code?: number;
-            message?: string;
-            data?: components["schemas"]["UpstreamCardVaultPageVO"];
-            traceId?: string;
-            /** Format: date-time */
-            timestamp?: string;
-        };
-        UpstreamCardVaultPageVO: {
-            summary?: components["schemas"]["UpstreamCardVaultSummaryVO"];
-            /** Format: int32 */
-            page?: number;
-            /** Format: int32 */
-            pageSize?: number;
-            /** Format: int64 */
-            total?: number;
-            items?: components["schemas"]["UpstreamCardRecordVO"][];
-        };
-        UpstreamCardVaultSummaryVO: {
-            /** Format: int64 */
-            totalCards?: number;
-            totalCostAmount?: string;
-            /** Format: int64 */
-            autoPulledCount?: number;
-            /** Format: int64 */
-            manualRescueCount?: number;
-            /** Format: int64 */
-            last30DaysCount?: number;
-            /** Format: int64 */
-            safeRecyclableCount?: number;
-            safeRecyclableAmount?: string;
-            /** Format: int64 */
-            redeemedCount?: number;
-            /** Format: int64 */
-            unusedCount?: number;
-            /** Format: int64 */
-            processingCount?: number;
-            /** Format: int64 */
-            failedReturnedCount?: number;
-            /** Format: double */
-            redeemRate?: number;
-            /** Format: int64 */
-            recycledCount?: number;
-            recycledAmount?: string;
-            /** Format: date-time */
-            lastSyncedAt?: string;
         };
     };
     responses: never;
@@ -4766,6 +4769,102 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultUpstreamPingResultVO"];
+                };
+            };
+        };
+    };
+    reveal_1: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamCardRevealVO"];
+                };
+            };
+        };
+    };
+    recycle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecycleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamCardRecycleResultVO"];
+                };
+            };
+        };
+    };
+    syncStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CardStatusSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamCardSyncStatusResultVO"];
+                };
+            };
+        };
+    };
+    export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv;charset=UTF-8": string;
                 };
             };
         };
@@ -5935,6 +6034,36 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: {
+                channelId?: string;
+                deliveryCategory?: string;
+                redeemStage?: string;
+                recyclableOnly?: boolean;
+                keyword?: string;
+                from?: string;
+                to?: string;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ApiResultUpstreamCardVaultPageVO"];
+                };
+            };
+        };
+    };
     listRefunds: {
         parameters: {
             query?: {
@@ -6302,132 +6431,6 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ApiResultPageDataAuditLogVO"];
-                };
-            };
-        };
-    };
-    reveal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResultUpstreamCardRevealVO"];
-                };
-            };
-        };
-    };
-    recycle: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RecycleRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResultUpstreamCardRecycleResultVO"];
-                };
-            };
-        };
-    };
-    syncStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["CardStatusSyncRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResultUpstreamCardSyncStatusResultVO"];
-                };
-            };
-        };
-    };
-    export: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ExportRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/csv;charset=UTF-8": string;
-                };
-            };
-        };
-    };
-    list: {
-        parameters: {
-            query?: {
-                channelId?: string;
-                deliveryCategory?: string;
-                redeemStage?: string;
-                recyclableOnly?: boolean;
-                keyword?: string;
-                from?: string;
-                to?: string;
-                page?: number;
-                pageSize?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "*/*": components["schemas"]["ApiResultUpstreamCardVaultPageVO"];
                 };
             };
         };

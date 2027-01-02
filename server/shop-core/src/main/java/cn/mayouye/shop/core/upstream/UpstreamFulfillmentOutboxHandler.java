@@ -16,6 +16,12 @@ import cn.mayouye.shop.infra.persistence.mapper.ShopOrderMapper;
 import cn.mayouye.shop.infra.persistence.mapper.UpstreamChannelMapper;
 import cn.mayouye.shop.infra.persistence.mapper.UpstreamFulfillmentRecordMapper;
 import cn.mayouye.shop.infra.persistence.mapper.UpstreamSkuCacheMapper;
+import cn.mayouye.shop.infra.persistence.mapper.VoucherCodeMapper;
+import cn.mayouye.shop.infra.persistence.mapper.VoucherPoolMapper;
+import cn.mayouye.shop.infra.persistence.mapper.InventoryLogMapper;
+import cn.mayouye.shop.infra.persistence.entity.VoucherCodeEntity;
+import cn.mayouye.shop.infra.persistence.entity.VoucherPoolEntity;
+import cn.mayouye.shop.infra.persistence.entity.InventoryLogEntity;
 import cn.mayouye.shop.infra.upstream.DujiaoNextProtocolClient;
 import cn.mayouye.shop.infra.web.TraceIdFilter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -67,6 +73,10 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
     private final HmacBlindIndexService hmacBlindIndexService;
     private final OwnerAlertService ownerAlertService;
     private final TransactionTemplate requiresNewTx;
+    private final VoucherCodeMapper voucherCodeMapper;
+    private final VoucherPoolMapper voucherPoolMapper;
+    private final InventoryLogMapper inventoryLogMapper;
+    private final cn.mayouye.shop.core.inventory.VoucherInventoryService voucherInventoryService;
 
     public UpstreamFulfillmentOutboxHandler(
             ShopOrderMapper shopOrderMapper,
@@ -81,7 +91,11 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
             AesGcmCryptoService aesGcmCryptoService,
             HmacBlindIndexService hmacBlindIndexService,
             OwnerAlertService ownerAlertService,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            VoucherCodeMapper voucherCodeMapper,
+            VoucherPoolMapper voucherPoolMapper,
+            InventoryLogMapper inventoryLogMapper,
+            cn.mayouye.shop.core.inventory.VoucherInventoryService voucherInventoryService) {
         this.shopOrderMapper = shopOrderMapper;
         this.channelMapper = channelMapper;
         this.skuCacheMapper = skuCacheMapper;
@@ -96,6 +110,10 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         this.ownerAlertService = ownerAlertService;
         this.requiresNewTx = new TransactionTemplate(transactionManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.voucherCodeMapper = voucherCodeMapper;
+        this.voucherPoolMapper = voucherPoolMapper;
+        this.inventoryLogMapper = inventoryLogMapper;
+        this.voucherInventoryService = voucherInventoryService;
     }
 
     @Override
@@ -139,7 +157,7 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         // 1. 短事务抢占订单与上游采购记录执行权（事务内零 HTTP I/O）
         ClaimContext ctx = requiresNewTx.execute(status -> {
             ShopOrderEntity order = shopOrderMapper.selectByIdForUpdate(orderId);
-            if (order == null || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+            if (order == null) {
                 return null;
             }
             if (!"PAID".equals(order.getPaymentStatus())
@@ -157,6 +175,11 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
             if (rec == null || "SUCCEEDED".equals(rec.getStatus())) {
                 return null;
             }
+            if (!("UPSTREAM_API".equals(order.getFulfillmentType())
+                    || ("VOUCHER".equals(order.getFulfillmentType())
+                        && !"SUCCEEDED".equals(rec.getStatus()) && !"SKIPPED_LOCAL".equals(rec.getStatus())))) {
+                return null;
+            }
             Instant now = Instant.now();
             // P0-2 并发互斥：已有另一线程在途执行上游 HTTP 采购（90s 内），严禁并发重入双扣
             if ("PROCESSING".equals(rec.getStatus())
@@ -170,7 +193,9 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
                     || "QUERYING".equals(rec.getStatus())
                     || "TIMEOUT_UNCERTAIN".equals(rec.getFailureCode());
             rec.setStatus("PROCESSING");
-            rec.setAttemptCount(prevAttempts + 1);
+            if (queryFirst || "UPSTREAM_API".equals(order.getFulfillmentType())) {
+                rec.setAttemptCount(prevAttempts + 1);
+            }
             rec.setLastAttemptAt(now);
             rec.setUpdatedAt(now);
             fulfillmentRecordMapper.updateById(rec);
@@ -193,6 +218,25 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         }
 
         UpstreamChannelService.UpstreamCredentials creds = channelService.decryptCredentials(channel);
+
+        if (!ctx.shouldQueryFirst() && "VOUCHER".equals(order.getFulfillmentType())) {
+            LocalAttempt local = tryLocalPriority(order, record, channel, creds);
+            if (local == LocalAttempt.DELIVERED || local == LocalAttempt.FAILED || local == LocalAttempt.ABORT) return;
+            // The local pool is empty or every rejected card was invalidated.
+            // Persist the upstream attempt only at the point where an upstream
+            // purchase is actually about to start.
+            requiresNewTx.execute(s -> {
+                UpstreamFulfillmentRecordEntity locked = fulfillmentRecordMapper.selectByIdForUpdate(record.getId());
+                if (locked != null) {
+                    int prev = locked.getAttemptCount() == null ? 0 : locked.getAttemptCount();
+                    locked.setSourceType("UPSTREAM_API"); locked.setStatus("PROCESSING");
+                    locked.setAttemptCount(prev + 1); locked.setLastAttemptAt(Instant.now()); locked.setUpdatedAt(Instant.now());
+                    fulfillmentRecordMapper.updateById(locked);
+                    record.setSourceType(locked.getSourceType()); record.setAttemptCount(locked.getAttemptCount());
+                }
+                return null;
+            });
+        }
 
         // 2. 护栏（P0-1 Fail-Closed）：重试/超时/已有上游单号时严禁盲目重发 POST /orders，必须先查单确认！
         if (ctx.shouldQueryFirst()) {
@@ -270,6 +314,118 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
         failToTodo(order, record, channel, purchaseOutcome.failureCode(), attentionReason,
                 purchaseOutcome.failureMessage(), purchaseOutcome.upstreamOrderId());
     }
+
+    private enum LocalAttempt { EMPTY, DELIVERED, FAILED, ABORT, RETRY_NEXT }
+
+    private LocalAttempt tryLocalPriority(ShopOrderEntity order, UpstreamFulfillmentRecordEntity record,
+            UpstreamChannelEntity channel, UpstreamChannelService.UpstreamCredentials creds) {
+        VoucherPoolEntity pool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
+                .eq(VoucherPoolEntity::getSpecId, order.getSpecId()).eq(VoucherPoolEntity::getStatus, "ACTIVE")
+                .last("LIMIT 1"));
+        if (pool == null) return LocalAttempt.EMPTY;
+        for (int attempt = 0; attempt < 10; attempt++) {
+            VoucherCodeEntity voucher = requiresNewTx.execute(s -> {
+                VoucherCodeEntity v = voucherCodeMapper.selectNextAvailableLeaseForUpdateSkipLocked(pool.getId());
+                if (v == null) return null;
+                if (voucherCodeMapper.reserve(v.getId(), order.getId(), Instant.now().plusSeconds(60)) != 1) return null;
+                return v;
+            });
+            if (voucher == null) return LocalAttempt.EMPTY;
+            String plain;
+            try {
+                plain = voucherInventoryService.decryptVoucherCode(voucher);
+            } catch (Exception ex) {
+                voucherCodeMapper.releaseReservation(voucher.getId(), order.getId());
+                return localCheckFailed(order, record, channel, "LOCAL_CARD_DECRYPT_FAILED");
+            }
+            String stage;
+            try {
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("action", "card_status");
+                body.put("codes", java.util.List.of(plain));
+                HttpResponse<String> response = protocolClient.redeem(channel.getBaseUrl(), creds.apiKey(), creds.apiSecret(),
+                        JSON.writeValueAsString(body));
+                if (response.statusCode() < 200 || response.statusCode() >= 300) throw new IllegalStateException("status");
+                JsonNode root = UpstreamChannelService.parseJsonOrEmpty(response.body());
+                if (!UpstreamChannelService.isUpstreamSuccess(root, response.statusCode())) throw new IllegalStateException("status");
+                Map<String, UpstreamCardVaultService.ParsedCardStage> parsed =
+                        UpstreamCardVaultService.parseCardStatusResponse(UpstreamChannelService.unwrapData(root), java.util.List.of(plain));
+                UpstreamCardVaultService.ParsedCardStage parsedStage = parsed.get(plain);
+                stage = parsedStage == null ? "UNKNOWN" : parsedStage.stage();
+            } catch (Exception ex) {
+                return localCheckFailed(order, record, channel, "LOCAL_CARD_CHECK_FAILED", voucher);
+            }
+            if ("UNUSED_FRESH".equals(stage) || "UNUSED_RETURNED".equals(stage)) {
+                LocalAttempt delivered = deliverLocal(order, record, voucher);
+                if (delivered == LocalAttempt.RETRY_NEXT) {
+                    continue;
+                }
+                return delivered;
+            }
+            if ("REDEEMED_SUCCEEDED".equals(stage) || "PROCESSING".equals(stage) || "DISABLED".equals(stage)) {
+                requiresNewTx.execute(s -> {
+                    voucherCodeMapper.invalidateReserved(voucher.getId(), order.getId(), Instant.now());
+                    InventoryLogEntity log = new InventoryLogEntity();
+                    log.setPoolId(pool.getId()); log.setVoucherCodeId(voucher.getId()); log.setOrderId(order.getId());
+                    log.setAction("INVALIDATE"); log.setBatchNo(voucher.getBatchNo());
+                    log.setReason("hybrid pre-delivery card_status rejected"); log.setCreatedAt(Instant.now());
+                    inventoryLogMapper.insert(log); return null;
+                });
+                ownerAlertService.sendFulfillmentAlert(order, channel.getName(), "INVALID_LOCAL_VOUCHER", "本地卡复检已拦截并自动跳过");
+                continue;
+            }
+            return localCheckFailed(order, record, channel, "LOCAL_CARD_CHECK_FAILED", voucher);
+        }
+        return LocalAttempt.EMPTY;
+    }
+
+    private LocalAttempt localCheckFailed(ShopOrderEntity order, UpstreamFulfillmentRecordEntity record,
+            UpstreamChannelEntity channel, String code) { return localCheckFailed(order, record, channel, code, null); }
+
+    private LocalAttempt localCheckFailed(ShopOrderEntity order, UpstreamFulfillmentRecordEntity record,
+            UpstreamChannelEntity channel, String code, VoucherCodeEntity voucher) {
+        requiresNewTx.execute(s -> {
+            if (voucher != null) voucherCodeMapper.releaseReservation(voucher.getId(), order.getId());
+            ShopOrderEntity locked = shopOrderMapper.selectByIdForUpdate(order.getId());
+            if (locked != null) { locked.setOrderStatus("PAID"); locked.setFulfillmentStatus("OUT_OF_STOCK");
+                locked.setNeedsAttention(1); locked.setAttentionReason("LOCAL_CHECK_FAILED"); locked.setUpdatedAt(Instant.now()); shopOrderMapper.updateById(locked); }
+            UpstreamFulfillmentRecordEntity rec = fulfillmentRecordMapper.selectById(record.getId());
+            if (rec != null) { rec.setStatus("FAILED"); rec.setFailureCode(code); rec.setFailureMessage("本地卡复检失败，已安全拦截"); rec.setUpdatedAt(Instant.now()); fulfillmentRecordMapper.updateById(rec); }
+            return null;
+        });
+        ownerAlertService.sendFulfillmentAlert(order, channel == null ? "" : channel.getName(), code, "本地卡复检失败，订单已转待办");
+        return LocalAttempt.FAILED;
+    }
+
+    private LocalAttempt deliverLocal(ShopOrderEntity order, UpstreamFulfillmentRecordEntity record, VoucherCodeEntity voucher) {
+        LocalAttempt result = requiresNewTx.execute(s -> {
+            ShopOrderEntity locked = shopOrderMapper.selectByIdForUpdate(order.getId());
+            if (locked == null || !"PAID".equals(locked.getPaymentStatus())
+                    || "DELIVERED".equals(locked.getFulfillmentStatus())
+                    || "CANCELLED".equals(locked.getOrderStatus()) || "REFUNDED".equals(locked.getOrderStatus())) {
+                voucherCodeMapper.releaseReservation(voucher.getId(), order.getId());
+                return LocalAttempt.ABORT;
+            }
+            if (voucherCodeMapper.markDelivered(voucher.getId(), order.getId(), Instant.now()) != 1) {
+                return LocalAttempt.RETRY_NEXT;
+            }
+            String fromOrder = locked.getOrderStatus(), fromPay = locked.getPaymentStatus(), fromFulfill = locked.getFulfillmentStatus();
+            locked.setOrderStatus("COMPLETED"); locked.setFulfillmentStatus("DELIVERED"); locked.setCompletedAt(Instant.now());
+            locked.setNeedsAttention(0); locked.setAttentionReason(null); locked.setUpdatedAt(Instant.now()); shopOrderMapper.updateById(locked);
+            insertStatusLog(locked, fromOrder, fromPay, fromFulfill, "HYBRID_WORKER", "local voucher delivered after card_status check");
+            InventoryLogEntity log = new InventoryLogEntity(); log.setPoolId(voucher.getPoolId()); log.setVoucherCodeId(voucher.getId());
+            log.setOrderId(order.getId()); log.setAction("DELIVER"); log.setBatchNo(voucher.getBatchNo()); log.setReason("hybrid local priority delivery"); log.setCreatedAt(Instant.now()); inventoryLogMapper.insert(log);
+            UpstreamFulfillmentRecordEntity rec = fulfillmentRecordMapper.selectById(record.getId());
+            if (rec != null) { rec.setStatus("SKIPPED_LOCAL"); rec.setSourceType("HYBRID_PENDING"); rec.setCodeCiphertext(null); rec.setUpdatedAt(Instant.now()); fulfillmentRecordMapper.updateById(rec); }
+            OutboxTaskEntity email = new OutboxTaskEntity(); email.setIdempotencyKey("EMAIL:DELIVERED:" + order.getId()); email.setTaskType("SEND_EMAIL");
+            email.setBusinessId(order.getOrderNo()); email.setPayloadJson("{\"orderId\":" + order.getId() + ",\"orderNo\":\"" + order.getOrderNo() + "\",\"templateCode\":\"ORDER_DELIVERED\"}");
+            email.setStatus("PENDING"); email.setAttempts(0); email.setMaxAttempts(5); email.setNextRetryAt(Instant.now()); email.setLastError(""); email.setCreatedAt(Instant.now()); email.setUpdatedAt(Instant.now()); outboxTaskMapper.insert(email);
+            OutboxDispatcher d = outboxDispatcherProvider.getIfAvailable(); if (d != null) d.triggerAfterCommit(email.getId());
+            return LocalAttempt.DELIVERED;
+        });
+        return result == null ? LocalAttempt.RETRY_NEXT : result;
+    }
+
 
     /** 仅信任上游实时查价结果（严禁静默回退过期缓存导致涨价熔断失效）。 */
     private BigDecimal fetchLiveUnitPriceStrict(
@@ -423,6 +579,13 @@ public class UpstreamFulfillmentOutboxHandler implements OutboxTaskHandler {
                 String body = JSON.writeValueAsString(Map.of("action", "order", "out_trade_no", downstreamOrderNo));
                 HttpResponse<String> fallback = protocolClient.redeem(channel.getBaseUrl(), creds.apiKey(), creds.apiSecret(), body);
                 if (fallback.statusCode() == 404) return new UpstreamOrderOutcome(false, false, false, "", "", null, null, "", "", "");
+                if (fallback.statusCode() == 400 && resp.statusCode() == 404) {
+                    String fbMsg = UpstreamChannelService.extractText(
+                            UpstreamChannelService.parseJsonOrEmpty(fallback.body()), "error", "error_code", "message").toLowerCase();
+                    if (fbMsg.contains("unknown action") || fbMsg.contains("unsupported") || fbMsg.contains("not_found")) {
+                        return new UpstreamOrderOutcome(false, false, false, "", "", null, null, "", "", "");
+                    }
+                }
                 if (fallback.statusCode() < 200 || fallback.statusCode() >= 300) return null;
                 JsonNode fallbackRoot = UpstreamChannelService.parseJsonOrEmpty(fallback.body());
                 if (!UpstreamChannelService.isUpstreamSuccess(fallbackRoot, fallback.statusCode())) {

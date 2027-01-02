@@ -4,6 +4,9 @@
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 a {
@@ -245,6 +248,8 @@ textarea {
 .store-announcement-text {
   color: var(--store-text-secondary);
   font-weight: 500;
+  min-width: 0;
+  flex: 1 1 0%;
 }
 
 /* Cards */
@@ -2242,6 +2247,7 @@ textarea {
 
   .store-announcement {
     margin: 0 -12px;
+    width: calc(100% + 24px);
     min-height: 28px;
     padding: 4px 14px;
     gap: 6px;
@@ -2250,6 +2256,8 @@ textarea {
     border-right: none;
     border-top: none;
     font-size: 11px;
+    box-sizing: border-box;
+    overflow: hidden;
   }
 
   .store-announcement-icon {
@@ -2265,6 +2273,8 @@ textarea {
   .store-announcement-text {
     color: var(--store-accent-hover);
     font-weight: 600;
+    min-width: 0;
+    flex: 1 1 0%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4281,8 +4291,10 @@ textarea {
   font-weight: 700;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .store-topbar-inner {
+    width: 100%;
+    min-width: 0;
     padding: 0 10px;
     gap: 6px;
   }
@@ -4293,8 +4305,10 @@ textarea {
     flex: 1 1 auto;
   }
 
-  .store-brand-text {
+  .store-brand-text,
+  .store-brand-title-row {
     min-width: 0;
+    overflow: hidden;
   }
 
   .store-brand-mark {
@@ -4304,7 +4318,8 @@ textarea {
   }
 
   .store-brand-title {
-    font-size: 13.5px;
+    font-size: 14px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
   }
@@ -4314,12 +4329,12 @@ textarea {
   }
 
   .store-top-actions {
-    gap: 4px;
+    gap: 5px;
     flex-shrink: 0;
   }
 
   .store-top-actions .store-btn {
-    padding: 5px 7px;
+    padding: 5px 8px;
     font-size: 11.5px;
     line-height: 1.2;
   }
@@ -4327,6 +4342,26 @@ textarea {
   .store-footer-links {
     flex-wrap: wrap;
     gap: 12px;
+  }
+}
+
+@media (max-width: 400px) {
+  .store-topbar-inner {
+    padding: 0 8px;
+    gap: 4px;
+  }
+
+  .store-brand-title {
+    font-size: 13px;
+  }
+
+  .store-top-actions {
+    gap: 4px;
+  }
+
+  .store-top-actions .store-btn {
+    padding: 5px 7px;
+    font-size: 11px;
   }
 }
 

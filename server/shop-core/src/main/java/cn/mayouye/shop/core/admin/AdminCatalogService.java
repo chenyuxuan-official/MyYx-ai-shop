@@ -146,7 +146,8 @@ public class AdminCatalogService {
             String upstreamProductId,
             String maxCostPrice,
             String upstreamSkuName,
-            String upstreamCurrentPrice) {}
+            String upstreamCurrentPrice,
+            boolean hybridEnabled) {}
 
     public record SpecFulfillmentBindingCommand(
             String methodId,
@@ -650,7 +651,8 @@ public class AdminCatalogService {
                 b.getUpstreamProductId(),
                 b.getMaxCostPrice() == null ? null : formatMoney(b.getMaxCostPrice()),
                 upSkuName,
-                upCurPrice);
+                upCurPrice,
+                "VOUCHER".equals(fm.getType()) && b.getUpstreamChannelId() != null && present(b.getUpstreamSkuId()));
     }
 
     @Transactional
@@ -1268,7 +1270,12 @@ public class AdminCatalogService {
             String upSkuId = null;
             String upProductId = null;
             BigDecimal maxCostPrice = null;
-            if ("UPSTREAM_API".equals(method.getType())) {
+            if ("UPSTREAM_API".equals(method.getType()) || "VOUCHER".equals(method.getType())) {
+                boolean hasChannel = present(cmd.upstreamChannelId());
+                boolean hasSku = present(cmd.upstreamSkuId());
+                if (hasChannel != hasSku) {
+                    throw new BusinessException(ErrorCode.INVALID_PARAM, "上游渠道与 SKU 必须成对配置");
+                }
                 if (present(cmd.upstreamChannelId())) {
                     upChannelId = parseId(cmd.upstreamChannelId(), "upstreamChannelId");
                     if (upstreamChannelMapper.selectById(upChannelId) == null) {
@@ -1301,7 +1308,8 @@ public class AdminCatalogService {
             row.setFieldsOverride(cmd.requiredFieldsJson() == null ? null : validateFields(cmd.requiredFieldsJson()));
             row.setDailyLimit(cmd.dailyLimit());
             row.setTotalLimit(cmd.totalLimit());
-            row.setAllowBackorder("VOUCHER".equals(method.getType()) && Boolean.TRUE.equals(cmd.allowBackorder()) ? 1 : 0);
+            boolean hybrid = "VOUCHER".equals(method.getType()) && upChannelId != null && present(upSkuId);
+            row.setAllowBackorder("VOUCHER".equals(method.getType()) && !hybrid && Boolean.TRUE.equals(cmd.allowBackorder()) ? 1 : 0);
             row.setUpstreamChannelId(upChannelId);
             row.setUpstreamSkuId(upSkuId);
             row.setUpstreamProductId(upProductId);
@@ -1313,6 +1321,22 @@ public class AdminCatalogService {
             row.setIsActive(Boolean.FALSE.equals(cmd.active()) ? 0 : 1);
             row.setSortOrder(cmd.sortOrder() == null ? 0 : cmd.sortOrder());
             specFulfillmentMethodMapper.insert(row);
+            if (hybrid) {
+                VoucherPoolEntity existingPool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
+                        .eq(VoucherPoolEntity::getSpecId, specId).last("LIMIT 1"));
+                if (existingPool == null) {
+                    ProductSpecEntity specEntity = productSpecMapper.selectById(specId);
+                    Instant now = Instant.now();
+                    VoucherPoolEntity pool = new VoucherPoolEntity();
+                    pool.setSpecId(specId);
+                    pool.setName((specEntity == null ? "商品" : specEntity.getName()) + " 卡密池");
+                    pool.setLowStockThreshold(5);
+                    pool.setStatus("ACTIVE");
+                    pool.setCreatedAt(now);
+                    pool.setUpdatedAt(now);
+                    voucherPoolMapper.insert(pool);
+                }
+            }
         }
     }
 

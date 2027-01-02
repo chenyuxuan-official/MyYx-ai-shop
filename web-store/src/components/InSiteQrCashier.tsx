@@ -7,8 +7,6 @@ interface InSiteQrCashierProps {
   currency?: string;
   subChannel?: string;
   remainingMs: number;
-  copiedAmount: boolean;
-  onCopyAmount: () => void;
 }
 
 export function InSiteQrCashier({
@@ -17,8 +15,6 @@ export function InSiteQrCashier({
   currency,
   subChannel,
   remainingMs,
-  copiedAmount,
-  onCopyAmount,
 }: InSiteQrCashierProps) {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
@@ -104,13 +100,6 @@ export function InSiteQrCashier({
               <strong className="store-insite-amount-val">
                 {formatPrice(totalAmount, currency)}
               </strong>
-              <button
-                type="button"
-                className={`store-btn store-btn--sm ${copiedAmount ? 'store-btn--copied' : 'store-btn--soft'}`}
-                onClick={onCopyAmount}
-              >
-                {copiedAmount ? '已复制 ✓' : '复制金额'}
-              </button>
             </div>
           </div>
 

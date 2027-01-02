@@ -117,25 +117,19 @@ public class DeliveryEmailOutboxHandler implements OutboxTaskHandler {
             String body;
             if ("ORDER_DELIVERED".equals(templateCode)) {
                 String plaintextCode;
-                if ("UPSTREAM_API".equals(order.getFulfillmentType())) {
+                VoucherCodeEntity voucher = voucherCodeMapper.selectOne(new LambdaQueryWrapper<VoucherCodeEntity>()
+                            .eq(VoucherCodeEntity::getOrderId, orderId)
+                            .eq(VoucherCodeEntity::getStatus, "DELIVERED")
+                            .last("LIMIT 1"));
+                if (voucher != null) plaintextCode = voucherInventoryService.decryptVoucherCode(voucher);
+                else {
                     UpstreamFulfillmentRecordEntity upRec = upstreamFulfillmentRecordMapper.selectOne(
                             new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
                                     .eq(UpstreamFulfillmentRecordEntity::getOrderId, orderId)
                                     .eq(UpstreamFulfillmentRecordEntity::getStatus, "SUCCEEDED")
                                     .last("LIMIT 1"));
-                    if (upRec == null || upRec.getCodeCiphertext() == null) {
-                        throw new IllegalStateException("Delivered upstream card not found for orderId=" + orderId);
-                    }
+                    if (upRec == null || upRec.getCodeCiphertext() == null) throw new IllegalStateException("Delivered card not found for orderId=" + orderId);
                     plaintextCode = upstreamChannelService.decryptFulfillmentCode(upRec);
-                } else {
-                    VoucherCodeEntity voucher = voucherCodeMapper.selectOne(new LambdaQueryWrapper<VoucherCodeEntity>()
-                            .eq(VoucherCodeEntity::getOrderId, orderId)
-                            .eq(VoucherCodeEntity::getStatus, "DELIVERED")
-                            .last("LIMIT 1"));
-                    if (voucher == null) {
-                        throw new IllegalStateException("Delivered voucher not found for orderId=" + orderId);
-                    }
-                    plaintextCode = voucherInventoryService.decryptVoucherCode(voucher);
                 }
                 subject = "【麻油夜宵AI小铺】您的订单 " + order.getOrderNo() + " 卡密已发货";
                 body = buildDeliveredBody(order, plaintextCode, callbackBaseUrl);

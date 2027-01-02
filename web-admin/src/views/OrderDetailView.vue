@@ -25,6 +25,8 @@ import {
   createIdempotencyKey,
   formatAmount,
   formatShanghaiTime,
+  getAttentionReasonMeta,
+  getDeliverySourceMeta,
   getFulfillmentStatusMeta,
   getManualStatusMeta,
   getOrderStatusMeta,
@@ -57,19 +59,31 @@ const rescueForm = reactive({
 
 const order = computed(() => detail.value?.order);
 const upstreamFulfillment = computed(() => detail.value?.upstreamFulfillment ?? null);
-const isUpstreamOrder = computed(
-  () => order.value?.fulfillmentType === 'UPSTREAM_API' || Boolean(upstreamFulfillment.value),
+const deliverySourceMeta = computed(() =>
+  getDeliverySourceMeta(detail.value?.deliverySource ?? order.value?.deliverySource),
+);
+const isHybridOrUpstreamOrder = computed(
+  () =>
+    order.value?.fulfillmentType === 'UPSTREAM_API' ||
+    Boolean(upstreamFulfillment.value) ||
+    order.value?.attentionReason === 'LOCAL_CHECK_FAILED',
+);
+const isUpstreamOrder = isHybridOrUpstreamOrder;
+const isLocalCheckFailed = computed(
+  () =>
+    order.value?.attentionReason === 'LOCAL_CHECK_FAILED' ||
+    upstreamFulfillment.value?.failureCode === 'LOCAL_CARD_CHECK_FAILED',
 );
 const canOperateRescue = computed(
   () =>
-    isUpstreamOrder.value &&
+    isHybridOrUpstreamOrder.value &&
     order.value?.orderStatus === 'PAID' &&
     (order.value?.fulfillmentStatus === 'OUT_OF_STOCK' ||
       order.value?.fulfillmentStatus === 'FAILED'),
 );
 const isUpstreamInProgress = computed(
   () =>
-    isUpstreamOrder.value &&
+    isHybridOrUpstreamOrder.value &&
     order.value?.orderStatus === 'PAID' &&
     (order.value?.fulfillmentStatus === 'PENDING' ||
       order.value?.fulfillmentStatus === 'PROCESSING'),
@@ -116,11 +130,11 @@ async function handleUpstreamRetry(): Promise<void> {
   if (!order.value?.orderNo || upstreamRetrying.value) return;
   try {
     await ElMessageBox.confirm(
-      '确认重新触发上游自动拉卡？系统将严格先查单防重扣，并核验最高进货价熔断红线。',
-      '重新向上游拉卡',
+      '确认重新触发自动发卡？若本单尚未向上游采购，系统会优先尝试本地卡密池（含发前复检）并按需回退上游；若已发起过上游采购，将先查单防重扣并核验最高进货价熔断红线。',
+      '重新自动发卡',
       {
         type: 'warning',
-        confirmButtonText: '确认重拉',
+        confirmButtonText: '确认重新发卡',
         cancelButtonText: '取消',
       },
     );
@@ -130,7 +144,7 @@ async function handleUpstreamRetry(): Promise<void> {
   upstreamRetrying.value = true;
   try {
     const res = await retryUpstreamOrder(order.value.orderNo);
-    ElMessage.success(`已入队重新拉卡（任务 #${res.outboxTaskId}），请稍后刷新查看出卡结果`);
+    ElMessage.success(`已入队重新自动发卡（任务 #${res.outboxTaskId}），请稍后刷新查看出卡结果`);
     await Promise.all([loadDetail(), refreshTopbarStatus()]);
   } catch (err) {
     ElMessage.error(getErrorMessage(err, '重新向上游拉卡失败'));
@@ -455,6 +469,7 @@ async function submitRefundConfirm(): Promise<void> {
               order?.orderStatus === 'PAID' &&
               order?.paymentStatus === 'PAID' &&
               order?.fulfillmentType === 'VOUCHER' &&
+              !isHybridOrUpstreamOrder &&
               order?.fulfillmentStatus !== 'DELIVERED'
             "
             size="small"
@@ -530,6 +545,16 @@ async function submitRefundConfirm(): Promise<void> {
         <el-descriptions-item label="已发卡密掩码">
           <span class="mono-text">{{ detail?.deliveredVoucherMask || '-' }}</span>
         </el-descriptions-item>
+        <el-descriptions-item label="真实出卡来源">
+          <span
+            v-if="deliverySourceMeta"
+            class="delivery-source-pill"
+            :class="deliverySourceMeta.toneClass"
+          >
+            {{ deliverySourceMeta.label }}
+          </span>
+          <span v-else class="muted-text">-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="关联人工工单">
           <template v-if="detail?.manualWorkOrder">
             <el-tag size="small" :type="getManualStatusMeta(detail.manualWorkOrder.status).type">
@@ -571,8 +596,11 @@ async function submitRefundConfirm(): Promise<void> {
         >
           <div class="rescue-head-title">
             <template v-if="order?.fulfillmentStatus === 'DELIVERED'">
-              ✓ 上游发卡已完成（{{
-                upstreamFulfillment?.sourceType === 'MANUAL_RESCUE' ? '人工补卡救急' : '上游 API 自动出卡'
+              ✓ 发卡已完成（{{
+                deliverySourceMeta?.label ??
+                (upstreamFulfillment?.sourceType === 'MANUAL_RESCUE'
+                  ? '人工救急补卡'
+                  : '上游实时拉卡')
               }}）
             </template>
             <template
@@ -580,11 +608,16 @@ async function submitRefundConfirm(): Promise<void> {
                 order?.fulfillmentStatus === 'PENDING' || order?.fulfillmentStatus === 'PROCESSING'
               "
             >
-              ● 正在向上游渠道异步拉卡中
+              ● 正在执行混合自动发卡中
+            </template>
+            <template v-else-if="isLocalCheckFailed">
+              ⛔ 混合发卡待处置 · 本地卡复检失败
             </template>
             <template v-else>
-              ⛔ 上游拉卡待兜底处置{{
-                upstreamFulfillment?.failureCode ? ` · ${upstreamFulfillment.failureCode}` : ''
+              ⛔ 自动发卡待兜底处置{{
+                upstreamFulfillment?.failureCode
+                  ? ` · ${getAttentionReasonMeta(upstreamFulfillment.failureCode).label}`
+                  : ''
               }}
             </template>
           </div>
@@ -597,12 +630,15 @@ async function submitRefundConfirm(): Promise<void> {
               <strong class="mono-text">{{
                 upstreamFulfillment?.codeMask || detail?.deliveredVoucherMask || '-'
               }}</strong>
-              <span v-if="upstreamFulfillment?.actualCostPrice">
+              <span v-if="detail?.deliverySource === 'LOCAL_POOL'">
+                · 本地库存池优先出卡（发前复检通过，未触发上游扣款）
+              </span>
+              <span v-else-if="upstreamFulfillment?.actualCostPrice">
                 · 实际进货价 {{ formatAmount(upstreamFulfillment.actualCostPrice) }}
               </span>
             </template>
             <template v-else>
-              渠道：{{ upstreamFulfillment?.channelName || '已绑定上游' }} · 已尝试
+              渠道：{{ upstreamFulfillment?.channelName || '已绑定上游' }} · 上游已尝试
               {{ upstreamFulfillment?.attemptCount ?? 0 }} 次
             </template>
           </div>
@@ -666,7 +702,7 @@ async function submitRefundConfirm(): Promise<void> {
               :class="{ 'is-active': rescueTab === 'retry' }"
               @click="rescueTab = 'retry'"
             >
-              方式 1 · 重新向上游拉卡
+              方式 1 · 重新自动发卡
             </button>
             <button
               type="button"
@@ -704,11 +740,11 @@ async function submitRefundConfirm(): Promise<void> {
                 :loading="upstreamRetrying"
                 @click="handleUpstreamRetry"
               >
-                充值/核实后 · 立即重新向上游拉卡
+                核实/充值后 · 立即重新自动发卡
               </el-button>
 
               <div class="muted-text" style="line-height: 1.5">
-                重拉前将自动按订单号先查单确认是否已出卡，严防重复扣款；同时再次校验最高进货价红线。
+                未发起上游采购前优先重走本地卡复检，空池自动回退上游；若已发起过上游采购则严格先查单防重扣，并核验最高进货价熔断线。
               </div>
             </template>
 
@@ -1243,6 +1279,35 @@ async function submitRefundConfirm(): Promise<void> {
 .rescue-refresh-link:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+
+.delivery-source-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.delivery-source-pill.is-local {
+  background: var(--admin-accent-soft);
+  color: var(--admin-accent-dark);
+  border: 1px solid var(--admin-accent-border);
+}
+
+.delivery-source-pill.is-upstream {
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.delivery-source-pill.is-manual {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
 }
 
 @media (max-width: 1120px) {

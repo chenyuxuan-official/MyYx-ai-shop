@@ -14,6 +14,10 @@ import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import cn.mayouye.shop.paymentgateway.PaymentGatewayException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +32,11 @@ public class OwnerAlertService {
 
     private static final Logger log = LoggerFactory.getLogger(OwnerAlertService.class);
     private static final Duration LOW_BALANCE_ALERT_COOLDOWN = Duration.ofMinutes(60);
+    private static final ExecutorService PAYMENT_ALERT_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "payment-owner-alert");
+        t.setDaemon(true);
+        return t;
+    });
 
     private final SiteSettingMapper siteSettingMapper;
     private final UpstreamChannelMapper upstreamChannelMapper;
@@ -155,6 +164,42 @@ public class OwnerAlertService {
             log.warn("Failed to send fulfillment owner alert for orderNo={}: {}", orderNo, ex.getMessage());
             return false;
         }
+    }
+
+    public void notifyPaymentGatewayFailureAsync(String providerCode,
+            PaymentGatewayException.ErrorCategory category, String sanitizedReason,
+            String orderNo, String specName, BigDecimal amount) {
+        String provider = providerCode == null || providerCode.isBlank() ? "UNKNOWN" : providerCode.trim();
+        PaymentGatewayException.ErrorCategory safeCategory = category == null
+                ? PaymentGatewayException.ErrorCategory.UNKNOWN : category;
+        String reason = sanitizedReason == null ? "支付渠道异常" : sanitizedReason.replaceAll("(?i)(key|sign)=([^&\\s]+)", "$1=[REDACTED]");
+        CompletableFuture.runAsync(() -> {
+            String[] cooldownKey = {"pay:alert:outage:" + provider};
+            try {
+                String recipient = resolveOwnerAlertEmail();
+                if (recipient.isBlank()) return;
+                boolean urgent = safeCategory == PaymentGatewayException.ErrorCategory.INSUFFICIENT_FEE_BALANCE;
+                cooldownKey[0] = urgent ? "pay:alert:lowbal:" + provider : cooldownKey[0];
+                if (urgent) {
+                    if (!redisGuardService.setIfAbsent(cooldownKey[0], "1", Duration.ofMinutes(30))) return;
+                } else {
+                    long count = redisGuardService.incrementWithTtl("pay:alert:failcnt:" + provider, Duration.ofMinutes(5));
+                    if (count < 3 || !redisGuardService.setIfAbsent(cooldownKey[0], "1", Duration.ofMinutes(30))) return;
+                }
+                String subject = urgent ? "【麻油夜宵AI小铺·紧急告警】ZPay 手续费余额不足，顾客已无法下单"
+                        : "【麻油夜宵AI小铺·告警】ZPay 支付通道连续异常";
+                String body = "渠道：" + provider + "\n订单号：" + (orderNo == null ? "" : orderNo)
+                        + "\n商品规格：" + (specName == null ? "" : specName) + "\n金额：" + fmt(amount)
+                        + "\n原因：" + reason + "\n请登录管理后台核查支付渠道状态。";
+                MailSender.MailSendResult result = mailSender.send(new MailSender.MailMessage(null, recipient,
+                        "OWNER_PAYMENT_GATEWAY_ALERT", subject, body,
+                        "ALERT:PAYMENT:" + provider + ":" + UUID.randomUUID()));
+                if (result == null || !result.success()) redisGuardService.deleteKey(cooldownKey[0]);
+            } catch (Exception ex) {
+                redisGuardService.deleteKey(cooldownKey[0]);
+                log.warn("Payment gateway owner alert failed: {}", ex.getMessage());
+            }
+        }, PAYMENT_ALERT_EXECUTOR);
     }
 
     private static String fmt(BigDecimal v) {

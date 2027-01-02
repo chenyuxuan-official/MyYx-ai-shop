@@ -6,6 +6,7 @@ import cn.mayouye.shop.core.inventory.VoucherInventoryService;
 import cn.mayouye.shop.core.payment.PaymentConfirmService;
 import cn.mayouye.shop.core.payment.PaymentGatewayRegistry;
 import cn.mayouye.shop.core.upstream.UpstreamChannelService;
+import cn.mayouye.shop.core.upstream.OwnerAlertService;
 import cn.mayouye.shop.infra.crypto.AesGcmCryptoService;
 import cn.mayouye.shop.infra.crypto.HmacBlindIndexService;
 import cn.mayouye.shop.infra.mail.LogMockMailSender;
@@ -135,6 +136,7 @@ public class OrderService {
     private final AesGcmCryptoService aesGcmCryptoService;
     private final HmacBlindIndexService hmacBlindIndexService;
     private final MailSender mailSender;
+    private final OwnerAlertService ownerAlertService;
     private final TransactionTemplate requiresNewTx;
     private final String callbackBaseUrl;
 
@@ -165,6 +167,7 @@ public class OrderService {
             AesGcmCryptoService aesGcmCryptoService,
             HmacBlindIndexService hmacBlindIndexService,
             MailSender mailSender,
+            OwnerAlertService ownerAlertService,
             PlatformTransactionManager transactionManager,
             @Value("${shop.payment.callback-base-url:https://shop.example.com}") String callbackBaseUrl) {
         this.categoryMapper = categoryMapper;
@@ -193,6 +196,7 @@ public class OrderService {
         this.aesGcmCryptoService = aesGcmCryptoService;
         this.hmacBlindIndexService = hmacBlindIndexService;
         this.mailSender = mailSender;
+        this.ownerAlertService = ownerAlertService;
         this.callbackBaseUrl = callbackBaseUrl.endsWith("/")
                 ? callbackBaseUrl.substring(0, callbackBaseUrl.length() - 1)
                 : callbackBaseUrl;
@@ -435,8 +439,12 @@ public class OrderService {
                     .eq(VoucherPoolEntity::getSpecId, specId)
                     .eq(VoucherPoolEntity::getStatus, "ACTIVE")
                     .last("LIMIT 1"));
-            if (pool == null || (!Integer.valueOf(1).equals(sfm.getAllowBackorder())
-                    && voucherCodeMapper.countAvailableByPoolId(pool.getId()) <= 0)) {
+            boolean hybrid = sfm.getUpstreamChannelId() != null && sfm.getUpstreamSkuId() != null
+                    && !sfm.getUpstreamSkuId().isBlank();
+            if (pool == null || (!hybrid && !Integer.valueOf(1).equals(sfm.getAllowBackorder())
+                    && voucherCodeMapper.countAvailableByPoolId(pool.getId()) <= 0)
+                    || (hybrid && voucherCodeMapper.countAvailableByPoolId(pool.getId()) <= 0
+                        && !isUpstreamAvailable(sfm))) {
                 throw new BusinessException(ErrorCode.OUT_OF_STOCK);
             }
         } else if ("UPSTREAM_API".equals(fm.getType())) {
@@ -485,6 +493,8 @@ public class OrderService {
             payUrl = resolvePayUrl(pm, paymentNo, unitPrice, spec.getName(), normalizedIp, orderNo);
         } catch (PaymentGatewayException ex) {
             restoreCheckoutAfterFailure(checkoutEmailHash, emailVerifyCode, normalizedIdemKey, consumeResult);
+            ownerAlertService.notifyPaymentGatewayFailureAsync(ex.getProviderCode(), ex.getCategory(),
+                    ex.getSanitizedReason(), orderNo, spec.getName(), unitPrice);
             log.warn("Payment gateway unavailable while creating order, traceId={} orderNo={} paymentNo={}",
                     TraceIdFilter.currentTraceId(), redactOrderNo(orderNo), redactPaymentNo(paymentNo));
             throw new BusinessException(ErrorCode.PAYMENT_CHANNEL_UNAVAILABLE, "支付渠道暂不可用，请稍后重试");
@@ -530,8 +540,12 @@ public class OrderService {
                     }
                     VoucherPoolEntity lockedPool = voucherPoolMapper.selectOne(new LambdaQueryWrapper<VoucherPoolEntity>()
                             .eq(VoucherPoolEntity::getSpecId, specId).eq(VoucherPoolEntity::getStatus, "ACTIVE").last("LIMIT 1"));
-                    if (lockedPool == null || (!Integer.valueOf(1).equals(locked.getAllowBackorder())
-                            && voucherCodeMapper.countAvailableByPoolId(lockedPool.getId()) <= 0)) {
+                    boolean hybrid = locked.getUpstreamChannelId() != null && locked.getUpstreamSkuId() != null
+                            && !locked.getUpstreamSkuId().isBlank();
+                    if (lockedPool == null || (!hybrid && !Integer.valueOf(1).equals(locked.getAllowBackorder())
+                            && voucherCodeMapper.countAvailableByPoolId(lockedPool.getId()) <= 0)
+                            || (hybrid && voucherCodeMapper.countAvailableByPoolId(lockedPool.getId()) <= 0
+                                && !isUpstreamAvailable(locked))) {
                         throw new BusinessException(ErrorCode.OUT_OF_STOCK);
                     }
                 } else if ("UPSTREAM_API".equals(fm.getType())) {
@@ -630,6 +644,18 @@ public class OrderService {
             restoreCheckoutAfterFailure(checkoutEmailHash, emailVerifyCode, normalizedIdemKey, consumeResult);
             throw ex;
         }
+    }
+
+    private boolean isUpstreamAvailable(SpecFulfillmentMethodEntity sfm) {
+        if (sfm == null || sfm.getUpstreamChannelId() == null || sfm.getUpstreamSkuId() == null
+                || sfm.getUpstreamSkuId().isBlank()) return false;
+        UpstreamChannelEntity channel = upstreamChannelMapper.selectById(sfm.getUpstreamChannelId());
+        if (channel == null || !Integer.valueOf(1).equals(channel.getIsActive())) return false;
+        UpstreamSkuCacheEntity sku = upstreamSkuCacheMapper.selectOne(new LambdaQueryWrapper<UpstreamSkuCacheEntity>()
+                .eq(UpstreamSkuCacheEntity::getChannelId, sfm.getUpstreamChannelId())
+                .eq(UpstreamSkuCacheEntity::getUpstreamSkuId, sfm.getUpstreamSkuId()).last("LIMIT 1"));
+        return sku != null && Integer.valueOf(1).equals(sku.getIsAvailable())
+                && !"OUT_OF_STOCK".equalsIgnoreCase(sku.getStockStatus());
     }
 
     private void restoreCheckoutAfterFailure(String emailHash, String code, String idemKey,
@@ -870,10 +896,13 @@ public class OrderService {
                     .eq(VoucherCodeEntity::getOrderId, order.getId())
                     .eq(VoucherCodeEntity::getStatus, "DELIVERED")
                     .last("LIMIT 1"));
-            if (voucher == null) {
-                throw new BusinessException(ErrorCode.FULFILLMENT_FAILED, "未找到已分配卡密");
+            if (voucher != null) deliveredText = voucherInventoryService.decryptVoucherCode(voucher);
+            else {
+                UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(new LambdaQueryWrapper<UpstreamFulfillmentRecordEntity>()
+                        .eq(UpstreamFulfillmentRecordEntity::getOrderId, order.getId()).eq(UpstreamFulfillmentRecordEntity::getStatus, "SUCCEEDED").last("LIMIT 1"));
+                if (rec == null || rec.getCodeCiphertext() == null) throw new BusinessException(ErrorCode.FULFILLMENT_FAILED, "未找到已分配卡密");
+                deliveredText = upstreamChannelService.decryptFulfillmentCode(rec);
             }
-            deliveredText = voucherInventoryService.decryptVoucherCode(voucher);
             shopOrderMapper.markVoucherViewedIfNull(order.getId(), Instant.now());
         } else if ("UPSTREAM_API".equals(order.getFulfillmentType())) {
             UpstreamFulfillmentRecordEntity rec = upstreamFulfillmentRecordMapper.selectOne(
@@ -925,7 +954,8 @@ public class OrderService {
 
     private String resolveOrderRedeemUrlSnapshot(
             ProductSpecEntity spec, FulfillmentMethodEntity fm, SpecFulfillmentMethodEntity sfm) {
-        if ("UPSTREAM_API".equals(fm.getType()) && sfm != null && sfm.getUpstreamChannelId() != null) {
+        if (("UPSTREAM_API".equals(fm.getType()) || "VOUCHER".equals(fm.getType()))
+                && sfm != null && sfm.getUpstreamChannelId() != null) {
             UpstreamChannelEntity channel = upstreamChannelMapper.selectById(sfm.getUpstreamChannelId());
             if (channel != null) {
                 if ("IN_SITE_PROXY".equals(channel.getRedeemMode())) {
@@ -940,7 +970,7 @@ public class OrderService {
     }
 
     private String resolveOrderRedeemMode(ShopOrderEntity order) {
-        if (order == null || !"UPSTREAM_API".equals(order.getFulfillmentType())) {
+        if (order == null || !("UPSTREAM_API".equals(order.getFulfillmentType()) || "VOUCHER".equals(order.getFulfillmentType()))) {
             return null;
         }
         if (order.getRedeemUrlSnapshot() != null) {

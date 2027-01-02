@@ -661,6 +661,47 @@ class ZPayGatewayAdapterTest {
         }
     }
 
+    @Test
+    void mapiClassifiesFeeBalanceInsufficientAndHttp5xxWithoutLeakingKey() throws Exception {
+        String secretKey = "ZPAY_SECRET_MUST_NOT_LEAK_777";
+        ZPayConfig cfg = new ZPayConfig("https://zpayz.cn", "20220715225121", secretKey, "", "MAPI", false);
+        PaymentRequest req = new PaymentRequest(
+                ZPayGatewayAdapter.generatePaymentNo(),
+                new BigDecimal("135.00"),
+                "ChatGPT Plus",
+                "ALIPAY",
+                "https://shop.example.com/api/callbacks/zpay",
+                "https://shop.example.com/api/callbacks/zpay/return",
+                "127.0.0.1",
+                "ORD_FEE_01");
+
+        server = startServerWithAccept(
+                "/mapi.php",
+                200,
+                "{\"code\":-1,\"msg\":\"商户手续费余额不足 key=" + secretKey + "\"}",
+                new AtomicReference<>());
+        ZPayGatewayAdapter adapter = new ZPayGatewayAdapter(
+                cfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentGatewayException feeEx = assertThrows(PaymentGatewayException.class, () -> adapter.createPayment(req));
+        assertEquals("ZPAY", feeEx.getProviderCode());
+        assertEquals(PaymentGatewayException.ErrorCategory.INSUFFICIENT_FEE_BALANCE, feeEx.getCategory());
+        assertFalse(feeEx.getMessage().contains(secretKey));
+        assertFalse(feeEx.getSanitizedReason().contains(secretKey));
+
+        server.stop(0);
+        server = startServerWithAccept("/mapi.php", 502, "<html>502 Bad Gateway</html>", new AtomicReference<>());
+        ZPayGatewayAdapter adapter5xx = new ZPayGatewayAdapter(
+                cfg,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build(),
+                "http://127.0.0.1:" + server.getAddress().getPort(),
+                Duration.ofSeconds(2));
+        PaymentGatewayException ex5xx = assertThrows(PaymentGatewayException.class, () -> adapter5xx.createPayment(req));
+        assertEquals(PaymentGatewayException.ErrorCategory.TIMEOUT_OR_NETWORK, ex5xx.getCategory());
+    }
+
     private static HttpServer startServerWithAccept(
             String path, int statusCode, String responseBody, AtomicReference<String> capturedAccept)
             throws IOException {

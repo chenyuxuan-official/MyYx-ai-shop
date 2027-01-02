@@ -218,7 +218,8 @@ public class PaymentConfirmService {
         order.setUpdatedAt(now);
 
         // 7. 按履约类型分流执行
-        if ("VOUCHER".equals(order.getFulfillmentType())) {
+        boolean hybridVoucher = "VOUCHER".equals(order.getFulfillmentType()) && isHybridVoucher(order);
+        if ("VOUCHER".equals(order.getFulfillmentType()) && !hybridVoucher) {
             VoucherPoolEntity pool = voucherPoolMapper.selectOne(
                     new LambdaQueryWrapper<VoucherPoolEntity>()
                             .eq(VoucherPoolEntity::getSpecId, order.getSpecId())
@@ -278,7 +279,7 @@ public class PaymentConfirmService {
                 return new ConfirmResult(
                         ConfirmOutcome.OUT_OF_STOCK, order.getId(), order.getOrderNo(), null, oosTask.getId());
             }
-        } else if ("UPSTREAM_API".equals(order.getFulfillmentType())) {
+        } else if ("UPSTREAM_API".equals(order.getFulfillmentType()) || hybridVoucher) {
             // 上游 API 自动发卡：事务内严禁任何外部 HTTP I/O，写独立采购记录 + Outbox 后 afterCommit 异步拉卡
             SpecFulfillmentMethodEntity sfm = specFulfillmentMethodMapper.selectOne(
                     new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
@@ -304,7 +305,7 @@ public class PaymentConfirmService {
                 rec.setUpstreamProductId(sfm == null || sfm.getUpstreamProductId() == null ? "" : sfm.getUpstreamProductId());
                 rec.setUpstreamSkuId(sfm == null || sfm.getUpstreamSkuId() == null ? "" : sfm.getUpstreamSkuId());
                 rec.setUpstreamOrderId("");
-                rec.setSourceType("UPSTREAM_API");
+                rec.setSourceType(hybridVoucher ? "HYBRID_PENDING" : "UPSTREAM_API");
                 rec.setStatus("PENDING");
                 rec.setMaxCostPriceSnapshot(sfm == null ? null : sfm.getMaxCostPrice());
                 rec.setKeyVersion(1);
@@ -367,6 +368,16 @@ public class PaymentConfirmService {
             return new ConfirmResult(
                     ConfirmOutcome.MANUAL_PENDING, order.getId(), order.getOrderNo(), null, manualTask.getId());
         }
+    }
+
+    private boolean isHybridVoucher(ShopOrderEntity order) {
+        SpecFulfillmentMethodEntity sfm = specFulfillmentMethodMapper.selectOne(
+                new LambdaQueryWrapper<SpecFulfillmentMethodEntity>()
+                        .eq(SpecFulfillmentMethodEntity::getSpecId, order.getSpecId())
+                        .eq(SpecFulfillmentMethodEntity::getMethodId, order.getFulfillmentMethodId())
+                        .last("LIMIT 1"));
+        return sfm != null && sfm.getUpstreamChannelId() != null
+                && sfm.getUpstreamSkuId() != null && !sfm.getUpstreamSkuId().isBlank();
     }
 
     @Transactional
